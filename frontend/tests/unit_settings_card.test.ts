@@ -16,7 +16,13 @@ import {
   makeUnitTarget,
   makeUnitSettingsPayload as sampleSettings,
 } from "./helpers/fixtures.ts";
-import { captureEvents, makeMockHass, makeSubHass, mockCallWS } from "./helpers/hass.ts";
+import {
+  captureEvents,
+  createDeferred,
+  makeMockHass,
+  makeSubHass,
+  mockCallWS,
+} from "./helpers/hass.ts";
 import {
   CARD_TAG,
   getNumInput,
@@ -1325,5 +1331,284 @@ describe("MeltemUnitSettingsCard rendering & flat hairline layout", () => {
     await el.updateComplete;
     expect(el.shadowRoot?.querySelector(".mv-icon-badge.is-warn")).not.toBeNull();
     expect(el.shadowRoot?.querySelector(".mv-alert-row.sev-warning")).not.toBeNull();
+  });
+
+  it("handles partial external-input field combinations and VOC-only sensors without curves or toggle switch", async () => {
+    const partialPayload = sampleSettings({
+      supports_humidity_control: false,
+      supports_co2_control: false,
+      humidity_settings: [],
+      co2_settings: [],
+      device_switches: {},
+      device_settings: {
+        two_sensor_voc_threshold: makeSettingField({
+          key: "two_sensor_voc_threshold",
+          entity_id: "number.living_voc_thresh",
+          value: 400,
+          min_value: 200,
+          max_value: 1500,
+          step: 50,
+          unit: "ppm",
+        }),
+      },
+      external_input_enabled: true,
+      external_input_settings: [
+        makeSettingField({
+          key: "external_input_level",
+          entity_id: "number.living_ext_level",
+          enabled: false,
+          value: null,
+        }),
+        makeSettingField({
+          key: "external_input_on_delay",
+          entity_id: "number.living_ext_on_delay",
+          enabled: false,
+          value: null,
+          unit: "min",
+        }),
+        makeSettingField({
+          key: "external_input_run_on",
+          entity_id: "number.living_ext_run_on",
+          enabled: true,
+          value: 15,
+          min_value: 0,
+          max_value: 60,
+          step: 1,
+          unit: "min",
+        }),
+      ],
+    });
+
+    const el = mountSettingsCard(
+      { unit: "slave_2", language: "en" },
+      makeMockHass({ callWS: async () => partialPayload }),
+    );
+    await vi.waitFor(() => {
+      expect(el.shadowRoot?.querySelectorAll(".us-disclosure-btn")).toHaveLength(2);
+    });
+
+    // Expand Sensors (VOC without curves or VOC toggle switch) and External Input (run-on only).
+    getSectionBtn(el, "sensors").click();
+    getSectionBtn(el, "external_input").click();
+    await el.updateComplete;
+    expect(el.shadowRoot?.querySelector(".us-curves-grid")).toBeNull();
+    expect(
+      el.shadowRoot?.querySelector('[data-field-key="two_sensor_voc_threshold"]'),
+    ).not.toBeNull();
+    expect(el.shadowRoot?.querySelector('[data-field-key="external_input_level"]')).toBeNull();
+    expect(el.shadowRoot?.querySelector('[data-field-key="external_input_on_delay"]')).toBeNull();
+    expect(el.shadowRoot?.querySelector('[data-field-key="external_input_run_on"]')).not.toBeNull();
+  });
+
+  it("handles profile-only header badge, zero-sync toolbar, null switch/curve summaries, slider/input edge interactions, and mid-flight disconnects", async () => {
+    const refreshGate = createDeferred<unknown>();
+    const copyGate = createDeferred<unknown>();
+    const startService = vi.fn(async () => undefined);
+    const wsCalls: Array<Record<string, unknown>> = [];
+
+    const payload = sampleSettings({
+      entry_id: null,
+      operation_mode: null,
+      profile_label: "M-WRG-II-E-T-F",
+      device_settings_total_count: 0,
+      device_settings_synced_count: 0,
+      available_programs: ["night_ventilation"],
+      entities: { operation_mode: "select.living_operation_mode" },
+      humidity_settings: [
+        makeSettingField({
+          key: "humidity_starting_point",
+          entity_id: "number.living_hum_start",
+          value: null,
+          min_value: 20,
+          max_value: 80,
+          step: 1,
+          unit: "%",
+        }),
+        makeSettingField({
+          key: "humidity_min_level",
+          entity_id: "number.living_hum_min",
+          value: 20,
+          min_value: 10,
+          max_value: 100,
+          step: 1,
+          unit: "%",
+        }),
+        makeSettingField({
+          key: "humidity_max_level",
+          entity_id: "number.living_hum_max",
+          value: 80,
+          min_value: 10,
+          max_value: 100,
+          step: 1,
+          unit: "%",
+        }),
+      ],
+      co2_settings: [
+        makeSettingField({
+          key: "co2_starting_point",
+          entity_id: "number.living_co2_start",
+          value: null,
+          min_value: 400,
+          max_value: 1500,
+          step: 50,
+          unit: "ppm",
+        }),
+        makeSettingField({
+          key: "co2_min_level",
+          entity_id: "number.living_co2_min",
+          value: 20,
+          min_value: 10,
+          max_value: 100,
+          step: 1,
+          unit: "%",
+        }),
+        makeSettingField({
+          key: "co2_max_level",
+          entity_id: "number.living_co2_max",
+          value: 80,
+          min_value: 10,
+          max_value: 100,
+          step: 1,
+          unit: "%",
+        }),
+      ],
+      device_settings: {
+        night_ventilation_duration: makeSettingField({
+          key: "night_ventilation_duration",
+          entity_id: "number.living_night_dur",
+          value: 360,
+          min_value: 60,
+          max_value: 600,
+          step: 30,
+          unit: "min",
+        }),
+      },
+      device_switches: {
+        standby_close_flaps: makeSwitchSettingField({
+          key: "standby_close_flaps",
+          entity_id: "switch.living_flaps",
+          value: null,
+          synced: true,
+        }),
+      },
+      copy_targets: [makeUnitTarget({ key: "slave_3", name: "Bedroom", available: true })],
+    });
+
+    const el = mountSettingsCard(
+      {
+        unit: "slave_2",
+        show_header: true,
+        show_unit_badge: false,
+        show_profile_badge: true,
+        language: "en",
+      },
+      makeMockHass({
+        callService: startService,
+        callWS: async (msg) => {
+          wsCalls.push(msg);
+          if (msg.type === WS_COMMANDS.syncDeviceSettings) {
+            await refreshGate.promise;
+            return { ok: true };
+          }
+          if (msg.type === WS_COMMANDS.copyDeviceSettings) {
+            await copyGate.promise;
+            return { ok: true };
+          }
+          return payload;
+        },
+      }),
+    );
+
+    await vi.waitFor(() => {
+      expect(el.shadowRoot?.querySelector(".us-header-meta")).not.toBeNull();
+    });
+    const root = el.shadowRoot!;
+    expect(root.querySelector(".us-unit-name")).toBeNull();
+    expect(root.querySelector(".us-header-meta .mv-chip")?.textContent?.trim()).toBe(
+      "M-WRG-II-E-T-F",
+    );
+    expect(root.querySelector(".us-sync-status")).toBeNull();
+
+    // Expand all sections: toggle null-valued switch, exercise slider preview/cancel & input blur/Escape without editing.
+    requireEl<HTMLButtonElement>(el, '[data-action="toggle-all"]').click();
+    await el.updateComplete;
+
+    const flapsSwitch = requireEl<HTMLButtonElement>(
+      el,
+      '[data-field-key="standby_close_flaps"] button[role="switch"]',
+    );
+    flapsSwitch.click();
+    await el.updateComplete;
+    expect(flapsSwitch.getAttribute("aria-checked")).toBe("true");
+
+    const humMinSlider = requireEl<HTMLElement>(
+      el,
+      '[data-field-key="humidity_min_level"] mv-airflow-slider',
+    );
+    // Cancel without prior preview is a safe no-op; double preview preserves original pre-drag value.
+    humMinSlider.dispatchEvent(new CustomEvent("airflow-cancel", { bubbles: true }));
+    humMinSlider.dispatchEvent(
+      new CustomEvent("airflow-preview", { detail: { value: 30 }, bubbles: true }),
+    );
+    humMinSlider.dispatchEvent(
+      new CustomEvent("airflow-preview", { detail: { value: 40 }, bubbles: true }),
+    );
+    humMinSlider.dispatchEvent(new CustomEvent("airflow-cancel", { bubbles: true }));
+    await el.updateComplete;
+
+    const nightInput = requireEl<HTMLInputElement>(
+      el,
+      '[data-field-key="night_ventilation_duration"] input.us-num-input',
+    );
+    // Pressing Escape or blurring when not actively editing leaves value untouched.
+    nightInput.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    nightInput.dispatchEvent(new Event("blur", { bubbles: true }));
+    await el.updateComplete;
+
+    // Start night_ventilation program on non-subscribed card triggers fallback refresh.
+    requireEl<HTMLButtonElement>(el, '[data-start-program="night_ventilation"]').click();
+    await vi.waitFor(() => {
+      expect(startService).toHaveBeenCalledWith("select", "select_option", {
+        entity_id: "select.living_operation_mode",
+        option: "night_ventilation",
+      });
+    });
+
+    // Entryless copy + disconnect mid-flight.
+    requireEl<HTMLButtonElement>(el, '[data-action="copy"]').click();
+    await el.updateComplete;
+    requireEl<HTMLButtonElement>(el, '[data-copy-target="slave_3"]').click();
+    await el.updateComplete;
+    requireEl<HTMLButtonElement>(el, "[data-copy-apply]").click();
+    await el.updateComplete;
+    el.remove();
+    copyGate.resolve({});
+    await Promise.resolve();
+    await Promise.resolve();
+
+    // Entryless refresh disconnected mid-flight exits cleanly.
+    const el2 = mountSettingsCard(
+      { unit: "slave_2", language: "en" },
+      makeMockHass({
+        callWS: async (msg) => {
+          if (msg.type === WS_COMMANDS.syncDeviceSettings) {
+            await refreshGate.promise;
+            return { ok: true };
+          }
+          return payload;
+        },
+      }),
+    );
+    await vi.waitFor(() => {
+      expect(el2.shadowRoot?.querySelector('[data-action="refresh"]')).not.toBeNull();
+    });
+    requireEl<HTMLButtonElement>(el2, '[data-action="refresh"]').click();
+    el2.remove();
+    refreshGate.reject(new Error("late refresh error"));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(
+      wsCalls.some((m) => m.type === WS_COMMANDS.copyDeviceSettings && !("entry_id" in m)),
+    ).toBe(true);
   });
 });

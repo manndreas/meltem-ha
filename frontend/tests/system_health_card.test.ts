@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { MeltemSystemHealthCard } from "../src/cards/system_health/system-health-card.ts";
 import type { SystemHealthPayload } from "../src/generated/ws_types.ts";
 import { defineElementOnce } from "../src/registry.ts";
+import { WS_COMMANDS } from "../src/shared/ws_commands.ts";
 import {
   makeGatewayPairingPayload,
   makeSystemHealthPayload as makePayload,
@@ -2373,5 +2374,297 @@ describe("MeltemSystemHealthCard rendering & diagnostics", () => {
     await card.updateComplete;
     expect(mustQuery(card, ".sh-unit-right .mv-chip").textContent?.trim()).toBe("Offline");
     card.remove();
+  });
+
+  it("clears reload holdover when the 10 s timer expires and restores focus when dismissing a confirm-modal error", async () => {
+    vi.useFakeTimers();
+    try {
+      const payload = makePayload({
+        can_manage_gateway: true,
+        units: [makeUnit({ key: "slave_2", name: "Living", slave: 2 })],
+      });
+      let failReboot = true;
+      const { hass, push } = makeSubHass(payload, {
+        callWS: async (msg) => {
+          if (msg.type === "meltem_ventilation/reboot_gateway") {
+            if (failReboot) {
+              failReboot = false;
+              throw new Error("Gateway busy");
+            }
+            return { ok: true };
+          }
+          return { ok: true };
+        },
+      });
+      const card = mountHealthCard({ show_header: true }, hass);
+      await vi.advanceTimersByTimeAsync(0);
+      await card.updateComplete;
+
+      mustQuery<HTMLButtonElement>(card, ".sh-gw-mgmt-toggle").click();
+      await card.updateComplete;
+      mustQuery<HTMLButtonElement>(card, '[data-action="reboot"]').click();
+      await card.updateComplete;
+
+      // 1. Trigger a reboot error inside the confirm dialog, focus its dismiss button, and dismiss.
+      mustQuery<HTMLButtonElement>(card, '[data-action="confirm-modal"]').click();
+      await Promise.resolve();
+      await Promise.resolve();
+      await card.updateComplete;
+      const dismissBtn = mustQuery<HTMLButtonElement>(card, ".sh-dialog-error .mv-retry-btn");
+      dismissBtn.focus();
+      dismissBtn.click();
+      await card.updateComplete;
+      expect(query(card, ".sh-dialog-error .mv-retry-btn")).toBeNull();
+
+      // 1b. Clicking cancel when dialog.open is already false still clears modal state cleanly.
+      const dialogEl = mustQuery<HTMLDialogElement>(card, "dialog.sh-confirm-dialog");
+      dialogEl.removeAttribute("open");
+      mustQuery<HTMLButtonElement>(card, ".sh-dialog-cancel").click();
+      await card.updateComplete;
+      expect(query(card, ".sh-dialog-cancel")).toBeNull();
+
+      // Re-open reboot confirm modal for holdover check.
+      mustQuery<HTMLButtonElement>(card, '[data-action="reboot"]').click();
+      await card.updateComplete;
+
+      // 2. Confirm reboot -> arms reload holdover -> push missing payload -> advance past 10 s timer.
+      mustQuery<HTMLButtonElement>(card, '[data-action="confirm-modal"]').click();
+      await Promise.resolve();
+      await Promise.resolve();
+      await card.updateComplete;
+      expect(mustQuery<HTMLDialogElement>(card, "dialog.sh-confirm-dialog").open).toBe(false);
+      push({ ...payload, found: false, gateway: null });
+      await card.updateComplete;
+      expect(query(card, ".sh-reload-banner")).not.toBeNull();
+
+      await vi.advanceTimersByTimeAsync(10_500);
+      await card.updateComplete;
+      expect(query(card, ".sh-reload-banner")).toBeNull();
+      card.remove();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("handles non-subscribed self-test refreshes, unfocused error dismissal, clock ticks over collapsed stale groups, and fallback pairing events", async () => {
+    vi.useFakeTimers();
+    try {
+      let selfTestRunning = false;
+      const startGate = createDeferred<unknown>();
+      const cancelGate = createDeferred<unknown>();
+      const wsCalls: Array<Record<string, unknown>> = [];
+
+      const makeStPayload = () =>
+        makePayload({
+          entry_id: null,
+          can_manage_gateway: true,
+          gateway: makeSystemHealthGateway({ last_answer_iso: null }),
+          units: [
+            makeUnit({
+              key: "slave_2",
+              name: "Living",
+              slave: 2,
+              available: false,
+              connectivity: false,
+              last_successful_update: null,
+              read_groups: [makeReadGroup({ group: "flow", stale: true })],
+            }),
+          ],
+          self_test: {
+            status: selfTestRunning ? "running" : "idle",
+            can_run: true,
+            started_at: null,
+            finished_at: null,
+            current_room_key: null,
+            current_step: null,
+            total_units: 1,
+            completed_units: 0,
+            units: [],
+          },
+          pairing: makeGatewayPairingPayload({
+            status: "failed",
+            mode: "p2p",
+            series_choice: "auto",
+            current_pass: 1,
+            total_passes: 2,
+            started_at: "2026-12-22T19:50:00Z",
+            error_code: "timeout",
+          }),
+        });
+
+      const card = mountHealthCard(
+        { show_header: true },
+        makeMockHass({
+          callWS: async (msg) => {
+            wsCalls.push(msg);
+            if (msg.type === WS_COMMANDS.startSelfTest) {
+              selfTestRunning = true;
+              return { ok: true };
+            }
+            if (msg.type === WS_COMMANDS.cancelSelfTest) {
+              selfTestRunning = false;
+              return { ok: true };
+            }
+            if (msg.type === WS_COMMANDS.syncGatewayTimeSettings) {
+              throw new Error("Sync failed");
+            }
+            return makeStPayload();
+          },
+        }),
+      );
+      await vi.advanceTimersByTimeAsync(0);
+      await card.updateComplete;
+
+      // 1. Advance clock interval while expanded offline unit has collapsed read groups (hits collapseAll continue branch).
+      await vi.advanceTimersByTimeAsync(10_500);
+      await card.updateComplete;
+
+      // 2. Non-subscribed startSelfTest & cancelSelfTest trigger fallback refresh.
+      mustQuery<HTMLButtonElement>(card, ".sh-selftest-toggle").click();
+      await card.updateComplete;
+      // Make gateway online via fresh hass fetch for start/cancel.
+      const onlinePayload = makePayload({
+        entry_id: null,
+        can_manage_gateway: true,
+        units: [makeUnit({ key: "slave_2", name: "Living", slave: 2 })],
+        self_test: {
+          status: "idle",
+          can_run: true,
+          started_at: null,
+          finished_at: null,
+          current_room_key: null,
+          current_step: null,
+          total_units: 1,
+          completed_units: 0,
+          units: [],
+        },
+      });
+      let failStart = true;
+      const card2 = mountHealthCard(
+        { show_header: true },
+        makeMockHass({
+          callWS: async (msg) => {
+            wsCalls.push(msg);
+            if (msg.type === WS_COMMANDS.startSelfTest) {
+              if (failStart) {
+                failStart = false;
+                throw new Error("Busy");
+              }
+              selfTestRunning = true;
+              return { ok: true };
+            }
+            if (msg.type === WS_COMMANDS.cancelSelfTest) {
+              selfTestRunning = false;
+              return { ok: true };
+            }
+            if (msg.type === WS_COMMANDS.syncGatewayTimeSettings) {
+              throw new Error("Clock sync error");
+            }
+            return {
+              ...onlinePayload,
+              self_test: {
+                ...onlinePayload.self_test!,
+                status: selfTestRunning ? "running" : "idle",
+              },
+            };
+          },
+        }),
+      );
+      await vi.advanceTimersByTimeAsync(0);
+      await card2.updateComplete;
+
+      // Dismiss self-test error while focus is outside error box (restoreFocus = false).
+      mustQuery<HTMLButtonElement>(card2, ".sh-selftest-toggle").click();
+      await card2.updateComplete;
+      mustQuery<HTMLButtonElement>(card2, ".sh-selftest-start").click();
+      await Promise.resolve();
+      await Promise.resolve();
+      await card2.updateComplete;
+      mustQuery<HTMLButtonElement>(card2, ".sh-selftest-error .mv-retry-btn").click();
+      await card2.updateComplete;
+      expect(query(card2, ".sh-selftest-error .mv-retry-btn")).toBeNull();
+
+      // Non-subscribed start + cancel succeed and trigger fallback refresh.
+      mustQuery<HTMLButtonElement>(card2, ".sh-selftest-start").click();
+      await Promise.resolve();
+      await Promise.resolve();
+      await vi.advanceTimersByTimeAsync(0);
+      await card2.updateComplete;
+      mustQuery<HTMLButtonElement>(card2, ".sh-selftest-cancel").click();
+      await Promise.resolve();
+      await Promise.resolve();
+      await vi.advanceTimersByTimeAsync(0);
+      await card2.updateComplete;
+
+      // Dismiss gateway action error without focus inside error box (restoreFocus = false).
+      mustQuery<HTMLButtonElement>(card2, ".sh-gw-mgmt-toggle").click();
+      await card2.updateComplete;
+      mustQuery<HTMLButtonElement>(card2, '[data-action="sync-tz"]').click();
+      await Promise.resolve();
+      await Promise.resolve();
+      await card2.updateComplete;
+      mustQuery<HTMLButtonElement>(card2, ".sh-gw-mgmt-error .mv-retry-btn").click();
+      await card2.updateComplete;
+      expect(query(card2, ".sh-gw-mgmt-error .mv-retry-btn")).toBeNull();
+
+      // Open pairing dialog and dispatch failure-acknowledged without detail.failureKey (uses fallback).
+      mustQuery<HTMLButtonElement>(card2, ".sh-gw-mgmt-pair").click();
+      await Promise.resolve();
+      await Promise.resolve();
+      await card2.updateComplete;
+      const pairingEl = query(card2, "mv-pairing-dialog");
+      if (pairingEl) {
+        pairingEl.dispatchEvent(
+          new CustomEvent("mv-pairing-failure-acknowledged", {
+            bubbles: true,
+            composed: true,
+            detail: {},
+          }),
+        );
+      }
+      card2.remove();
+      card.remove();
+
+      // 3. Disconnecting mid-flight on startSelfTest and cancelSelfTest exits cleanly.
+      const card3 = mountHealthCard(
+        { show_header: true },
+        makeMockHass({
+          callWS: async (msg) => {
+            if (msg.type === WS_COMMANDS.startSelfTest) return startGate.promise;
+            return onlinePayload;
+          },
+        }),
+      );
+      await vi.advanceTimersByTimeAsync(0);
+      await card3.updateComplete;
+      mustQuery<HTMLButtonElement>(card3, ".sh-selftest-toggle").click();
+      await card3.updateComplete;
+      mustQuery<HTMLButtonElement>(card3, ".sh-selftest-start").click();
+      card3.remove();
+      startGate.reject(new Error("late start"));
+
+      const card4 = mountHealthCard(
+        { show_header: true },
+        makeMockHass({
+          callWS: async (msg) => {
+            if (msg.type === WS_COMMANDS.cancelSelfTest) return cancelGate.promise;
+            return {
+              ...onlinePayload,
+              self_test: { ...onlinePayload.self_test!, status: "running" },
+            };
+          },
+        }),
+      );
+      await vi.advanceTimersByTimeAsync(0);
+      await card4.updateComplete;
+      mustQuery<HTMLButtonElement>(card4, ".sh-selftest-cancel").click();
+      card4.remove();
+      cancelGate.resolve({ ok: true });
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(wsCalls.some((m) => m.type === WS_COMMANDS.cancelSelfTest)).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

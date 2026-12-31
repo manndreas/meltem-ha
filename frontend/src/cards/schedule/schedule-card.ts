@@ -18,7 +18,6 @@
  */
 
 import { html, nothing, type TemplateResult } from "lit";
-import { live } from "lit/directives/live.js";
 
 import "../../components/airflow_slider.ts";
 import { ConfirmActionController } from "../../controllers/confirm_action.ts";
@@ -32,7 +31,6 @@ import type {
   ScheduleSwitchPointPayload,
   UnitSchedulePayload,
 } from "../../generated/ws_types.ts";
-import { formatAirflow } from "../../shared/format.ts";
 import { WS_COMMANDS } from "../../shared/ws_commands.ts";
 import { MV_SWITCH_STYLES } from "../../styles/card_patterns.ts";
 import {
@@ -75,12 +73,12 @@ import {
   resolveCardLang,
   tCard,
 } from "../shared.ts";
+import { renderScheduleCopyPanel, renderScheduleForm } from "./schedule-form.ts";
 import {
   buildDayAccessibleSummary,
   buildDayTimelineSegments,
   buildDeleteSchedulePayload,
   buildSaveSchedulePayload,
-  copyTargetIncompatibleLabels,
   createAddDraft,
   createEditDraft,
   findCarryOverPoint,
@@ -89,9 +87,6 @@ import {
   formatScheduleTime,
   normalizeWeekday,
   pointsForDay,
-  SCHEDULE_AIRFLOW_MAX,
-  SCHEDULE_AIRFLOW_STEP,
-  SCHEDULE_MANUAL_AIRFLOW_MIN,
   type ScheduleCardConfig,
   type ScheduleDraft,
   type ScheduleSegmentTone,
@@ -106,9 +101,6 @@ import {
 import { SCHEDULE_STYLES } from "./schedule-styles.ts";
 
 let _scheduleInstanceCounter = 0;
-
-const _WEEKDAYS_PRESET: readonly WeekdayIndex[] = [0, 1, 2, 3, 4];
-const _WEEKEND_PRESET: readonly WeekdayIndex[] = [5, 6];
 const _LEGEND_TONES: ReadonlyArray<
   readonly [
     ScheduleSegmentTone,
@@ -1041,336 +1033,6 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
     `;
   }
 
-  private _renderCopyPanel(
-    payload: UnitSchedulePayload,
-    lang: string,
-  ): TemplateResult | typeof nothing {
-    if (!this._copyOpen || !payload.can_manage) return nothing;
-    const labels = resolveCardLabels(SCHEDULE_CARD_I18N, lang);
-    const common = resolveCardLabels(COMMON_UI_I18N, lang);
-
-    const selectedTargets = payload.copy_targets.filter(
-      (target) => target.available && this._copyTargets.has(target.key),
-    );
-    const warningTargets = selectedTargets.filter((target) => target.incompatible_modes.length > 0);
-    const applyLabel =
-      selectedTargets.length === 1
-        ? labels.copy_apply_btn_one
-        : tCard(SCHEDULE_CARD_I18N, lang, "copy_apply_btn", {
-            count: selectedTargets.length,
-          });
-
-    return html`
-      <div class="sc-copy-panel" role="region" aria-labelledby="${this._uid}-copy-title">
-        <div class="sc-panel-head">
-          <h3 id="${this._uid}-copy-title" class="sc-panel-title">${labels.copy_panel_title}</h3>
-          <button
-            type="button"
-            class="mv-chip"
-            ?disabled=${this._copyRunning}
-            @click=${() => this._closeCopyPanel(true)}
-          >
-            <span>${common.close}</span>
-          </button>
-        </div>
-
-        <div class="sc-chip-row">
-          ${payload.copy_targets.map((target) => {
-            const selected = this._copyTargets.has(target.key);
-            return html`
-              <button
-                type="button"
-                class="mv-chip ${selected ? "is-active" : ""}"
-                aria-pressed=${selected ? "true" : "false"}
-                ?disabled=${!target.available || this._copyRunning}
-                @click=${() => this._toggleCopyTarget(target.key)}
-              >
-                ${
-                  selected ? html`<ha-icon icon="mdi:check" aria-hidden="true"></ha-icon>` : nothing
-                }
-                <span>${target.name}${target.available ? "" : ` (${common.unavailable})`}</span>
-              </button>
-            `;
-          })}
-        </div>
-
-        ${
-          warningTargets.length > 0
-            ? html`
-                <div class="sc-copy-warnings">
-                  ${warningTargets.map((target) => {
-                    const modesText = copyTargetIncompatibleLabels(target, lang).join(", ");
-                    return renderAlertRow({
-                      severity: "warning",
-                      title: tCard(SCHEDULE_CARD_I18N, lang, "copy_profile_warning", {
-                        unit: target.name,
-                        modes: modesText,
-                      }),
-                    });
-                  })}
-                </div>
-              `
-            : nothing
-        }
-
-        ${
-          this._copyRunning
-            ? html`
-                <div class="sc-copy-progress" role="status" aria-live="polite">
-                  <span>
-                    ${tCard(SCHEDULE_CARD_I18N, lang, "copy_progress", {
-                      done: Math.min(this._copyDone + 1, this._copyTotal),
-                      total: this._copyTotal,
-                    })}
-                  </span>
-                  <button
-                    type="button"
-                    class="mv-btn-secondary"
-                    @click=${() => this._cancelCopy()}
-                  >
-                    <span>${common.cancel}</span>
-                  </button>
-                </div>
-              `
-            : html`
-                <div class="sc-form-footer">
-                  <button
-                    type="button"
-                    class="mv-btn-primary"
-                    ?disabled=${selectedTargets.length === 0 || !this._isEffectiveAvailable(payload)}
-                    @click=${() => void this._onRunCopy()}
-                  >
-                    <ha-icon icon="mdi:content-copy" aria-hidden="true"></ha-icon>
-                    <span>${applyLabel}</span>
-                  </button>
-                </div>
-              `
-        }
-      </div>
-    `;
-  }
-
-  private _renderForm(payload: UnitSchedulePayload, lang: string): TemplateResult | typeof nothing {
-    const draft = this._draft;
-    if (!draft || !payload.can_manage) return nothing;
-    const labels = resolveCardLabels(SCHEDULE_CARD_I18N, lang);
-    const common = resolveCardLabels(COMMON_UI_I18N, lang);
-    const isEdit = draft.editSlot !== null;
-    const validationIssue = validateScheduleDraft(draft, payload, lang);
-
-    return html`
-      <form
-        class="sc-form-panel"
-        aria-labelledby="${this._uid}-form-title"
-        novalidate
-        @submit=${(ev: Event) => void this._onSubmitForm(ev)}
-      >
-        <div class="sc-panel-head">
-          <h3 id="${this._uid}-form-title" class="sc-panel-title">
-            ${isEdit ? labels.form_edit_title : labels.form_add_title}
-          </h3>
-          <button
-            type="button"
-            class="mv-chip"
-            ?disabled=${this._saving}
-            @click=${() => this._closeForm(true)}
-          >
-            <span>${common.cancel}</span>
-          </button>
-        </div>
-
-        <fieldset class="sc-fieldset">
-          <div class="sc-legend-row">
-            <legend class="sc-field-label">${labels.form_days_label}</legend>
-            ${
-              !isEdit
-                ? html`
-                    <div class="sc-chip-row">
-                      <button
-                        type="button"
-                        class="mv-chip is-compact"
-                        ?disabled=${this._saving}
-                        @click=${() => this._setDraftDays(_WEEKDAYS_PRESET)}
-                      >
-                        <span>${labels.days_preset_weekdays}</span>
-                      </button>
-                      <button
-                        type="button"
-                        class="mv-chip is-compact"
-                        ?disabled=${this._saving}
-                        @click=${() => this._setDraftDays(_WEEKEND_PRESET)}
-                      >
-                        <span>${labels.days_preset_weekend}</span>
-                      </button>
-                      <button
-                        type="button"
-                        class="mv-chip is-compact"
-                        ?disabled=${this._saving}
-                        @click=${() => this._setDraftDays(WEEKDAY_INDICES)}
-                      >
-                        <span>${labels.days_preset_every_day}</span>
-                      </button>
-                    </div>
-                  `
-                : nothing
-            }
-          </div>
-          <div class="sc-chip-row">
-            ${WEEKDAY_INDICES.map((dayIdx) => {
-              const selected = draft.days.includes(dayIdx);
-              return html`
-                <button
-                  type="button"
-                  class="mv-chip ${selected ? "is-active" : ""}"
-                  data-form-day=${dayIdx}
-                  aria-pressed=${selected ? "true" : "false"}
-                  ?disabled=${this._saving}
-                  @click=${() => this._toggleDraftDay(dayIdx)}
-                >
-                  <span>${weekdayShortLabel(dayIdx, lang)}</span>
-                </button>
-              `;
-            })}
-          </div>
-        </fieldset>
-
-        <div class="sc-form-grid">
-          <div class="sc-field">
-            <label class="sc-field-label" for="${this._uid}-time">${labels.form_time_label}</label>
-            <input
-              id="${this._uid}-time"
-              class="sc-time-input"
-              type="time"
-              required
-              aria-invalid=${validationIssue?.code === "invalid_time" ? "true" : nothing}
-              .value=${live(draft.timeText)}
-              ?disabled=${this._saving}
-              @input=${(ev: Event) => this._onTimeInput(ev)}
-            />
-          </div>
-
-          <div class="sc-field">
-            <label class="sc-field-label" for="${this._uid}-mode">${labels.form_mode_label}</label>
-            <select
-              id="${this._uid}-mode"
-              class="mv-select sc-mode-select"
-              .value=${live(draft.mode)}
-              ?disabled=${this._saving}
-              @change=${(ev: Event) => this._onModeChange(ev)}
-            >
-              ${payload.allowed_modes.map(
-                (mode) => html`
-                  <option value=${mode} ?selected=${draft.mode === mode}>
-                    ${formatScheduleModeSummary(mode, null, null, payload.preset_airflows, lang)}
-                  </option>
-                `,
-              )}
-            </select>
-          </div>
-        </div>
-
-        ${
-          draft.mode === "manual"
-            ? html`
-                <div class="sc-field">
-                  <div class="sc-slider-head">
-                    <span class="sc-field-label">${labels.form_airflow_label}</span>
-                    <span class="sc-slider-val">${formatAirflow(draft.manualAirflow)}</span>
-                  </div>
-                  <mv-airflow-slider
-                    .value=${draft.manualAirflow}
-                    .min=${SCHEDULE_MANUAL_AIRFLOW_MIN}
-                    .max=${SCHEDULE_AIRFLOW_MAX}
-                    .step=${SCHEDULE_AIRFLOW_STEP}
-                    tone="balanced"
-                    .label=${labels.form_airflow_label}
-                    .language=${lang}
-                    ?disabled=${this._saving}
-                    @airflow-preview=${(ev: CustomEvent<{ value: number }>) =>
-                      this._updateSliderField("manualAirflow", ev)}
-                    @airflow-commit=${(ev: CustomEvent<{ value: number }>) =>
-                      this._updateSliderField("manualAirflow", ev)}
-                  ></mv-airflow-slider>
-                </div>
-              `
-            : nothing
-        }
-
-        ${
-          draft.mode === "unbalanced"
-            ? html`
-                <div class="sc-form-grid">
-                  <div class="sc-field">
-                    <div class="sc-slider-head">
-                      <span class="sc-field-label">${labels.form_supply_airflow_label}</span>
-                      <span class="sc-slider-val">${formatAirflow(draft.supplyAirflow)}</span>
-                    </div>
-                    <mv-airflow-slider
-                      .value=${draft.supplyAirflow}
-                      .min=${0}
-                      .max=${SCHEDULE_AIRFLOW_MAX}
-                      .step=${SCHEDULE_AIRFLOW_STEP}
-                      tone="supply"
-                      .label=${labels.form_supply_airflow_label}
-                      .language=${lang}
-                      ?disabled=${this._saving}
-                      @airflow-preview=${(ev: CustomEvent<{ value: number }>) =>
-                        this._updateSliderField("supplyAirflow", ev)}
-                      @airflow-commit=${(ev: CustomEvent<{ value: number }>) =>
-                        this._updateSliderField("supplyAirflow", ev)}
-                    ></mv-airflow-slider>
-                  </div>
-                  <div class="sc-field">
-                    <div class="sc-slider-head">
-                      <span class="sc-field-label">${labels.form_extract_airflow_label}</span>
-                      <span class="sc-slider-val">${formatAirflow(draft.extractAirflow)}</span>
-                    </div>
-                    <mv-airflow-slider
-                      .value=${draft.extractAirflow}
-                      .min=${0}
-                      .max=${SCHEDULE_AIRFLOW_MAX}
-                      .step=${SCHEDULE_AIRFLOW_STEP}
-                      tone="extract"
-                      .label=${labels.form_extract_airflow_label}
-                      .language=${lang}
-                      ?disabled=${this._saving}
-                      @airflow-preview=${(ev: CustomEvent<{ value: number }>) =>
-                        this._updateSliderField("extractAirflow", ev)}
-                      @airflow-commit=${(ev: CustomEvent<{ value: number }>) =>
-                        this._updateSliderField("extractAirflow", ev)}
-                    ></mv-airflow-slider>
-                  </div>
-                </div>
-              `
-            : nothing
-        }
-
-        ${renderLiveRegion({
-          role: "alert",
-          politeness: "assertive",
-          content: validationIssue
-            ? renderAlertRow({
-                severity: "error",
-                title: validationIssue.message,
-              })
-            : nothing,
-        })}
-
-        <div class="sc-form-footer">
-          <button
-            type="submit"
-            class="mv-btn-primary"
-            aria-busy=${this._saving ? "true" : nothing}
-            ?disabled=${Boolean(validationIssue) || this._saving || !this._isEffectiveAvailable(payload)}
-          >
-            <ha-icon icon="mdi:check" aria-hidden="true"></ha-icon>
-            <span>${this._saving ? labels.form_saving : labels.form_save_btn}</span>
-          </button>
-        </div>
-      </form>
-    `;
-  }
-
   private _renderTimeline(
     payload: UnitSchedulePayload,
     sortedPoints: readonly ScheduleSwitchPointPayload[],
@@ -1780,8 +1442,36 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
 
           ${this._renderAdminActions(data, sortedPoints.length, lang)}
           ${this._renderClearConfirmBar(data, sortedPoints.length, lang)}
-          ${this._renderCopyPanel(data, lang)}
-          ${this._renderForm(data, lang)}
+          ${renderScheduleCopyPanel({
+            uid: this._uid,
+            payload: data,
+            lang,
+            copyOpen: this._copyOpen,
+            copyTargets: this._copyTargets,
+            copyRunning: this._copyRunning,
+            copyDone: this._copyDone,
+            copyTotal: this._copyTotal,
+            effectiveAvailable: this._isEffectiveAvailable(data),
+            onClose: () => this._closeCopyPanel(true),
+            onToggleTarget: (key) => this._toggleCopyTarget(key),
+            onCancelCopy: () => this._cancelCopy(),
+            onRunCopy: () => void this._onRunCopy(),
+          })}
+          ${renderScheduleForm({
+            uid: this._uid,
+            payload: data,
+            lang,
+            draft: this._draft,
+            saving: this._saving,
+            effectiveAvailable: this._isEffectiveAvailable(data),
+            onSubmit: (ev) => void this._onSubmitForm(ev),
+            onClose: () => this._closeForm(true),
+            onSetDraftDays: (days) => this._setDraftDays(days),
+            onToggleDraftDay: (day) => this._toggleDraftDay(day),
+            onTimeInput: (ev) => this._onTimeInput(ev),
+            onModeChange: (ev) => this._onModeChange(ev),
+            onSliderChange: (field, ev) => this._updateSliderField(field, ev),
+          })}
           ${this._renderTimeline(data, sortedPoints, today, lang)}
           ${this._renderDetailPane(data, sortedPoints, today, lang)}
         </div>

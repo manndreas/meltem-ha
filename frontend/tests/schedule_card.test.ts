@@ -1133,4 +1133,99 @@ describe("MeltemScheduleCard rendering, permissions & interactions", () => {
       "Gateway offline",
     );
   });
+
+  it("toggles master schedule switch ON from off, handles entryless mutations and copy target re-select, and ignores mid-flight completions after disconnect", async () => {
+    const callService = vi.fn(async () => undefined);
+    const saveGate = createDeferred<unknown>();
+    const copyGate = createDeferred<unknown>();
+    const wsCalls: Array<Record<string, unknown>> = [];
+
+    const el = mountScheduleCard(
+      { unit: "slave_2", language: "en" },
+      makeMockHass({
+        callService,
+        callWS: async (msg) => {
+          wsCalls.push(msg);
+          if (msg.type === WS_COMMANDS.saveSchedulePoint) {
+            await saveGate.promise;
+            return { ok: true };
+          }
+          if (msg.type === WS_COMMANDS.copySchedule) {
+            await copyGate.promise;
+            return { results: [] };
+          }
+          return makeUnitSchedulePayload({
+            entry_id: null,
+            time_program_active: false,
+            copy_targets: [
+              makeScheduleCopyTarget({ key: "slave_3", name: "Bedroom", available: true }),
+            ],
+          });
+        },
+      }),
+    );
+
+    await vi.waitFor(() => {
+      expect(el.shadowRoot?.querySelector(".mv-switch")).not.toBeNull();
+    });
+    const root = el.shadowRoot!;
+
+    // 1. Master switch OFF -> ON invokes switch.turn_on.
+    root.querySelector<HTMLButtonElement>(".mv-switch")!.click();
+    await vi.waitFor(() => {
+      expect(callService).toHaveBeenCalledWith("switch", "turn_on", {
+        entity_id: "switch.living_time_program",
+      });
+    });
+
+    // 2. Open copy panel, toggle target off then back on, then trigger copy and disconnect mid-flight.
+    root.querySelector<HTMLButtonElement>(".sc-copy-btn")!.click();
+    await el.updateComplete;
+    const targetChip = root.querySelector<HTMLButtonElement>(".sc-copy-panel .sc-chip-row button")!;
+    targetChip.click();
+    await el.updateComplete;
+    expect(targetChip.getAttribute("aria-pressed")).toBe("false");
+    targetChip.click();
+    await el.updateComplete;
+    expect(targetChip.getAttribute("aria-pressed")).toBe("true");
+    root.querySelector<HTMLButtonElement>(".sc-copy-panel .mv-btn-primary")!.click();
+    await el.updateComplete;
+    el.remove();
+    copyGate.resolve({});
+    await Promise.resolve();
+    await Promise.resolve();
+
+    // 3. Entryless save rejected/resolved after disconnect exits cleanly without crashing.
+    const el2 = mountScheduleCard(
+      { unit: "slave_2", language: "en" },
+      makeMockHass({
+        callWS: async (msg) => {
+          if (msg.type === WS_COMMANDS.saveSchedulePoint) {
+            await saveGate.promise;
+            return { ok: true };
+          }
+          return makeUnitSchedulePayload({ entry_id: null });
+        },
+      }),
+    );
+    await vi.waitFor(() => {
+      expect(el2.shadowRoot?.querySelector(".sc-add-btn")).not.toBeNull();
+    });
+    el2.shadowRoot!.querySelector<HTMLButtonElement>(".sc-add-btn")!.click();
+    await el2.updateComplete;
+    const timeInput = el2.shadowRoot!.querySelector<HTMLInputElement>("input.sc-time-input")!;
+    timeInput.value = "12:30";
+    timeInput.dispatchEvent(new Event("input", { bubbles: true }));
+    await el2.updateComplete;
+    el2
+      .shadowRoot!.querySelector<HTMLFormElement>("form.sc-form-panel")!
+      .dispatchEvent(new Event("submit", { cancelable: true }));
+    el2.remove();
+    saveGate.reject(new Error("late save error"));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(wsCalls.some((m) => m.type === WS_COMMANDS.copySchedule && !("entry_id" in m))).toBe(
+      true,
+    );
+  });
 });
