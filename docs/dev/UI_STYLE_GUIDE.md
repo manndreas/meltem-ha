@@ -922,7 +922,7 @@ Verify every new or redesigned card against this checklist before merging:
 | `--mv-outdoor-color` | `#26a69a` | Outdoor air (`Außenluft`) |
 | `--mv-exhaust-color` | `#78909c` | Exhaust air (`Fortluft`) |
 | `--mv-recovery-color` | `var(--success-color, #10b981)` | Heat recovery / optimal range |
-| `--mv-intensive-color` | `#ef6c00` | Intensive ventilation override |
+| `--mv-intensive-color` | `#e64a19` | Intensive ventilation override |
 | `--mv-co2-color` | `#8b5cf6` | CO₂ curve / air-quality series accent |
 | `--mv-voc-color` | `#db2777` | VOC curve / air-quality series accent |
 

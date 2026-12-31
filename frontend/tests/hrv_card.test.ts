@@ -222,12 +222,12 @@ describe("hrv-logic pure helpers", () => {
     expect(hrvFlowModeBadge("supply_only", en, common)).toEqual({
       label: en.state_supply_only,
       tone: "info",
-      icon: "mdi:arrow-right-circle-outline",
+      icon: "mdi:home-import-outline",
     });
     expect(hrvFlowModeBadge("extract_only", en, common)).toEqual({
       label: en.state_extract_only,
       tone: "warn",
-      icon: "mdi:arrow-left-circle-outline",
+      icon: "mdi:home-export-outline",
     });
     expect(hrvFlowModeBadge("stopped", en, common)).toEqual({
       label: en.state_stopped,
@@ -602,10 +602,10 @@ describe("MeltemHeatRecoveryCard DOM rendering & interactions", () => {
     expect(card.shadowRoot?.querySelector(".mv-hrv-node-outdoor")?.textContent).not.toContain(
       "m³/h",
     );
-    // Exhaust icon points outward (left) instead of right-pointing mdi:export.
+    // Exhaust icon uses Meltem home-export glyph instead of generic arrows.
     expect(
       card.shadowRoot?.querySelector(
-        ".mv-hrv-node-exhaust ha-icon[icon='mdi:arrow-left-circle-outline']",
+        ".mv-hrv-node-exhaust ha-icon[icon='mdi:home-export-outline']",
       ),
     ).not.toBeNull();
     // Comfort delta & human-readable dehumidification copy.

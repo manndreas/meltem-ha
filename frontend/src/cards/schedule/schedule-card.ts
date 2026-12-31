@@ -17,12 +17,13 @@
  *   dirty-draft `preventDefault()` protection.
  */
 
-import { html, nothing, type TemplateResult } from "lit";
+import { html, nothing, type PropertyValues, type TemplateResult } from "lit";
 
 import "../../components/airflow_slider.ts";
 import { ConfirmActionController } from "../../controllers/confirm_action.ts";
 import { DeviceConfigUnitSyncController } from "../../controllers/device_config_unit_sync.ts";
 import { EscapeController } from "../../controllers/escape.ts";
+import { OutsidePointerController } from "../../controllers/outside_pointer.ts";
 import { extractHaErrorMessage } from "../../errors.ts";
 import { COMMON_UI_I18N } from "../../generated/i18n/common.ts";
 import { SCHEDULE_CARD_I18N } from "../../generated/i18n/schedule.ts";
@@ -62,6 +63,7 @@ import {
   renderPostLoadErrorBanner,
 } from "../chrome.ts";
 import { cardMeta } from "../meta.ts";
+import { PopoutPositionController } from "../popout_position.ts";
 import {
   buildEntityWatchKey,
   callHaService,
@@ -144,6 +146,7 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
     _selectedDay: { state: true },
     _showAll: { state: true },
     _draft: { state: true },
+    _formAnchor: { state: true },
     _saving: { state: true },
     _deletingSlot: { state: true },
     _refreshing: { state: true },
@@ -160,6 +163,8 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
   private readonly _uid = `sc${++_scheduleInstanceCounter}`;
   private readonly _clearConfirm: ConfirmActionController<"clear">;
   private readonly _escape: EscapeController;
+  private readonly _outsidePointer: OutsidePointerController;
+  private readonly _popoutPosition: PopoutPositionController;
   private readonly _unitSync: DeviceConfigUnitSyncController;
 
   private _dayInitialized = false;
@@ -170,6 +175,7 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
   declare private _selectedDay: WeekdayIndex;
   declare private _showAll: boolean;
   declare private _draft: ScheduleDraft | null;
+  declare private _formAnchor: "toolbar" | "day" | number;
   declare private _saving: boolean;
   declare private _deletingSlot: number | null;
   declare private _refreshing: boolean;
@@ -191,6 +197,7 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
     this._selectedDay = 0;
     this._showAll = false;
     this._draft = null;
+    this._formAnchor = "toolbar";
     this._saving = false;
     this._deletingSlot = null;
     this._refreshing = false;
@@ -207,6 +214,8 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
       isBusy: () => this._clearing,
     });
     this._escape = new EscapeController(this);
+    this._outsidePointer = new OutsidePointerController(this);
+    this._popoutPosition = new PopoutPositionController(this);
     this._unitSync = new DeviceConfigUnitSyncController(this, {
       isEnabled: () => this._config.sync_selected_unit === true,
       getConfigEntryId: () => this._config.entry_id,
@@ -223,10 +232,67 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
     });
   }
 
+  private _isInsideActivePopout(path: readonly EventTarget[]): boolean {
+    const activeSelector = this._copyOpen
+      ? '.sc-popout-anchor[data-menu="copy"]'
+      : this._clearConfirm.isOpen
+        ? '.sc-popout-anchor[data-menu="clear"]'
+        : this._formAnchor === "toolbar"
+          ? '.sc-popout-anchor[data-menu="add"]'
+          : this._formAnchor === "day"
+            ? ".sc-detail-head"
+            : `.sc-point-row[data-slot="${this._formAnchor}"]`;
+    const anchor = this.shadowRoot?.querySelector(activeSelector);
+    if (anchor && path.includes(anchor)) return true;
+    const fallbackForm = this.shadowRoot?.querySelector(".sc-form-panel");
+    return Boolean(fallbackForm && path.includes(fallbackForm));
+  }
+
+  protected override updated(changed: PropertyValues): void {
+    super.updated(changed);
+    const hasOpenPopout = this._copyOpen || this._draft !== null || this._clearConfirm.isOpen;
+    this._outsidePointer.sync(
+      !this._isBusy() && hasOpenPopout,
+      () => {
+        if (this._copyOpen) {
+          this._closeCopyPanel(false);
+        } else if (this._clearConfirm.isOpen) {
+          this._clearConfirm.close(false);
+        } else if (this._draft !== null) {
+          this._closeForm(false);
+        }
+      },
+      (path) => this._isInsideActivePopout(path),
+    );
+    const preferFormAbove = this._formAnchor === "day" || typeof this._formAnchor === "number";
+    this._popoutPosition.sync(hasOpenPopout, () => [
+      {
+        panel: this.shadowRoot?.querySelector<HTMLElement>(".sc-copy-panel"),
+        preferredPlacement: "below",
+      },
+      {
+        panel: this.shadowRoot?.querySelector<HTMLElement>(
+          '.sc-popout-anchor[data-menu="clear"] > .mv-confirm-bar',
+        ),
+        preferredPlacement: "below",
+      },
+      {
+        panel: this.shadowRoot?.querySelector<HTMLElement>(".sc-form-panel"),
+        preferredPlacement: preferFormAbove ? "above" : "below",
+      },
+    ]);
+  }
+
   override disconnectedCallback(): void {
     this._opGen += 1;
     this._copyCancelled = true;
+    this._copyOpen = false;
+    this._draft = null;
+    this._formAnchor = "toolbar";
     this._clearConfirm.reset();
+    this._outsidePointer.stop();
+    this._popoutPosition.stop();
+    this._escape.stop();
     super.disconnectedCallback();
   }
 
@@ -417,28 +483,57 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
     );
   }
 
-  private _openDraft(draft: ScheduleDraft): void {
+  private _openDraft(draft: ScheduleDraft, anchor: "toolbar" | "day" | number): void {
     this._actionError = null;
     this._copyOpen = false;
     this._clearConfirm.close(false);
+    this._formAnchor = anchor;
     this._draft = draft;
     this._syncEscape();
     focusShadowElement(this, `#${this._uid}-time`);
   }
 
-  private _openAddForm(payload: UnitSchedulePayload, days: readonly WeekdayIndex[]): void {
-    this._openDraft(createAddDraft(days, payload.allowed_modes));
+  private _openAddForm(
+    payload: UnitSchedulePayload,
+    days: readonly WeekdayIndex[],
+    anchor: "toolbar" | "day" = "toolbar",
+  ): void {
+    if (this._draft !== null && this._draft.editSlot === null && this._formAnchor === anchor) {
+      this._closeForm(false);
+      return;
+    }
+    this._openDraft(createAddDraft(days, payload.allowed_modes), anchor);
   }
 
   private _openEditForm(point: ScheduleSwitchPointPayload): void {
-    this._openDraft(createEditDraft(point));
+    if (
+      this._draft !== null &&
+      this._draft.editSlot === point.slot &&
+      this._formAnchor === point.slot
+    ) {
+      this._closeForm(false);
+      return;
+    }
+    this._openDraft(createEditDraft(point), point.slot);
   }
 
   private _closeForm(restoreFocus: boolean): void {
+    const prevAnchor = this._formAnchor;
     this._draft = null;
+    this._formAnchor = "toolbar";
     this._syncEscape();
     if (restoreFocus) {
-      focusShadowElement(this, [".sc-add-btn", `#${this._uid}-day-tab-${this._selectedDay}`]);
+      const selectors =
+        typeof prevAnchor === "number"
+          ? [
+              `.sc-point-row[data-slot="${prevAnchor}"] .sc-point-edit`,
+              ".sc-add-btn",
+              `#${this._uid}-day-tab-${this._selectedDay}`,
+            ]
+          : prevAnchor === "day"
+            ? [".sc-day-add-btn", ".sc-add-btn", `#${this._uid}-day-tab-${this._selectedDay}`]
+            : [".sc-add-btn", `#${this._uid}-day-tab-${this._selectedDay}`];
+      focusShadowElement(this, selectors);
     }
   }
 
@@ -815,12 +910,11 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
     }
   }
 
-  private _renderHeader(
+  private _renderMasterControls(
     payload: UnitSchedulePayload,
     lang: string,
-  ): TemplateResult | typeof nothing {
-    if (this._config.show_header === false) return nothing;
-
+    includeOfflineChip: boolean,
+  ): TemplateResult {
     const labels = resolveCardLabels(SCHEDULE_CARD_I18N, lang);
     const common = resolveCardLabels(COMMON_UI_I18N, lang);
     const active = payload.time_program_active === true;
@@ -831,50 +925,31 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
       effectiveAvailable && Boolean(payload.time_program_entity_id) && !this._togglingMaster;
     const writeBadge = computeWriteStatusBadge(payload.time_program_write_status, null, common);
 
-    const suffixChips: TemplateResult[] = [];
-    if (this._config.show_unit_badge !== false && payload.name) {
-      suffixChips.push(
-        renderEntityChip(this, {
-          label: payload.name,
-          compact: true,
-          muted: true,
-        }),
-      );
-    }
-    if (this._config.show_profile_badge === true && payload.profile_label) {
-      suffixChips.push(
-        renderEntityChip(this, {
-          label: payload.profile_label,
-          compact: true,
-          muted: true,
-        }),
-      );
-    }
-
-    const offlineChip = !effectiveAvailable
-      ? gatewayOffline
-        ? html`
-            <span class="mv-chip is-compact is-muted" title=${labels.gateway_offline}>
-              <ha-icon icon="mdi:lan-disconnect" aria-hidden="true"></ha-icon>
-              <span>${common.gateway_offline}</span>
-            </span>
-          `
-        : isInitializing
+    const offlineChip =
+      includeOfflineChip && !effectiveAvailable
+        ? gatewayOffline
           ? html`
-              <span class="mv-chip is-compact is-muted" title=${common.initializing_detail}>
-                <ha-icon icon="mdi:progress-clock" aria-hidden="true"></ha-icon>
-                <span>${common.initializing}</span>
-              </span>
-            `
-          : html`
-              <span class="mv-chip is-compact is-warn" title=${labels.unit_offline}>
+              <span class="mv-chip is-compact is-muted" title=${labels.gateway_offline}>
                 <ha-icon icon="mdi:lan-disconnect" aria-hidden="true"></ha-icon>
-                <span>${common.unavailable}</span>
+                <span>${common.gateway_offline}</span>
               </span>
             `
-      : nothing;
+          : isInitializing
+            ? html`
+                <span class="mv-chip is-compact is-muted" title=${common.initializing_detail}>
+                  <ha-icon icon="mdi:progress-clock" aria-hidden="true"></ha-icon>
+                  <span>${common.initializing}</span>
+                </span>
+              `
+            : html`
+                <span class="mv-chip is-compact is-warn" title=${labels.unit_offline}>
+                  <ha-icon icon="mdi:lan-disconnect" aria-hidden="true"></ha-icon>
+                  <span>${common.unavailable}</span>
+                </span>
+              `
+        : nothing;
 
-    const trailing = html`
+    return html`
       <div class="sc-header-trailing">
         ${offlineChip}
         ${
@@ -904,6 +979,39 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
         </button>
       </div>
     `;
+  }
+
+  private _renderHeader(
+    payload: UnitSchedulePayload,
+    lang: string,
+  ): TemplateResult | typeof nothing {
+    if (this._config.show_header === false) return nothing;
+
+    const labels = resolveCardLabels(SCHEDULE_CARD_I18N, lang);
+    const active = payload.time_program_active === true;
+    const gatewayOffline = payload.gateway_connected === false;
+    const effectiveAvailable = this._isEffectiveAvailable(payload);
+    const isInitializing = !payload.available && payload.initializing === true && !gatewayOffline;
+
+    const suffixChips: TemplateResult[] = [];
+    if (this._config.show_unit_badge !== false && payload.name) {
+      suffixChips.push(
+        renderEntityChip(this, {
+          label: payload.name,
+          compact: true,
+          muted: true,
+        }),
+      );
+    }
+    if (this._config.show_profile_badge === true && payload.profile_label) {
+      suffixChips.push(
+        renderEntityChip(this, {
+          label: payload.profile_label,
+          compact: true,
+          muted: true,
+        }),
+      );
+    }
 
     return renderCardHeader({
       icon: "mdi:calendar-clock",
@@ -916,7 +1024,28 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
           : "off",
       title: labels.title,
       titleSuffix: suffixChips.length > 0 ? html`${suffixChips}` : nothing,
-      trailing,
+      trailing: this._renderMasterControls(payload, lang, true),
+    });
+  }
+
+  private _renderScheduleFormFragment(
+    data: UnitSchedulePayload,
+    lang: string,
+  ): TemplateResult | typeof nothing {
+    return renderScheduleForm({
+      uid: this._uid,
+      payload: data,
+      lang,
+      draft: this._draft,
+      saving: this._saving,
+      effectiveAvailable: this._isEffectiveAvailable(data),
+      onSubmit: (ev) => void this._onSubmitForm(ev),
+      onClose: () => this._closeForm(true),
+      onSetDraftDays: (days) => this._setDraftDays(days),
+      onToggleDraftDay: (day) => this._toggleDraftDay(day),
+      onTimeInput: (ev) => this._onTimeInput(ev),
+      onModeChange: (ev) => this._onModeChange(ev),
+      onSliderChange: (field, ev) => this._updateSliderField(field, ev),
     });
   }
 
@@ -929,6 +1058,14 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
     const common = resolveCardLabels(COMMON_UI_I18N, lang);
 
     if (!payload.can_manage) {
+      if (this._config.show_header === false) {
+        return html`
+          <div class="sc-actions">
+            <p class="sc-readonly-note">${labels.readonly_admin_hint}</p>
+            <div class="sc-actions-trailing">${this._renderMasterControls(payload, lang, false)}</div>
+          </div>
+        `;
+      }
       return html`<p class="sc-readonly-note">${labels.readonly_admin_hint}</p>`;
     }
 
@@ -942,25 +1079,48 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
 
     return html`
       <div class="sc-actions">
-        <button
-          type="button"
-          class="mv-btn-primary sc-add-btn"
-          ?disabled=${!canAdd}
-          @click=${() => this._openAddForm(payload, [this._selectedDay])}
-        >
-          <ha-icon icon="mdi:plus" aria-hidden="true"></ha-icon>
-          <span>${labels.btn_add}</span>
-        </button>
-        <button
-          type="button"
-          class="mv-btn-secondary sc-copy-btn ${this._copyOpen ? "is-active" : ""}"
-          aria-pressed=${this._copyOpen ? "true" : "false"}
-          ?disabled=${!canCopy}
-          @click=${() => this._toggleCopyPanel(payload)}
-        >
-          <ha-icon icon="mdi:content-copy" aria-hidden="true"></ha-icon>
-          <span>${labels.btn_copy}</span>
-        </button>
+        <div class="sc-popout-anchor" data-menu="add">
+          <button
+            type="button"
+            class="mv-btn-primary sc-add-btn"
+            aria-expanded=${this._draft !== null && this._formAnchor === "toolbar" ? "true" : "false"}
+            aria-controls=${this._draft !== null && this._formAnchor === "toolbar" ? `${this._uid}-form-panel` : nothing}
+            ?disabled=${!canAdd}
+            @click=${() => this._openAddForm(payload, [this._selectedDay], "toolbar")}
+          >
+            <ha-icon icon="mdi:plus" aria-hidden="true"></ha-icon>
+            <span>${labels.btn_add}</span>
+          </button>
+          ${this._draft !== null && this._formAnchor === "toolbar" ? this._renderScheduleFormFragment(payload, lang) : nothing}
+        </div>
+        <div class="sc-popout-anchor" data-menu="copy">
+          <button
+            type="button"
+            class="mv-btn-secondary sc-copy-btn ${this._copyOpen ? "is-active" : ""}"
+            aria-expanded=${this._copyOpen ? "true" : "false"}
+            aria-controls=${this._copyOpen ? `${this._uid}-copy-panel` : nothing}
+            ?disabled=${!canCopy}
+            @click=${() => this._toggleCopyPanel(payload)}
+          >
+            <ha-icon icon="mdi:content-copy" aria-hidden="true"></ha-icon>
+            <span>${labels.btn_copy}</span>
+          </button>
+          ${renderScheduleCopyPanel({
+            uid: this._uid,
+            payload,
+            lang,
+            copyOpen: this._copyOpen,
+            copyTargets: this._copyTargets,
+            copyRunning: this._copyRunning,
+            copyDone: this._copyDone,
+            copyTotal: this._copyTotal,
+            effectiveAvailable,
+            onClose: () => this._closeCopyPanel(true),
+            onToggleTarget: (key) => this._toggleCopyTarget(key),
+            onCancelCopy: () => this._cancelCopy(),
+            onRunCopy: () => void this._onRunCopy(),
+          })}
+        </div>
         <button
           type="button"
           class="mv-btn-secondary"
@@ -974,16 +1134,29 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
         ${
           pointCount > 0
             ? html`
-                <button
-                  type="button"
-                  class="mv-btn-secondary is-danger sc-clear-btn"
-                  ?disabled=${!canClear}
-                  @click=${() => this._openClearConfirm()}
-                >
-                  <ha-icon icon="mdi:trash-can-outline" aria-hidden="true"></ha-icon>
-                  <span>${labels.btn_clear_all}</span>
-                </button>
+                <div class="sc-popout-anchor" data-menu="clear">
+                  <button
+                    type="button"
+                    class="mv-btn-secondary is-danger sc-clear-btn"
+                    aria-expanded=${this._clearConfirm.is("clear") ? "true" : "false"}
+                    aria-controls=${this._clearConfirm.is("clear") ? `${this._uid}-clear-confirm` : nothing}
+                    ?disabled=${!canClear}
+                    @click=${() =>
+                      this._clearConfirm.is("clear")
+                        ? this._clearConfirm.close(false)
+                        : this._openClearConfirm()}
+                  >
+                    <ha-icon icon="mdi:trash-can-outline" aria-hidden="true"></ha-icon>
+                    <span>${labels.btn_clear_all}</span>
+                  </button>
+                  ${this._renderClearConfirmBar(payload, pointCount, lang)}
+                </div>
               `
+            : nothing
+        }
+        ${
+          this._config.show_header === false
+            ? html`<div class="sc-actions-trailing">${this._renderMasterControls(payload, lang, false)}</div>`
             : nothing
         }
       </div>
@@ -1004,6 +1177,7 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
     });
     return html`
       <div
+        id="${this._uid}-clear-confirm"
         class="mv-confirm-bar is-danger"
         role="region"
         aria-label=${labels.btn_clear_all}
@@ -1221,9 +1395,11 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
                 ? html`
                     <button
                       type="button"
-                      class="mv-chip"
+                      class="mv-chip sc-day-add-btn ${this._draft !== null && this._formAnchor === "day" ? "is-active" : ""}"
+                      aria-expanded=${this._draft !== null && this._formAnchor === "day" ? "true" : "false"}
+                      aria-controls=${this._draft !== null && this._formAnchor === "day" ? `${this._uid}-form-panel` : nothing}
                       ?disabled=${!canAddForDay}
-                      @click=${() => this._openAddForm(payload, [activeDay])}
+                      @click=${() => this._openAddForm(payload, [activeDay], "day")}
                     >
                       <ha-icon icon="mdi:plus" aria-hidden="true"></ha-icon>
                       <span>${tCard(SCHEDULE_CARD_I18N, lang, "btn_add_for_day", { day: shortDay })}</span>
@@ -1256,7 +1432,15 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
                 : nothing
             }
           </div>
+          ${this._draft !== null && this._formAnchor === "day" ? this._renderScheduleFormFragment(payload, lang) : nothing}
         </div>
+        ${
+          this._draft !== null &&
+          typeof this._formAnchor === "number" &&
+          !visiblePts.some((pt) => pt.slot === this._formAnchor)
+            ? this._renderScheduleFormFragment(payload, lang)
+            : nothing
+        }
 
         ${
           carryOver
@@ -1305,8 +1489,9 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
                         lang,
                       );
                       const isDeleting = this._deletingSlot === point.slot;
+                      const isEditingRow = this._draft !== null && this._formAnchor === point.slot;
                       return html`
-                        <div class="mv-divider-item sc-point-row">
+                        <div class="mv-divider-item sc-point-row" data-slot=${point.slot}>
                           <div class="sc-point-info">
                             <span
                               class="sc-point-swatch sc-seg-${tone}"
@@ -1321,7 +1506,9 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
                                   <div class="sc-point-actions">
                                     <button
                                       type="button"
-                                      class="mv-chip"
+                                      class="mv-chip sc-point-edit ${isEditingRow ? "is-active" : ""}"
+                                      aria-expanded=${isEditingRow ? "true" : "false"}
+                                      aria-controls=${isEditingRow ? `${this._uid}-form-panel` : nothing}
                                       aria-label=${tCard(
                                         SCHEDULE_CARD_I18N,
                                         lang,
@@ -1354,6 +1541,7 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
                                 `
                               : nothing
                           }
+                          ${isEditingRow ? this._renderScheduleFormFragment(payload, lang) : nothing}
                         </div>
                       `;
                     })}
@@ -1396,11 +1584,13 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
             max: data.max_slots,
           });
 
+    const headerHidden = this._config.show_header === false;
+
     return html`
       <ha-card>
         ${this._renderHeader(data, lang)}
         <div class="mv-stack">
-          <p class="sc-subtitle">${subtitle}</p>
+          ${headerHidden ? nothing : html`<p class="sc-subtitle">${subtitle}</p>`}
 
           ${renderPostLoadErrorBanner(this._widget.error, common.retry, () => {
             void this._widget.refresh();
@@ -1422,7 +1612,7 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
           })}
 
           ${
-            !this._isEffectiveAvailable(data) && this._config.show_header === false
+            !this._isEffectiveAvailable(data) && headerHidden
               ? !data.available && data.initializing === true && data.gateway_connected !== false
                 ? renderAlertRow({
                     severity: "info",
@@ -1441,39 +1631,9 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
           }
 
           ${this._renderAdminActions(data, sortedPoints.length, lang)}
-          ${this._renderClearConfirmBar(data, sortedPoints.length, lang)}
-          ${renderScheduleCopyPanel({
-            uid: this._uid,
-            payload: data,
-            lang,
-            copyOpen: this._copyOpen,
-            copyTargets: this._copyTargets,
-            copyRunning: this._copyRunning,
-            copyDone: this._copyDone,
-            copyTotal: this._copyTotal,
-            effectiveAvailable: this._isEffectiveAvailable(data),
-            onClose: () => this._closeCopyPanel(true),
-            onToggleTarget: (key) => this._toggleCopyTarget(key),
-            onCancelCopy: () => this._cancelCopy(),
-            onRunCopy: () => void this._onRunCopy(),
-          })}
-          ${renderScheduleForm({
-            uid: this._uid,
-            payload: data,
-            lang,
-            draft: this._draft,
-            saving: this._saving,
-            effectiveAvailable: this._isEffectiveAvailable(data),
-            onSubmit: (ev) => void this._onSubmitForm(ev),
-            onClose: () => this._closeForm(true),
-            onSetDraftDays: (days) => this._setDraftDays(days),
-            onToggleDraftDay: (day) => this._toggleDraftDay(day),
-            onTimeInput: (ev) => this._onTimeInput(ev),
-            onModeChange: (ev) => this._onModeChange(ev),
-            onSliderChange: (field, ev) => this._updateSliderField(field, ev),
-          })}
           ${this._renderTimeline(data, sortedPoints, today, lang)}
           ${this._renderDetailPane(data, sortedPoints, today, lang)}
+          ${headerHidden ? html`<p class="sc-subtitle sc-subtitle-footer">${subtitle}</p>` : nothing}
         </div>
       </ha-card>
     `;

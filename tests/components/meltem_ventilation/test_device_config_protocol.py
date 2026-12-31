@@ -102,8 +102,10 @@ from custom_components.meltem_ventilation.models import (
 )
 from custom_components.meltem_ventilation.write_confirmation import (
     BASE_MODE_WRITES,
-    _readback_value,
     write_group,
+)
+from custom_components.meltem_ventilation.write_confirmation import (
+    readback_value as _readback_value,
 )
 
 from .common import read_events

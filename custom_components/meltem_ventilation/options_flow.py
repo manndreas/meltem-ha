@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import logging
+from collections import Counter
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 import probatio as vol
@@ -12,6 +14,7 @@ from homeassistant.config_entries import (
     ConfigFlowResult,
     ConfigSubentry,
 )
+from homeassistant.core import HomeAssistant
 from homeassistant.helpers.selector import (
     BooleanSelector,
     EntitySelector,
@@ -25,6 +28,8 @@ from .const import (
     CONF_MAX_REQUESTS_PER_SECOND,
     CONF_NAME_IS_DEVICE_NAME,
     CONF_PROFILE,
+    CONF_ROOM_ORDER,
+    CONF_ROOM_SORT_MODE,
     CONF_SHOW_SIDEBAR_DASHBOARD,
     CONF_SLAVE,
     CONF_UNIT_KEY,
@@ -33,6 +38,7 @@ from .const import (
     DEFAULT_SCAN_SLAVE_START,
     DEFAULT_SHOW_SIDEBAR_DASHBOARD,
     HUMIDITY_PROFILES,
+    RoomSortMode,
 )
 from .coordinator import MeltemDataUpdateCoordinator
 from .filter_maintenance import (
@@ -48,6 +54,7 @@ from .flow_helpers import (
     DIN_INSULATION_LEVEL_SELECTOR,
     FILTER_CHECK_MODE_SELECTOR,
     MAX_REQUEST_RATE_SELECTOR,
+    ROOM_SORT_MODE_SELECTOR,
     async_confirm_profile_mismatch_step,
     async_normalize_serial_port,
     async_probe_units,
@@ -67,11 +74,22 @@ from .flow_helpers import (
 from .frontend.panel import async_sync_sidebar_dashboard
 from .gateway_connection import gateway_connection_from_data
 from .modbus_helpers import MeltemModbusError
-from .models import UnitProbeResult
-from .units import loaded_coordinator, unit_data, unit_rooms, unit_subentries, unit_subentry
+from .models import RoomConfig, UnitProbeResult
+from .units import (
+    loaded_coordinator,
+    parse_room_order,
+    parse_room_sort_mode,
+    resolve_unit_display_name,
+    sort_rooms,
+    unit_data,
+    unit_rooms,
+    unit_subentries,
+    unit_subentry,
+)
 from .ventilation_concept import (
     CONF_DIN_INSULATION_LEVEL,
     CONF_LIVING_AREA_M2,
+    CONF_OUTDOOR_TEMPERATURE_ENTITY,
     CONF_PLANNER_INTENSIVE,
     CONF_PLANNER_MOISTURE_PROTECTION,
     CONF_PLANNER_NOMINAL,
@@ -152,6 +170,33 @@ def _optional_suggested(key: str, suggested_value: object | None) -> vol.Optiona
     return vol.Optional(key, description={"suggested_value": suggested_value})
 
 
+def _room_physics_display_names(
+    hass: HomeAssistant,
+    entry_id: str,
+    rooms_sorted: Sequence[tuple[int, Mapping[str, Any]]],
+) -> dict[int, str]:
+    """Return unique, area-aware display labels for each unit in ``room_physics``."""
+
+    room_configs = [
+        RoomConfig(
+            key=str(room[CONF_UNIT_KEY]),
+            name=str(room.get("name") or f"Unit {slave}"),
+            profile=str(room.get(CONF_PROFILE) or ""),
+            slave=slave,
+        )
+        for slave, room in rooms_sorted
+    ]
+    raw_names = {
+        cfg.slave: resolve_unit_display_name(hass, entry_id, room_configs, cfg)
+        for cfg in room_configs
+    }
+    counts = Counter(label.casefold() for label in raw_names.values())
+    return {
+        slave: f"{label} (#{slave})" if counts[label.casefold()] > 1 else label
+        for slave, label in raw_names.items()
+    }
+
+
 class MeltemVentilationOptionsFlow(config_entries.OptionsFlow):
     """Handle runtime options and gateway rescans.
 
@@ -186,15 +231,22 @@ class MeltemVentilationOptionsFlow(config_entries.OptionsFlow):
             )
         )
 
+    @property
+    def _room_sort_mode(self) -> RoomSortMode:
+        """Return the currently configured room sort mode."""
+
+        return parse_room_sort_mode(self.config_entry.options.get(CONF_ROOM_SORT_MODE))
+
     def _options_payload(
         self,
         request_rate: float | None = None,
         *,
         show_sidebar_dashboard: bool | None = None,
+        room_sort_mode: RoomSortMode | None = None,
     ) -> dict[str, object]:
         """Return the persisted options payload for finishing an options flow."""
 
-        return {
+        payload: dict[str, object] = {
             **self.config_entry.options,
             CONF_MAX_REQUESTS_PER_SECOND: (
                 self._max_requests_per_second if request_rate is None else request_rate
@@ -205,6 +257,9 @@ class MeltemVentilationOptionsFlow(config_entries.OptionsFlow):
                 else show_sidebar_dashboard
             ),
         }
+        if room_sort_mode is not None:
+            payload[CONF_ROOM_SORT_MODE] = room_sort_mode
+        return payload
 
     @property
     def _existing_rooms(self) -> dict[int, dict[str, Any]]:
@@ -365,15 +420,37 @@ class MeltemVentilationOptionsFlow(config_entries.OptionsFlow):
     ) -> ConfigFlowResult:
         """Configure per-room volumes and optional cold-surface temperature sensors."""
 
-        rooms_sorted = [
-            (slave, room)
-            for slave, room in sorted(self._existing_rooms.items())
+        existing_by_slave = {
+            slave: room
+            for slave, room in self._existing_rooms.items()
             if DEFAULT_SCAN_SLAVE_START <= slave <= DEFAULT_SCAN_SLAVE_END
-        ]
-        if not rooms_sorted:
+        }
+        if not existing_by_slave:
             return self.async_abort(reason="no_units_configured")
+        room_configs = [
+            RoomConfig(
+                key=str(room[CONF_UNIT_KEY]),
+                name=str(room.get("name") or f"Unit {slave}"),
+                profile=str(room.get(CONF_PROFILE) or ""),
+                slave=slave,
+            )
+            for slave, room in sorted(existing_by_slave.items())
+        ]
+        ordered_configs = sort_rooms(
+            self.hass,
+            self.config_entry.entry_id,
+            room_configs,
+            sort_mode=self.config_entry.options.get(CONF_ROOM_SORT_MODE),
+            custom_order=parse_room_order(self.config_entry.options.get(CONF_ROOM_ORDER)),
+        )
+        rooms_sorted = [(cfg.slave, existing_by_slave[cfg.slave]) for cfg in ordered_configs]
         if user_input is not None:
             options = self._options_payload()
+            raw_outdoor = user_input.get(CONF_OUTDOOR_TEMPERATURE_ENTITY)
+            if isinstance(raw_outdoor, str) and raw_outdoor.strip():
+                options[CONF_OUTDOOR_TEMPERATURE_ENTITY] = raw_outdoor.strip()
+            else:
+                options.pop(CONF_OUTDOOR_TEMPERATURE_ENTITY, None)
             room_volumes: dict[str, float] = {}
             surface_entities: dict[str, str] = {}
             for slave, room in rooms_sorted:
@@ -396,17 +473,21 @@ class MeltemVentilationOptionsFlow(config_entries.OptionsFlow):
             return self.async_create_entry(title="", data=options)
 
         concept = VentilationConceptConfig.from_options(self.config_entry.options)
-        names_by_slave = device_names_by_slave(
+        display_names = _room_physics_display_names(
             self.hass,
             self.config_entry.entry_id,
-            (room for _, room in rooms_sorted),
+            rooms_sorted,
         )
-        schema_fields: dict[Any, Any] = {}
+        schema_fields: dict[Any, Any] = {
+            _optional_suggested(
+                CONF_OUTDOOR_TEMPERATURE_ENTITY,
+                concept.outdoor_temperature_entity,
+            ): _SURFACE_TEMPERATURE_SELECTOR,
+        }
         placeholders: dict[str, str] = {}
         for slave, room in rooms_sorted:
             room_key = str(room[CONF_UNIT_KEY])
-            display_name = names_by_slave.get(slave) or str(room.get("name") or f"Unit {slave}")
-            placeholders[f"slave_{slave}_name"] = display_name
+            placeholders[f"slave_{slave}_name"] = display_names[slave]
             schema_fields[
                 _optional_suggested(f"volume_slave_{slave}", concept.room_volume(room_key))
             ] = _ROOM_VOLUME_SELECTOR
@@ -431,7 +512,13 @@ class MeltemVentilationOptionsFlow(config_entries.OptionsFlow):
 
         if user_input is not None:
             show_sidebar = bool(user_input[CONF_SHOW_SIDEBAR_DASHBOARD])
-            options = self._options_payload(show_sidebar_dashboard=show_sidebar)
+            sort_mode = parse_room_sort_mode(
+                user_input.get(CONF_ROOM_SORT_MODE, self._room_sort_mode)
+            )
+            options = self._options_payload(
+                show_sidebar_dashboard=show_sidebar,
+                room_sort_mode=sort_mode,
+            )
             if self._coordinator is None:
                 self.hass.config_entries.async_update_entry(self.config_entry, options=options)
                 await async_sync_sidebar_dashboard(self.hass)
@@ -445,6 +532,10 @@ class MeltemVentilationOptionsFlow(config_entries.OptionsFlow):
                         CONF_SHOW_SIDEBAR_DASHBOARD,
                         default=self._show_sidebar_dashboard,
                     ): BooleanSelector(),
+                    vol.Required(
+                        CONF_ROOM_SORT_MODE,
+                        default=self._room_sort_mode,
+                    ): ROOM_SORT_MODE_SELECTOR,
                 }
             ),
         )

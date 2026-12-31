@@ -646,30 +646,21 @@ class TestFilterMaintenanceSystemHealthAndOptInGating:
         dev_reg.async_update_device(d3.id, name_by_user="Lüftung", area_id=bath.id)
         dev_reg.async_update_device(d4.id, name_by_user="Lüftung", area_id=office.id)
 
-        assert [u["name"] for u in build_house_overview_response(hass)["units"]] == [
-            "Wohnzimmer",
-            "Badezimmer",
-            "Arbeitszimmer",
-        ]
+        expected_order = ["Arbeitszimmer", "Badezimmer", "Wohnzimmer"]
+        assert [u["name"] for u in build_house_overview_response(hass)["units"]] == expected_order
         assert build_room_overview_response(hass, unit="slave_2")["name"] == "Wohnzimmer"
         assert build_room_overview_response(hass, unit="Badezimmer")["unit_key"] == "slave_3"
         assert [
             u["name"]
             for u in build_climate_history_meta_response(hass, scope="house")["available_units"]
-        ] == ["Wohnzimmer", "Badezimmer", "Arbeitszimmer"]
-        assert sorted(f["name"] for f in build_filter_maintenance_response(hass)["filters"]) == [
-            "Arbeitszimmer",
-            "Badezimmer",
-            "Wohnzimmer",
-        ]
-        assert [u["name"] for u in build_system_health_response(hass)["units"]] == [
-            "Wohnzimmer",
-            "Badezimmer",
-            "Arbeitszimmer",
-        ]
+        ] == expected_order
+        assert [f["name"] for f in build_filter_maintenance_response(hass)["filters"]] == (
+            expected_order
+        )
+        assert [u["name"] for u in build_system_health_response(hass)["units"]] == expected_order
         dash = build_dashboard_config(hass, language="de")
         subview_titles = [v["title"] for v in dash["views"] if v["path"].startswith("room-")]
-        assert subview_titles == ["Wohnzimmer", "Badezimmer", "Arbeitszimmer"]
+        assert subview_titles == expected_order
 
         # 2. Two units sharing the same HA area keep their device names disambiguated.
         dev_reg.async_update_device(d2.id, name_by_user="Lüftung Nord", area_id=living.id)

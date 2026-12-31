@@ -8,12 +8,14 @@ import { live } from "lit/directives/live.js";
 
 import type { AirflowSliderTone } from "../../components/airflow_slider.ts";
 import type { AlertItemPayload, RoomOverviewPayload } from "../../generated/ws_types.ts";
+import { saveSettingsWorkspaceTarget } from "../../shared/disclosure_state.ts";
 import { cleanEntityId, finiteNumber } from "../../shared/format.ts";
 import { showToast } from "../../toast.ts";
 import {
   chipToneClass,
   type IconBadgeTone,
   iconBadgeToneClass,
+  type MenuHeadingOption,
   type MenuItemOption,
   renderAlertRow,
   renderCouplingBracket,
@@ -32,8 +34,10 @@ import {
   averageMeasuredAirflow,
   type CommonLabels,
   clampAirflow,
+  computeUnifiedTriggerInfo,
   coupledSliderValue,
   type EffectiveTargetPair,
+  hasUnifiedModeMenu,
   intensivePresetMeta,
   isFrostSplitBlocked,
   isRoomInitializing,
@@ -50,6 +54,7 @@ import {
   type RoomKpiMode,
   type RoomLabels,
   type RoomWriteBadge,
+  resolveActivePreset,
   stripUnitAlertPrefix,
 } from "./room-logic.ts";
 
@@ -98,6 +103,7 @@ export interface RoomRenderView {
   showHeader: boolean;
   showProfileBadge: boolean;
   navPath: string | undefined;
+  settingsPath: string | undefined;
   canNavigateTitle: boolean;
   moreInfoEntity: string | undefined;
   kpiMode: RoomKpiMode;
@@ -273,179 +279,27 @@ export function renderRoomCoupledSlider(
   `;
 }
 
-function _renderHeaderModeControl(
-  view: RoomRenderView,
-  opts: {
-    readonly host: HTMLElement;
-    readonly modeMenuOpen: boolean;
-    readonly onToggleModeMenu: (ev: MouseEvent) => void;
-    readonly onModeTriggerKeydown: (ev: KeyboardEvent) => void;
-    readonly onCloseModeMenu: (restoreFocus: boolean) => void;
-    readonly onSelectMode: (data: RoomOverviewPayload, option: string) => void;
-  },
-): TemplateResult {
-  const {
-    data,
-    effectiveAvailable,
-    room,
-    common,
-    modeBadge,
-    modeMenuOptions,
-    isAutomatedMode,
-    isStopped,
-    isIntensiveActive,
-    controlsDisabled,
-  } = view;
-  const {
-    host,
-    modeMenuOpen,
-    onToggleModeMenu,
-    onModeTriggerKeydown,
-    onCloseModeMenu,
-    onSelectMode,
-  } = opts;
-  if (modeMenuOptions.length === 0 || !effectiveAvailable) {
-    return renderEntityChip(host, {
-      icon: modeBadge.icon,
-      label: modeBadge.label,
-      tone: modeBadge.tone,
-      muted: isRoomInitializing(data),
-      extraClass: modeMenuOptions.length > 0 ? "mv-mode-trigger" : undefined,
-    });
-  }
-
-  const opEntity = cleanEntityId(data.entities.operation_mode);
-  const triggerDisabled = controlsDisabled || !opEntity;
-  const isManualActive = effectiveAvailable && !isAutomatedMode && !isStopped && !isIntensiveActive;
-  const sensorOpts = modeMenuOptions.filter((opt) => isSensorControlledMode(opt));
-  const programOpts = modeMenuOptions.filter((opt) => !isSensorControlledMode(opt));
-  const toMenuOption = (opt: string): MenuItemOption => ({
-    label: operationModeOptionLabel(opt, common),
-    icon: operationModeOptionIcon(opt),
-    active: effectiveAvailable && data.operation_mode === opt,
-    disabled: triggerDisabled,
-    onSelect: () => {
-      onCloseModeMenu(true);
-      onSelectMode(data, opt);
-    },
-  });
-  const items: Array<MenuItemOption | "divider"> = [
-    {
-      label: room.mode_manual,
-      icon: "mdi:fan",
-      active: isManualActive,
-      disabled: triggerDisabled,
-      onSelect: () => {
-        onCloseModeMenu(true);
-        onSelectMode(data, "inactive");
-      },
-    },
-    ...sensorOpts.map(toMenuOption),
-    ...(sensorOpts.length > 0 && programOpts.length > 0 ? (["divider"] as const) : []),
-    ...programOpts.map(toMenuOption),
-  ];
-
-  const triggerEl = host.shadowRoot?.querySelector<HTMLElement>(".mv-mode-trigger") ?? null;
-
-  return html`
-    <div class="mv-menu-anchor mv-mode-menu-anchor">
-      <button
-        type="button"
-        class="mv-chip mv-mode-trigger${chipToneClass(modeBadge.tone)}${modeMenuOpen ? " is-open" : ""}"
-        aria-haspopup="menu"
-        aria-expanded=${modeMenuOpen ? "true" : "false"}
-        title=${room.mode_select_aria}
-        ?disabled=${triggerDisabled}
-        @click=${onToggleModeMenu}
-        @keydown=${onModeTriggerKeydown}
-      >
-        <ha-icon icon=${modeBadge.icon} aria-hidden="true"></ha-icon>
-        <span class="mv-chip-truncate">${modeBadge.label}</span>
-        <span class="mv-sr-only"> (${room.mode_select_aria})</span>
-        <ha-icon
-          class="mv-mode-chevron ${modeMenuOpen ? "is-open" : ""}"
-          icon="mdi:chevron-down"
-          aria-hidden="true"
-        ></ha-icon>
-      </button>
-      ${renderMenuPanel({
-        open: modeMenuOpen,
-        items,
-        ariaLabel: room.mode_select_aria,
-        align: "end",
-        extraClass: "mv-mode-menu",
-        onClose: () => onCloseModeMenu(false),
-        restoreFocusTo: triggerEl,
-      })}
-    </div>
-  `;
-}
-
-function _renderScheduleChip(
-  view: RoomRenderView,
-  animPaused: boolean,
-  onToggleTimeProgram: (data: RoomOverviewPayload) => void,
-): TemplateResult | typeof nothing {
-  const {
-    data,
-    room,
-    timeProgramEntity,
-    isTimeProgramActive,
-    isTimeProgramPending,
-    controlsDisabled,
-  } = view;
-  if (!timeProgramEntity) return nothing;
-  const label = isTimeProgramActive ? room.schedule_chip_on : room.schedule_chip_off;
-  const ariaLabel = room.schedule_toggle_aria;
-  const title = `${label} — ${room.schedule_toggle_aria}`;
-  const pendingCls = isTimeProgramPending
-    ? ` mv-pending-pulse${animPaused ? " is-paused" : ""}`
-    : "";
-  const stateCls = isTimeProgramActive ? "is-active" : "is-muted";
-  return html`
-    <button
-      type="button"
-      class="mv-chip mv-schedule-chip ${stateCls}${pendingCls}"
-      aria-pressed=${isTimeProgramActive ? "true" : "false"}
-      aria-label=${ariaLabel}
-      title=${title}
-      ?disabled=${controlsDisabled}
-      @click=${() => onToggleTimeProgram(data)}
-    >
-      <ha-icon
-        icon=${isTimeProgramPending ? "mdi:progress-clock" : "mdi:calendar-clock"}
-        aria-hidden="true"
-      ></ha-icon>
-      <span class="mv-schedule-dot" aria-hidden="true"></span>
-      <span class="mv-schedule-label" aria-hidden="true">${label}</span>
-    </button>
-  `;
-}
-
 export function renderRoomHeader(
   view: RoomRenderView,
   opts: {
     readonly host: HTMLElement;
     readonly busy: boolean;
-    readonly animPaused: boolean;
-    readonly modeMenuOpen: boolean;
-    readonly onToggleModeMenu: (ev: MouseEvent) => void;
-    readonly onModeTriggerKeydown: (ev: KeyboardEvent) => void;
-    readonly onCloseModeMenu: (restoreFocus: boolean) => void;
-    readonly onSelectMode: (data: RoomOverviewPayload, option: string) => void;
-    readonly onToggleTimeProgram: (data: RoomOverviewPayload) => void;
     readonly onTogglePower: (data: RoomOverviewPayload) => void;
   },
 ): TemplateResult {
   const {
     data,
+    effectiveAvailable,
     common,
     badgeTone,
     fanVisual,
+    modeBadge,
     showProfileBadge,
     navPath,
+    settingsPath,
     canNavigateTitle,
     moreInfoEntity,
+    room,
   } = view;
   const { host } = opts;
 
@@ -500,8 +354,35 @@ export function renderRoomHeader(
         </div>
       </div>
       <div class="mv-room-header-end">
-        ${_renderHeaderModeControl(view, opts)}
-        ${_renderScheduleChip(view, opts.animPaused, opts.onToggleTimeProgram)}
+        ${
+          !effectiveAvailable
+            ? renderEntityChip(host, {
+                icon: modeBadge.icon,
+                label: modeBadge.label,
+                tone: modeBadge.tone,
+                muted: isRoomInitializing(data),
+                extraClass: "mv-room-status-chip",
+              })
+            : nothing
+        }
+        ${
+          settingsPath && !canNavigateTitle
+            ? html`
+                <a
+                  class="mv-icon-btn mv-room-settings-btn"
+                  href=${resolveRoomHref(settingsPath, host)}
+                  aria-label=${room.open_room_settings.replaceAll("{unit}", data.name)}
+                  title=${room.open_room_settings.replaceAll("{unit}", data.name)}
+                  @click=${(ev: MouseEvent) => {
+                    saveSettingsWorkspaceTarget(data.unit_key, "keypad", host);
+                    handleSpaLinkClick(ev, settingsPath);
+                  }}
+                >
+                  <ha-icon icon="mdi:cog-outline" aria-hidden="true"></ha-icon>
+                </a>
+              `
+            : nothing
+        }
         ${renderRoomPowerButton(view, {
           busy: opts.busy,
           onTogglePower: opts.onTogglePower,
@@ -518,40 +399,49 @@ export function renderRoomHero(
     readonly busy: boolean;
     readonly animPaused: boolean;
     readonly onTogglePower: (data: RoomOverviewPayload) => void;
+    readonly onBalanceApply: (data: RoomOverviewPayload, target: number) => void;
   },
 ): TemplateResult {
   const {
     data,
+    room,
     common,
+    target,
     headline,
     inlineWriteBadge,
     isPreviewing,
     showBalanceApply,
+    isIntensiveActive,
     compact,
     showHeader,
     splitMode,
     effectiveAvailable,
     isStopped,
   } = view;
+  const coupledTarget = coupledSliderValue(target);
+  const isSplitBalanced = headline.mode === "split" && headline.balanceDelta === common.balanced;
   const showBalanceDelta =
     !inlineWriteBadge &&
     !showBalanceApply &&
     headline.mode === "split" &&
-    Boolean(headline.balanceDelta);
+    Boolean(headline.balanceDelta) &&
+    !isSplitBalanced;
   const balanceEntity = cleanEntityId(data.entities.airflow_balance);
-  const balanceFullLabel = headline.balanceDelta
-    ? headline.balanceDelta === common.balanced
-      ? common.balanced
-      : common.balance_delta.replaceAll("{delta}", headline.balanceDelta)
-    : "";
+  const balanceFullLabel =
+    headline.balanceDelta && !isSplitBalanced
+      ? common.balance_delta.replaceAll("{delta}", headline.balanceDelta)
+      : "";
   const writeChip = renderRoomInlineWriteChip(view, "hero", opts.animPaused);
   const hasLeftChip =
-    Boolean(inlineWriteBadge) || (showBalanceDelta && Boolean(headline.balanceDelta));
-  const quietHeroLabel =
-    !splitMode &&
-    effectiveAvailable &&
-    !isStopped &&
-    (headline.mode === "balanced" || headline.mode === "pending_balanced")
+    Boolean(inlineWriteBadge) ||
+    showBalanceApply ||
+    (showBalanceDelta && Boolean(headline.balanceDelta));
+  const quietHeroLabel = isIntensiveActive
+    ? `${common.airflow} · ${common.intensive}`
+    : effectiveAvailable &&
+        !isStopped &&
+        ((!splitMode && (headline.mode === "balanced" || headline.mode === "pending_balanced")) ||
+          isSplitBalanced)
       ? `${common.airflow} · ${common.balanced}`
       : common.airflow;
 
@@ -559,6 +449,24 @@ export function renderRoomHero(
     <div class="mv-hero-row">
       <div class="mv-hero-status-slot ${headline.mode === "split" ? "is-split" : ""}">
         ${writeChip}
+        ${
+          !inlineWriteBadge && showBalanceApply
+            ? renderEntityChip(opts.host, {
+                icon: "mdi:scale-balance",
+                label: html`
+                  <span>${room.balance_apply.replaceAll("{value}", String(coupledTarget))}</span>
+                  <span class="mv-sr-only">
+                    ${common.m3h_unit} —
+                    ${room.balance_apply_aria.replaceAll("{value}", String(coupledTarget))}
+                  </span>
+                `,
+                tone: "info",
+                compact: true,
+                extraClass: "mv-balance-apply-btn",
+                onClick: () => opts.onBalanceApply(data, coupledTarget),
+              })
+            : nothing
+        }
         ${
           showBalanceDelta && headline.balanceDelta
             ? renderEntityChip(opts.host, {
@@ -662,28 +570,16 @@ export function renderRoomStatusStrip(
   opts: {
     readonly host: HTMLElement;
     readonly onRetryWrite: (data: RoomOverviewPayload) => void;
-    readonly onBalanceApply: (data: RoomOverviewPayload, target: number) => void;
   },
 ): TemplateResult | typeof nothing {
-  const {
-    data,
-    room,
-    common,
-    target,
-    writeBadge,
-    isFrostLocked,
-    showBalanceApply,
-    canRetryWrite,
-    controlsDisabled,
-  } = view;
+  const { data, room, writeBadge, isFrostLocked, canRetryWrite, controlsDisabled } = view;
   const persistentWriteBadge =
     writeBadge && !isTransientWriteStatus(writeBadge.status) ? writeBadge : null;
   const isTerminalIssue =
     persistentWriteBadge !== null && isTerminalWriteIssue(persistentWriteBadge.status);
-  const coupledTarget = coupledSliderValue(target);
   const showFrostNotice = isFrostLocked;
 
-  if (!persistentWriteBadge && !showBalanceApply && !showFrostNotice) return nothing;
+  if (!persistentWriteBadge && !showFrostNotice) return nothing;
 
   return html`
     <div class="mv-status-strip">
@@ -726,24 +622,6 @@ export function renderRoomStatusStrip(
               label: room.frost_split_blocked,
               tone: "info",
               extraClass: "mv-frost-lock-chip",
-            })
-          : nothing
-      }
-      ${
-        showBalanceApply
-          ? renderEntityChip(opts.host, {
-              icon: "mdi:scale-balance",
-              label: html`
-                <span>${room.balance_apply.replaceAll("{value}", String(coupledTarget))}</span>
-                <span class="mv-sr-only">
-                  ${common.m3h_unit} —
-                  ${room.balance_apply_aria.replaceAll("{value}", String(coupledTarget))}
-                </span>
-              `,
-              tone: "info",
-              compact: true,
-              extraClass: "mv-balance-apply-btn",
-              onClick: () => opts.onBalanceApply(data, coupledTarget),
             })
           : nothing
       }
@@ -879,7 +757,7 @@ export function renderRoomSliders(
           ${_renderSplitSliderRow(view, {
             side: "supply",
             tone: supplyTone,
-            icon: "mdi:arrow-right-circle-outline",
+            icon: "mdi:home-import-outline",
             label: common.supply,
             preview: opts.previewSupply,
             target: supplyTarget,
@@ -916,7 +794,7 @@ export function renderRoomSliders(
           ${_renderSplitSliderRow(view, {
             side: "extract",
             tone: extractTone,
-            icon: "mdi:arrow-left-circle-outline",
+            icon: "mdi:home-export-outline",
             label: common.extract,
             preview: opts.previewExtract,
             target: extractTarget,
@@ -955,93 +833,317 @@ export function renderRoomSliders(
   `;
 }
 
+function _renderUnifiedModeDropdown(
+  view: RoomRenderView,
+  opts: {
+    readonly host: HTMLElement;
+    readonly animPaused: boolean;
+    readonly modeMenuOpen: boolean;
+    readonly onToggleModeMenu: (ev: MouseEvent) => void;
+    readonly onModeTriggerKeydown: (ev: KeyboardEvent) => void;
+    readonly onCloseModeMenu: (restoreFocus: boolean) => void;
+    readonly onSelectMode: (data: RoomOverviewPayload, option: string) => void;
+    readonly onSelectPreset: (data: RoomOverviewPayload, option: string) => void;
+    readonly onToggleTimeProgram: (data: RoomOverviewPayload) => void;
+  },
+): TemplateResult {
+  const {
+    data,
+    effectiveAvailable,
+    room,
+    common,
+    target,
+    modeBadge,
+    modeMenuOptions,
+    isAutomatedMode,
+    isStopped,
+    isIntensiveActive,
+    timeProgramEntity,
+    isTimeProgramActive,
+    isTimeProgramPending,
+    controlsDisabled,
+  } = view;
+  const {
+    host,
+    animPaused,
+    modeMenuOpen,
+    onToggleModeMenu,
+    onModeTriggerKeydown,
+    onCloseModeMenu,
+    onSelectMode,
+    onSelectPreset,
+    onToggleTimeProgram,
+  } = opts;
+  const presetEntity = cleanEntityId(data.entities.preset_mode);
+  const opEntity = cleanEntityId(data.entities.operation_mode);
+  const hasPresets = data.preset_options.length > 0;
+  const hasModes = modeMenuOptions.length > 0;
+  const hasSchedule = Boolean(timeProgramEntity);
+  const canInteractPresets = hasPresets && Boolean(presetEntity);
+  const canInteractModes = hasModes && Boolean(opEntity);
+  const triggerDisabled =
+    controlsDisabled || (!canInteractPresets && !canInteractModes && !hasSchedule);
+
+  const activePreset = resolveActivePreset(
+    data,
+    target,
+    effectiveAvailable,
+    isStopped,
+    isAutomatedMode,
+  );
+  const triggerInfo = computeUnifiedTriggerInfo(
+    data,
+    target,
+    effectiveAvailable,
+    isStopped,
+    isAutomatedMode,
+    modeBadge,
+    common,
+  );
+
+  const items: Array<MenuItemOption | MenuHeadingOption | "divider"> = [];
+
+  if (hasPresets) {
+    items.push({ kind: "heading", label: common.quick_mode, className: "mv-room-menu-heading" });
+    const overrideActive = isIntensiveActive || data.external_override_active === true;
+    for (const opt of data.preset_options) {
+      const queuedAfterOverride = effectiveAvailable && data.preset_mode === opt && overrideActive;
+      items.push({
+        label: presetOptionLabel(opt, common),
+        icon: presetOptionIcon(opt),
+        meta: presetAirflowMeta(opt, data, common),
+        active: activePreset === opt,
+        disabled: controlsDisabled || !presetEntity,
+        role: "menuitemradio",
+        title: queuedAfterOverride ? room.preset_after_override : undefined,
+        onSelect: () => {
+          onCloseModeMenu(true);
+          onSelectPreset(data, opt);
+        },
+      });
+    }
+  }
+
+  if (hasModes) {
+    if (items.length > 0) items.push("divider");
+    items.push({
+      kind: "heading",
+      label: common.operation_mode,
+      className: "mv-room-menu-heading",
+    });
+    const modeDisabled = controlsDisabled || !opEntity;
+    const isManualBaseActive =
+      effectiveAvailable &&
+      !isAutomatedMode &&
+      !isStopped &&
+      !isIntensiveActive &&
+      data.external_override_active !== true &&
+      !(target.supply === null && target.extract === null) &&
+      activePreset === null;
+    const sensorOpts = modeMenuOptions.filter((opt) => isSensorControlledMode(opt));
+    const programOpts = modeMenuOptions.filter((opt) => !isSensorControlledMode(opt));
+    const toModeOption = (opt: string): MenuItemOption => ({
+      label: operationModeOptionLabel(opt, common),
+      icon: operationModeOptionIcon(opt),
+      active: effectiveAvailable && data.operation_mode === opt,
+      disabled: modeDisabled,
+      role: "menuitemradio",
+      onSelect: () => {
+        onCloseModeMenu(true);
+        onSelectMode(data, opt);
+      },
+    });
+    items.push({
+      label: room.mode_manual,
+      icon: "mdi:fan",
+      active: isManualBaseActive,
+      disabled: modeDisabled,
+      role: "menuitemradio",
+      onSelect: () => {
+        onCloseModeMenu(true);
+        onSelectMode(data, "inactive");
+      },
+    });
+    for (const opt of sensorOpts) items.push(toModeOption(opt));
+    for (const opt of programOpts) items.push(toModeOption(opt));
+  }
+
+  if (hasSchedule) {
+    if (items.length > 0) items.push("divider");
+    const pendingCls = isTimeProgramPending
+      ? ` mv-pending-pulse${animPaused ? " is-paused" : ""}`
+      : "";
+    items.push({
+      label: common.time_program,
+      icon: isTimeProgramPending ? "mdi:progress-clock" : "mdi:calendar-clock",
+      meta: isTimeProgramActive ? room.schedule_state_on : room.schedule_state_off,
+      active: isTimeProgramActive,
+      disabled: controlsDisabled,
+      role: "menuitemcheckbox",
+      extraClass: `mv-schedule-menu-item${pendingCls}`,
+      onSelect: () => {
+        onCloseModeMenu(true);
+        onToggleTimeProgram(data);
+      },
+    });
+  }
+
+  const triggerEl = host.shadowRoot?.querySelector<HTMLElement>(".mv-mode-trigger") ?? null;
+  const triggerToneCls = triggerInfo.isPresetActive
+    ? " is-active"
+    : chipToneClass(triggerInfo.tone);
+  const showScheduleIndicator =
+    effectiveAvailable && hasSchedule && (isTimeProgramActive || isTimeProgramPending);
+  const scheduleIndicatorPendingCls = isTimeProgramPending
+    ? ` mv-pending-pulse${animPaused ? " is-paused" : ""}`
+    : "";
+  const scheduleNavPath = hasSchedule
+    ? (view.settingsPath ?? (view.canNavigateTitle ? view.navPath : undefined))
+    : undefined;
+  if (scheduleNavPath) {
+    if (items.length > 0) items.push("divider");
+    items.push({
+      label: room.schedule_configure,
+      trailingIcon: "mdi:chevron-right",
+      role: "menuitem",
+      href: resolveRoomHref(scheduleNavPath, host),
+      extraClass: "mv-room-menu-footer-link",
+      onSelect: (ev: Event) => {
+        onCloseModeMenu(false);
+        if (view.settingsPath) {
+          saveSettingsWorkspaceTarget(data.unit_key, "schedule", host);
+        }
+        handleSpaLinkClick(ev as MouseEvent, scheduleNavPath);
+      },
+    });
+  }
+
+  return html`
+    <div class="mv-menu-anchor mv-mode-menu-anchor">
+      <button
+        type="button"
+        class="mv-chip mv-mode-trigger${triggerToneCls}${modeMenuOpen ? " is-open" : ""}"
+        aria-haspopup="menu"
+        aria-expanded=${modeMenuOpen ? "true" : "false"}
+        title=${room.mode_select_aria}
+        ?disabled=${triggerDisabled}
+        @click=${onToggleModeMenu}
+        @keydown=${onModeTriggerKeydown}
+      >
+        <span class="mv-mode-trigger-main">
+          <ha-icon icon=${triggerInfo.icon} aria-hidden="true"></ha-icon>
+          <span class="mv-chip-truncate">${triggerInfo.label}</span>
+          ${
+            triggerInfo.meta
+              ? html`<span class="mv-mode-trigger-meta">· ${triggerInfo.meta}</span>`
+              : nothing
+          }
+        </span>
+        <span class="mv-sr-only">
+          (${room.mode_select_aria}${showScheduleIndicator ? `, ${room.schedule_chip_on}` : ""})
+        </span>
+        <span class="mv-mode-trigger-end" aria-hidden="true">
+          ${
+            showScheduleIndicator
+              ? html`
+                  <span
+                    class="mv-mode-schedule-badge${scheduleIndicatorPendingCls}"
+                    title=${room.schedule_chip_on}
+                  >
+                    <ha-icon
+                      icon=${isTimeProgramPending ? "mdi:progress-clock" : "mdi:calendar-clock"}
+                      aria-hidden="true"
+                    ></ha-icon>
+                  </span>
+                `
+              : nothing
+          }
+          <ha-icon
+            class="mv-mode-chevron ${modeMenuOpen ? "is-open" : ""}"
+            icon="mdi:chevron-down"
+            aria-hidden="true"
+          ></ha-icon>
+        </span>
+      </button>
+      ${renderMenuPanel({
+        open: modeMenuOpen,
+        items,
+        ariaLabel: room.mode_select_aria,
+        align: "start",
+        extraClass: "mv-mode-menu",
+        onClose: () => onCloseModeMenu(false),
+        restoreFocusTo: triggerEl,
+      })}
+    </div>
+  `;
+}
+
 export function renderRoomToolbar(
   view: RoomRenderView,
   opts: {
+    readonly host: HTMLElement;
     readonly busy: boolean;
+    readonly animPaused: boolean;
+    readonly modeMenuOpen: boolean;
+    readonly onToggleModeMenu: (ev: MouseEvent) => void;
+    readonly onModeTriggerKeydown: (ev: KeyboardEvent) => void;
+    readonly onCloseModeMenu: (restoreFocus: boolean) => void;
+    readonly onSelectMode: (data: RoomOverviewPayload, option: string) => void;
     readonly onSelectPreset: (data: RoomOverviewPayload, option: string) => void;
     readonly onToggleIntensive: (data: RoomOverviewPayload) => void;
+    readonly onToggleTimeProgram: (data: RoomOverviewPayload) => void;
   },
 ): TemplateResult | typeof nothing {
-  const { data, room, common, isStopped, isAutomatedMode, isIntensiveActive, controlsDisabled } =
-    view;
-  const totalControls = data.preset_options.length + (data.supports_intensive ? 1 : 0);
-  if (totalControls === 0) return nothing;
-  const presetEntity = cleanEntityId(data.entities.preset_mode);
+  const {
+    data,
+    room,
+    common,
+    modeMenuOptions,
+    timeProgramEntity,
+    isIntensiveActive,
+    controlsDisabled,
+  } = view;
+  const showUnifiedMenu = hasUnifiedModeMenu(data, modeMenuOptions, timeProgramEntity);
+  const showIntensive = data.supports_intensive;
+  if (!showUnifiedMenu && !showIntensive) return nothing;
+
   const intensiveEntity = cleanEntityId(data.entities.intensive);
-  const intensiveActive = isIntensiveActive;
-  const presetMetas = data.preset_options.map((opt) => presetAirflowMeta(opt, data, common));
-  const intensiveMeta = data.supports_intensive ? intensivePresetMeta(data, room, common) : null;
-  const hasTwoLine = presetMetas.some((meta) => meta !== null) || intensiveMeta !== null;
-  const twoLineCls = hasTwoLine ? " is-two-line" : "";
-  const controlsClass = [
-    "mv-controls-row",
-    totalControls >= 4 ? "has-grid-wrap" : "",
-    totalControls === 1 ? "is-single-control" : "",
-  ]
-    .filter(Boolean)
-    .join(" ");
+  const intensiveMeta = showIntensive ? intensivePresetMeta(data, room, common) : null;
+  const intensiveBaseTip =
+    data.external_override_active === true && !isIntensiveActive
+      ? room.external_override_tooltip
+      : room.intensive_tooltip;
+  const intensiveTitle = intensiveMeta
+    ? `${intensiveMeta} — ${intensiveBaseTip}`
+    : intensiveBaseTip;
+  const controlsClass =
+    showUnifiedMenu && showIntensive
+      ? "mv-controls-row"
+      : showUnifiedMenu
+        ? "mv-controls-row is-menu-only"
+        : "mv-controls-row is-single-control";
 
   return html`
     <div class="mv-room-toolbar" aria-busy=${opts.busy ? "true" : nothing}>
-      <div
-        class=${controlsClass}
-        style=${`--mv-preset-cols:${totalControls}`}
-        role="group"
-        aria-label=${common.quick_mode}
-      >
-        ${data.preset_options.map((opt, idx) => {
-          const overrideActive = isIntensiveActive || data.external_override_active === true;
-          const active =
-            view.effectiveAvailable &&
-            data.preset_mode === opt &&
-            !isStopped &&
-            !isAutomatedMode &&
-            !overrideActive;
-          const queuedAfterOverride =
-            view.effectiveAvailable && data.preset_mode === opt && overrideActive;
-          const subLabel = presetMetas[idx];
-          return html`
-            <button
-              type="button"
-              class="mv-btn-secondary mv-preset-btn${twoLineCls} ${active ? "is-active" : ""}"
-              aria-pressed=${active ? "true" : "false"}
-              title=${queuedAfterOverride ? room.preset_after_override : nothing}
-              ?disabled=${controlsDisabled || !presetEntity}
-              @click=${() => opts.onSelectPreset(data, opt)}
-            >
-              <span class="mv-preset-main">
-                <ha-icon icon=${presetOptionIcon(opt)} aria-hidden="true"></ha-icon>
-                <span class="mv-preset-label">${presetOptionLabel(opt, common)}</span>
-              </span>${subLabel ? html` <span class="mv-preset-sub">${subLabel}</span>` : nothing}
-            </button>
-          `;
-        })}
+      <div class=${controlsClass} role="group" aria-label=${common.quick_mode}>
+        ${showUnifiedMenu ? _renderUnifiedModeDropdown(view, opts) : nothing}
         ${
-          data.supports_intensive
+          showIntensive
             ? html`
                 <button
                   type="button"
-                  class="mv-btn-secondary mv-preset-btn mv-intensive-btn${twoLineCls} ${
-                    intensiveActive ? "is-active" : ""
-                  }"
-                  aria-pressed=${intensiveActive ? "true" : "false"}
-                  title=${
-                    data.external_override_active === true && !intensiveActive
-                      ? room.external_override_tooltip
-                      : room.intensive_tooltip
-                  }
+                  class="mv-btn-secondary mv-intensive-btn ${isIntensiveActive ? "is-active" : ""}"
+                  aria-pressed=${isIntensiveActive ? "true" : "false"}
+                  title=${intensiveTitle}
                   ?disabled=${
                     controlsDisabled ||
                     !intensiveEntity ||
-                    (data.external_override_active === true && !intensiveActive)
+                    (data.external_override_active === true && !isIntensiveActive)
                   }
                   @click=${() => opts.onToggleIntensive(data)}
                 >
-                  <span class="mv-preset-main">
-                    <ha-icon icon="mdi:fan-plus" aria-hidden="true"></ha-icon>
-                    <span class="mv-preset-label">${common.intensive}</span>
-                  </span>${intensiveMeta ? html` <span class="mv-preset-sub">${intensiveMeta}</span>` : nothing}
+                  <ha-icon icon="mdi:fan-plus" aria-hidden="true"></ha-icon>
+                  <span>${common.intensive}</span>
                 </button>
               `
             : nothing

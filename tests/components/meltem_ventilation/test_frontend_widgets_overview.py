@@ -846,13 +846,26 @@ class TestHouseAndCrossVentilationWidgets:
 
         house = build_house_overview_response(hass, language="en")
         house_by_key = {u["key"]: u for u in house["units"]}
+        plain_mode_eid = ent_reg.async_get_entity_id(
+            "select", DOMAIN, room_entity_unique_id(entry.entry_id, "slave_5", "operation_mode")
+        )
+        assert plain_mode_eid is not None
         assert house_by_key["slave_2"]["default_sensor_mode"] == "automatic"
         assert house_by_key["slave_2"]["operation_mode_entity_id"] == living_mode_eid
+        assert "temperature_program" in house_by_key["slave_2"]["operation_mode_options"]
+        assert "night_ventilation" in house_by_key["slave_2"]["operation_mode_options"]
         assert house_by_key["slave_3"]["default_sensor_mode"] is None
         assert house_by_key["slave_3"]["operation_mode_entity_id"] is None
+        assert house_by_key["slave_3"]["operation_mode_options"] == []
         assert house_by_key["slave_4"]["default_sensor_mode"] == "humidity_control"
+        assert "temperature_program" in house_by_key["slave_4"]["operation_mode_options"]
         assert house_by_key["slave_5"]["default_sensor_mode"] is None
-        assert house_by_key["slave_5"]["operation_mode_entity_id"] is None
+        assert house_by_key["slave_5"]["operation_mode_entity_id"] == plain_mode_eid
+        assert house_by_key["slave_5"]["operation_mode_options"] == [
+            "inactive",
+            "interval",
+            "night_ventilation",
+        ]
 
         # Re-enable office operation_mode -> ii_fc_voc maps to automatic; verify CV payload + entity watch keys.
         ent_reg.async_update_entity(office_mode_eid, disabled_by=None)
@@ -1037,12 +1050,12 @@ class TestHouseAndCrossVentilationWidgets:
             states=states,
             transport_diag=transport_diag,
         )
-        living_outdoor = register_unit_entities(
+        register_unit_entities(
             hass,
             entry,
             "slave_2",
             [("sensor", "outdoor_air_temperature")],
-        )["outdoor_air_temperature"].entity_id
+        )
         bedroom_outdoor = register_unit_entities(
             hass,
             entry,
@@ -1065,12 +1078,12 @@ class TestHouseAndCrossVentilationWidgets:
         assert house["outdoor_temperature_entity_id"] == bedroom_outdoor
         assert build_cross_ventilation_response(hass)["outdoor_air_temperature"] == 6.4
 
-        # Offline Room 2 + two finite rooms: keeps first valid entity ID and canonicalizes -0.0.
+        # Offline Room 2 + two finite rooms: keeps first valid entity ID (Bedroom sorts before Living) and canonicalizes -0.0.
         coord.data["slave_2"] = replace(coord.data["slave_2"], outdoor_air_temperature=-0.02)
         coord.data["slave_3"] = replace(coord.data["slave_3"], outdoor_air_temperature=-0.01)
         house_zero = build_house_overview_response(hass, language="en")
         _assert_positive_zero(house_zero["outdoor_air_temperature"])
-        assert house_zero["outdoor_temperature_entity_id"] == living_outdoor
+        assert house_zero["outdoor_temperature_entity_id"] == bedroom_outdoor
 
         # Whitespace-only language override falls back to hass.config.language across all 3 builders.
         hass.config.language = "de"
@@ -1168,6 +1181,7 @@ class TestRoomOverviewWidget:
 
         # Plain profile without operation_mode / preset_mode / HRV sensors.
         plain_payload = build_room_overview_response(hass, unit="slave_6", language="en")
+        assert plain_payload["operation_mode_options"] == []
         assert plain_payload["sensor_control_options"] == []
         assert plain_payload["preset_options"] == []
         assert plain_payload["heat_recovery_status"] is None
@@ -1252,6 +1266,20 @@ class TestRoomOverviewWidget:
                 "Expected 0\u00a0m³/h, unit reported Intensive.",
             ),
             ("operation_mode", "off", "intensive", "de", "Erwartet: Aus, Gerät meldet: Intensiv."),
+            (
+                "preset_mode",
+                "medium",
+                "inactive",
+                "en",
+                "Expected Medium, unit reported No quick mode.",
+            ),
+            (
+                "preset_mode",
+                "medium",
+                "inactive",
+                "de",
+                "Erwartet: Mittel, Gerät meldet: Kein Schnellmodus.",
+            ),
         ],
     )
     async def test_write_mismatch_detail_synthesis(

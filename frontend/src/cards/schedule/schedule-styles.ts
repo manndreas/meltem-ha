@@ -11,6 +11,27 @@
 import { css } from "lit";
 
 export const SCHEDULE_STYLES = css`
+  ha-card {
+    container-name: sc-schedule-card;
+  }
+
+  :host(:has(.sc-copy-panel, .sc-form-panel, .mv-confirm-bar)) {
+    position: relative;
+    z-index: 30;
+  }
+
+  .sc-actions-trailing {
+    display: inline-flex;
+    align-items: center;
+    margin-inline-start: auto;
+  }
+
+  .sc-subtitle-footer {
+    margin: 2px 0 0;
+    padding-top: 10px;
+    border-top: 1px solid var(--mv-divider);
+  }
+
   .sc-subtitle {
     margin: -4px 0 0;
     font-size: var(--mv-font-xs);
@@ -39,6 +60,18 @@ export const SCHEDULE_STYLES = css`
     align-items: center;
     flex-wrap: wrap;
     gap: 6px;
+  }
+
+  .sc-popout-anchor {
+    display: contents;
+  }
+
+  .sc-popout-anchor > .mv-confirm-bar {
+    box-sizing: border-box;
+    order: 10;
+    flex: 1 0 100%;
+    width: 100%;
+    margin-top: 4px;
   }
 
   .sc-readonly-note {
@@ -415,34 +448,60 @@ export const SCHEDULE_STYLES = css`
   }
 
   /* -------------------------------------------------------------------------
-     Inline Add / Edit Form & Sequential Copy Panel (Admin only)
+     Contextual Add / Edit Form & Copy Popout (Desktop) / Inline Drawer (Mobile)
      ------------------------------------------------------------------------- */
   .sc-form-panel,
   .sc-copy-panel {
+    box-sizing: border-box;
+    order: 10;
+    flex: 1 0 100%;
+    width: 100%;
     display: flex;
     flex-direction: column;
     gap: 12px;
-    padding: 12px;
-    border-radius: var(--mv-radius-m);
+    padding: 12px 14px;
+    border-radius: var(--mv-radius-l);
     background: var(--mv-surface-tonal);
-    box-shadow: inset 0 0 0 1.5px var(--mv-primary-accent);
+    box-shadow: inset 0 0 0 1px var(--mv-divider);
     animation: mv-panel-in var(--mv-dur-enter) var(--mv-ease-out) backwards;
+  }
+
+  .sc-copy-panel .mv-chip.is-active {
+    background: var(--mv-tint-ok);
+    box-shadow: inset 0 0 0 1.5px var(--mv-recovery-accent);
+  }
+
+  .sc-copy-panel .mv-chip.is-active ha-icon {
+    color: var(--mv-recovery-accent);
   }
 
   .sc-panel-head {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    flex-wrap: wrap;
     gap: 8px;
+    min-width: 0;
   }
 
   .sc-panel-title {
+    flex: 1 1 auto;
+    min-width: 0;
     margin: 0;
     font-size: var(--mv-font-m);
     font-weight: 700;
     line-height: var(--mv-lh-tight);
     color: var(--primary-text-color, #212121);
+    overflow-wrap: anywhere;
+  }
+
+  .sc-panel-close {
+    width: 30px;
+    height: 30px;
+    background: transparent;
+  }
+
+  .sc-panel-close:hover:where(:not(:disabled)) {
+    background: var(--mv-surface-tonal-hover);
   }
 
   .sc-fieldset {
@@ -557,8 +616,93 @@ export const SCHEDULE_STYLES = css`
   }
 
   /* -------------------------------------------------------------------------
-     Responsive Container Queries (320px Reflow)
+     Desktop Contextual Popouts & Responsive Container Queries (320px Reflow)
      ------------------------------------------------------------------------- */
+  @container sc-schedule-card (min-width: 600px) {
+    .sc-popout-anchor {
+      display: inline-flex;
+      position: relative;
+      align-items: center;
+    }
+
+    .sc-detail-head,
+    .sc-point-row {
+      position: relative;
+    }
+
+    .sc-popout-anchor > .sc-form-panel,
+    .sc-popout-anchor > .sc-copy-panel {
+      position: absolute;
+      top: calc(100% + 8px);
+      inset-inline-start: 0;
+      z-index: 40;
+      order: 0;
+      flex: none;
+      width: min(440px, calc(100cqi - 32px));
+      max-width: min(440px, calc(100vw - 24px));
+      border: 1px solid var(--mv-divider);
+      background: var(--mv-surface-card);
+      box-shadow: var(--mv-shadow-popover);
+    }
+
+    .sc-popout-anchor[data-menu="copy"] > .sc-copy-panel {
+      width: min(400px, calc(100cqi - 32px));
+    }
+
+    .sc-popout-anchor[data-menu="clear"] > .mv-confirm-bar {
+      position: absolute;
+      top: calc(100% + 8px);
+      inset-inline-end: 0;
+      z-index: 40;
+      order: 0;
+      flex: none;
+      flex-direction: column;
+      align-items: stretch;
+      gap: 10px;
+      width: min(360px, calc(100cqi - 32px));
+      max-width: min(360px, calc(100vw - 24px));
+      margin-top: 0;
+      padding: 12px 14px;
+      border-radius: var(--mv-radius-l);
+      box-shadow: var(--mv-shadow-popover);
+    }
+
+    .sc-detail-head > .sc-form-panel,
+    .sc-point-row > .sc-form-panel {
+      position: absolute;
+      bottom: calc(100% + 8px);
+      inset-inline-end: 0;
+      z-index: 40;
+      order: 0;
+      flex: none;
+      width: min(440px, calc(100cqi - 32px));
+      max-width: min(440px, calc(100vw - 24px));
+      border: 1px solid var(--mv-divider);
+      background: var(--mv-surface-card);
+      box-shadow: var(--mv-shadow-popover);
+    }
+
+    .sc-form-panel[data-popout-shifted],
+    .sc-copy-panel[data-popout-shifted],
+    .sc-popout-anchor[data-menu="clear"] > .mv-confirm-bar[data-popout-shifted] {
+      translate: var(--mv-popout-shift-x, 0px) 0;
+    }
+
+    .sc-form-panel[data-popout-placement="below"],
+    .sc-copy-panel[data-popout-placement="below"],
+    .sc-popout-anchor[data-menu="clear"] > .mv-confirm-bar[data-popout-placement="below"] {
+      top: calc(100% + 8px);
+      bottom: auto;
+    }
+
+    .sc-form-panel[data-popout-placement="above"],
+    .sc-copy-panel[data-popout-placement="above"],
+    .sc-popout-anchor[data-menu="clear"] > .mv-confirm-bar[data-popout-placement="above"] {
+      top: auto;
+      bottom: calc(100% + 8px);
+    }
+  }
+
   @container (max-width: 440px) {
     .sc-form-grid {
       grid-template-columns: 1fr;
@@ -575,6 +719,11 @@ export const SCHEDULE_STYLES = css`
   @media (pointer: coarse) {
     .sc-day-row {
       min-height: 44px;
+    }
+
+    .sc-panel-close {
+      width: 36px;
+      height: 36px;
     }
   }
 

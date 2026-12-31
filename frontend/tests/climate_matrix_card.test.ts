@@ -388,7 +388,7 @@ describe("climate matrix pure logic", () => {
     expect(matrixModeBadge(sampleUnit({ operation_mode: "off" }), en, commonEn)).toEqual({
       label: "Off",
       tone: "neutral",
-      icon: "mdi:power-off",
+      icon: "mdi:power",
     });
     // Normal balanced manual operation suppresses the noisy Manual pill (returns null).
     expect(matrixModeBadge(sampleUnit({ operation_mode: "manual" }), en, commonEn)).toBeNull();
@@ -398,7 +398,7 @@ describe("climate matrix pure logic", () => {
         en,
         commonEn,
       ),
-    ).toEqual({ label: "Off", tone: "neutral", icon: "mdi:power-off" });
+    ).toEqual({ label: "Off", tone: "neutral", icon: "mdi:power" });
     expect(
       matrixModeBadge(
         sampleUnit({ operation_mode: "unexpected", supply_air_flow: 50, extract_air_flow: 20 }),
@@ -461,7 +461,7 @@ describe("climate matrix pure logic", () => {
         de,
         commonDe,
       ),
-    ).toEqual({ label: "Aus", tone: "neutral", icon: "mdi:power-off" });
+    ).toEqual({ label: "Aus", tone: "neutral", icon: "mdi:power" });
     expect(
       matrixModeBadge(
         sampleUnit({ operation_mode: null, supply_air_flow: 40, extract_air_flow: null }),

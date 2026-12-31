@@ -17,10 +17,12 @@ import { AnimationVisibilityController } from "../../controllers/animation_visib
 import { ConfirmActionController } from "../../controllers/confirm_action.ts";
 import { EscapeController } from "../../controllers/escape.ts";
 import { FlowAnimationController } from "../../controllers/flow_animation.ts";
+import { OutsidePointerController } from "../../controllers/outside_pointer.ts";
 import { extractHaErrorMessage } from "../../errors.ts";
 import { COMMON_UI_I18N } from "../../generated/i18n/common.ts";
 import { HOUSE_CARD_I18N } from "../../generated/i18n/house.ts";
 import type { AlertItemPayload, HouseOverviewPayload } from "../../generated/ws_types.ts";
+import { loadDisclosureOpen, saveDisclosureOpen } from "../../shared/disclosure_state.ts";
 import { isFiniteNumber } from "../../shared/format.ts";
 import { WS_COMMANDS } from "../../shared/ws_commands.ts";
 import {
@@ -42,6 +44,7 @@ import type { HouseFlowAnimationRates } from "../house_flow/house-flow-logic.ts"
 import { MV_HOUSE_FLOW_STYLES } from "../house_flow/house-flow-styles.ts";
 import { nextHouseFlowSvgUid, syncHouseFlowAnimations } from "../house_flow/house-flow-svg.ts";
 import { cardMeta } from "../meta.ts";
+import { PopoutPositionController } from "../popout_position.ts";
 import {
   buildEntityWatchKey,
   buildSensorReturnTargets,
@@ -57,9 +60,11 @@ import {
 } from "../shared.ts";
 import {
   clampHouseAirflow,
-  renderHouseActionDrawers,
   renderHouseActionErrorBox,
   renderHouseActions,
+  renderHouseAllOffConfirm,
+  renderHouseCustomPanel,
+  renderHouseIntensiveConfirm,
 } from "./house-actions-section.ts";
 import { renderHouseVentilationConcept } from "./house-din-section.ts";
 import {
@@ -75,16 +80,25 @@ import {
   type CommonLabels,
   collectIntensiveTargets,
   collectPresetModeTargets,
+  collectProgramModeTargets,
   collectSensorModeTargets,
   computeActiveHousePreset,
   computeHouseCardTone,
   computeHouseIntensiveState,
+  computeHouseProgramModeState,
   computeHouseSensorState,
+  type DinStageApplyPlan,
+  type DinStageKey,
+  type DinTargetStage,
   defaultHouseCustomAirflow,
+  dinStageConfirmAction,
+  dinStageKeyFromConfirmAction,
   type HouseCardConfig,
+  type HouseConfirmAction,
   type HouseCrossVentFavorite,
   type HouseCrossVentFavoriteResolution,
   type HouseLabels,
+  type HouseProgramModeId,
   type HouseQuickPresetSpec,
   houseCrossVentFavoritesStorageKey,
   loadHouseCrossVentFavorites,
@@ -92,6 +106,8 @@ import {
   resolveHouseAirflowTarget,
 } from "./house-logic.ts";
 import { HOUSE_CARD_STYLES } from "./house-styles.ts";
+
+const _DIN_DISCLOSURE_ID = "house:din";
 
 interface PendingRetryBatch {
   readonly targets: readonly SequentialUnitWriteTarget[];
@@ -137,6 +153,7 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
 
   static override properties = {
     _alertsExpanded: { state: true },
+    _dinExpanded: { state: true },
     _presetMenuOpen: { state: true },
     _cvMenuOpen: { state: true },
     _cvFavorites: { state: true },
@@ -154,6 +171,7 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
   };
 
   declare private _alertsExpanded: boolean;
+  declare private _dinExpanded: boolean;
   declare private _presetMenuOpen: boolean;
   declare private _cvMenuOpen: boolean;
   declare private _cvFavorites: readonly HouseCrossVentFavorite[];
@@ -173,8 +191,10 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
   private readonly _svgUid: number;
   private readonly _animVis: AnimationVisibilityController;
   private readonly _flowAnim: FlowAnimationController;
-  private readonly _confirm: ConfirmActionController<"all_off" | "intensive_partial">;
+  private readonly _confirm: ConfirmActionController<HouseConfirmAction>;
   private readonly _escape: EscapeController;
+  private readonly _outsidePointer: OutsidePointerController;
+  private readonly _popoutPosition: PopoutPositionController;
   private _lastFlowRates: HouseFlowAnimationRates = {
     supplyRate: 0,
     extractRate: 0,
@@ -182,7 +202,6 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
   };
   private _favoritesEntryId: string | null | undefined = undefined;
   private _storageWindow: Window | null = null;
-  private _outsidePointerDoc: Document | null = null;
 
   constructor() {
     super({
@@ -197,7 +216,10 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
       isBusy: () => this._busy,
     });
     this._escape = new EscapeController(this);
+    this._outsidePointer = new OutsidePointerController(this);
+    this._popoutPosition = new PopoutPositionController(this);
     this._alertsExpanded = false;
+    this._dinExpanded = false;
     this._presetMenuOpen = false;
     this._cvMenuOpen = false;
     this._cvFavorites = [];
@@ -237,6 +259,7 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
 
   override connectedCallback(): void {
     super.connectedCallback();
+    this._dinExpanded = loadDisclosureOpen(_DIN_DISCLOSURE_ID, this) === true;
     this._attachStorageListener();
     if (this._widget.data?.found) {
       this._syncCvFavorites(this._widget.data.entry_id);
@@ -252,7 +275,8 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
     this._retryBatch = null;
     this._closeDrawers();
     this._escape.stop();
-    this._detachOutsidePointerListener();
+    this._outsidePointer.stop();
+    this._popoutPosition.stop();
     this._detachStorageListener();
   }
 
@@ -260,12 +284,27 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
     const data = this._widget.data;
     const hasBody = Boolean(data?.found && data.configured_unit_count > 0);
     const hasOpenOverlay = this._customOpen || this._presetMenuOpen || this._cvMenuOpen;
+    const hasOutsideDismissible = hasOpenOverlay || (this._confirm.isOpen && !this._busy);
     this._escape.sync(this.isConnected && hasBody && hasOpenOverlay, this._onActionsKeyDown);
-    if (this.isConnected && hasBody && (this._presetMenuOpen || this._cvMenuOpen)) {
-      this._attachOutsidePointerListener();
-    } else {
-      this._detachOutsidePointerListener();
-    }
+    this._outsidePointer.sync(
+      this.isConnected && hasBody && hasOutsideDismissible,
+      this._onOutsidePointerDown,
+      (path) => {
+        const anchor = this._activeOutsideAnchor();
+        return Boolean(anchor && path.includes(anchor));
+      },
+    );
+    const hasFloatingPopout = hasBody && (this._customOpen || this._confirm.isOpen);
+    this._popoutPosition.sync(this.isConnected && hasFloatingPopout, () => [
+      {
+        panel: this.shadowRoot?.querySelector<HTMLElement>(".mv-custom-panel"),
+        preferredPlacement: "below",
+      },
+      {
+        panel: this.shadowRoot?.querySelector<HTMLElement>(".mv-house-confirm-popout"),
+        preferredPlacement: "below",
+      },
+    ]);
     this._flowAnim.setPaused(this._animVis.paused);
     syncHouseFlowAnimations(
       hasBody ? this.shadowRoot : null,
@@ -283,10 +322,26 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
     ) {
       this._closeDrawers();
     } else {
-      this._confirm.reconcile(
-        (action) =>
-          action !== "intensive_partial" || computeHouseIntensiveState(payload).state === "partial",
-      );
+      this._confirm.reconcile((action) => {
+        if (action === "intensive_partial") {
+          return computeHouseIntensiveState(payload).state === "partial";
+        }
+        const dinKey = dinStageKeyFromConfirmAction(action);
+        if (dinKey !== null) {
+          const concept = payload.ventilation_concept;
+          if (!concept) return false;
+          const threshold =
+            dinKey === "fl"
+              ? concept.moisture_protection_m3h
+              : dinKey === "rl"
+                ? concept.reduced_m3h
+                : dinKey === "nl"
+                  ? concept.nominal_m3h
+                  : concept.intensive_m3h;
+          return isFiniteNumber(threshold) && threshold > 0;
+        }
+        return true;
+      });
     }
     if (this._visibleAlerts(payload).length <= HOUSE_COLLAPSED_ALERT_LIMIT) {
       this._alertsExpanded = false;
@@ -363,31 +418,45 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
     win.removeEventListener("storage", this._onStorage);
   }
 
-  private readonly _onOutsidePointerDown = (ev: PointerEvent): void => {
-    if (!this._presetMenuOpen && !this._cvMenuOpen) return;
-    const path = typeof ev.composedPath === "function" ? ev.composedPath() : [];
-    const anchor = this._presetMenuOpen
-      ? this.shadowRoot?.querySelector('.mv-menu-anchor[data-menu="preset"]')
-      : this.shadowRoot?.querySelector('.mv-menu-anchor[data-menu="cv"]');
-    if (anchor && path.includes(anchor)) return;
+  private _activeOutsideAnchor(): Element | null {
+    if (this._presetMenuOpen) {
+      return this.shadowRoot?.querySelector('.mv-menu-anchor[data-menu="preset"]') ?? null;
+    }
+    if (this._cvMenuOpen) {
+      return this.shadowRoot?.querySelector('.mv-menu-anchor[data-menu="cv"]') ?? null;
+    }
+    if (this._customOpen) {
+      return this.shadowRoot?.querySelector('.mv-menu-anchor[data-menu="custom"]') ?? null;
+    }
+    if (this._confirm.is("all_off")) {
+      return this.shadowRoot?.querySelector('.mv-confirm-anchor[data-menu="confirm-off"]') ?? null;
+    }
+    const dinStage = dinStageKeyFromConfirmAction(this._confirm.pending);
+    if (dinStage !== null) {
+      return (
+        this.shadowRoot?.querySelector(`.hc-din-stage-anchor[data-stage="${dinStage}"]`) ?? null
+      );
+    }
+    return (
+      this.shadowRoot?.querySelector('.mv-confirm-anchor[data-menu="confirm-intensive"]') ?? null
+    );
+  }
+
+  private readonly _onOutsidePointerDown = (): void => {
+    if (!this._presetMenuOpen && !this._cvMenuOpen && !this._customOpen && !this._confirm.isOpen) {
+      return;
+    }
     this._presetMenuOpen = false;
     this._cvMenuOpen = false;
+    if (this._customOpen && !this._busy) {
+      this._customOpen = false;
+      this._customSupplyPreview = null;
+      this._customExtractPreview = null;
+    }
+    if (this._confirm.isOpen && !this._busy) {
+      this._confirm.close(false);
+    }
   };
-
-  private _attachOutsidePointerListener(): void {
-    const doc = this.ownerDocument ?? (typeof document !== "undefined" ? document : null);
-    if (!doc || this._outsidePointerDoc === doc) return;
-    this._detachOutsidePointerListener();
-    doc.addEventListener("pointerdown", this._onOutsidePointerDown);
-    this._outsidePointerDoc = doc;
-  }
-
-  private _detachOutsidePointerListener(): void {
-    const doc = this._outsidePointerDoc;
-    if (!doc) return;
-    this._outsidePointerDoc = null;
-    doc.removeEventListener("pointerdown", this._onOutsidePointerDown);
-  }
 
   private _readyHass(data: HouseOverviewPayload): HomeAssistant | null {
     const hass = this._widget.hass;
@@ -639,7 +708,7 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
       return false;
     }
     const gen = ++this._actionGen;
-    const closedConfirm = this._confirm.is("all_off");
+    const closedConfirm = this._confirm.isOpen;
     let closedCustom = false;
     this._busy = true;
     this._busyTargetCount = resolved.targetCount;
@@ -824,6 +893,45 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
     );
   }
 
+  private async _applyHouseProgramMode(
+    data: HouseOverviewPayload,
+    mode: HouseProgramModeId,
+    modeLabel: string,
+    house: HouseLabels,
+  ): Promise<void> {
+    const hass = this._readyHass(data);
+    if (!hass || computeHouseProgramModeState(data, mode).onlineCapableCount === 0) return;
+    const targets = collectProgramModeTargets(data, mode);
+    if (targets.length === 0) {
+      this._actionError = null;
+      this._retryBatch = null;
+      this._closeDrawers();
+      showToast(interpolateTemplate(house.toast_house_mode_already_active, { mode: modeLabel }), {
+        host: this,
+        kind: "info",
+      });
+      return;
+    }
+    await this._runUnitWriteBatch(
+      targets.map((target) => ({
+        unitName: target.unitName,
+        run: () =>
+          callHaService(hass, "select", "select_option", {
+            entity_id: target.entityId,
+            option: mode,
+          }),
+      })),
+      (completedCount) =>
+        _formatTargetToast(
+          house.toast_house_preset_sent,
+          house.toast_house_preset_sent_partial,
+          completedCount,
+          data.configured_unit_count,
+          { preset: modeLabel },
+        ),
+    );
+  }
+
   private async _returnCrossVentToSensor(
     data: HouseOverviewPayload,
     returnFlow: number,
@@ -944,6 +1052,44 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
       open: ".mv-confirm-cancel",
       returnPrimary: ".mv-preset-off",
     });
+  }
+
+  private _onToggleDinExpanded(open: boolean): void {
+    if (open === this._dinExpanded) return;
+    this._dinExpanded = open;
+    saveDisclosureOpen(_DIN_DISCLOSURE_ID, open, this);
+    if (!open && dinStageKeyFromConfirmAction(this._confirm.pending) !== null) {
+      this._confirm.close(false);
+    }
+  }
+
+  private _toggleConfirmDinStage(stageKey: DinStageKey): void {
+    if (this._busy) return;
+    this._closeNonConfirmDrawers();
+    this._confirm.open(dinStageConfirmAction(stageKey), {
+      open: ".mv-confirm-cancel",
+      returnPrimary: `.hc-din-stage[data-stage="${stageKey}"]`,
+    });
+  }
+
+  private _applyDinStage(
+    data: HouseOverviewPayload,
+    stage: DinTargetStage,
+    plan: DinStageApplyPlan,
+    house: HouseLabels,
+  ): void {
+    const full = interpolateTemplate(house.din_stage_toast, { stage: stage.label });
+    const partial = interpolateTemplate(house.din_stage_toast_partial, { stage: stage.label });
+    void this._applyHouseAirflow(
+      data,
+      plan.perUnitM3h,
+      plan.perUnitM3h,
+      { full, partial },
+      {
+        closeCustomOnStart: true,
+        restoreFocusSelector: `.hc-din-stage[data-stage="${stage.key}"]`,
+      },
+    );
   }
 
   private _visibleAlerts(data: HouseOverviewPayload): readonly AlertItemPayload[] {
@@ -1072,6 +1218,69 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
                 presetMenuOpen: this._presetMenuOpen,
                 cvMenuOpen: this._cvMenuOpen,
                 customOpen: this._customOpen,
+                customPanel: renderHouseCustomPanel({
+                  data: resolvedData,
+                  customOpen: this._customOpen,
+                  customCoupled: this._customCoupled,
+                  customSupply: this._customSupply,
+                  customExtract: this._customExtract,
+                  customSupplyPreview: this._customSupplyPreview,
+                  customExtractPreview: this._customExtractPreview,
+                  busy: this._busy,
+                  house,
+                  common,
+                  lang,
+                  controlsDisabled,
+                  onToggleCustomCoupled: (cap) => this._toggleCustomCoupled(cap),
+                  onCustomPreview: (stream, ev) => this._onCustomSliderPreview(stream, ev),
+                  onCustomCommit: (stream, ev) => this._onCustomSliderCommit(stream, ev),
+                  onCustomCancel: (stream) => this._onCustomSliderCancel(stream),
+                  onCancelCustomPanel: () => this._cancelCustomPanel(),
+                  onApplyCustom: (supply, extract) =>
+                    void this._applyHouseAirflow(
+                      resolvedData,
+                      supply,
+                      extract,
+                      {
+                        full: house.toast_house_sent,
+                        partial: house.toast_house_sent_partial,
+                      },
+                      {
+                        closeCustomOnSuccess: true,
+                        forbidAllZero: true,
+                        restoreFocusSelector: ".mv-preset-custom",
+                      },
+                    ),
+                }),
+                allOffConfirmPanel: renderHouseAllOffConfirm({
+                  data: resolvedData,
+                  confirm: this._confirm,
+                  house,
+                  common,
+                  controlsDisabled,
+                  airflowTargetCount:
+                    airflowTarget?.targetCount ?? resolvedData.available_unit_count,
+                  onConfirmAllOff: () =>
+                    void this._applyHouseAirflow(
+                      resolvedData,
+                      0,
+                      0,
+                      {
+                        full: house.toast_house_off,
+                        partial: house.toast_house_off_partial,
+                      },
+                      { closeCustomOnStart: true, restoreFocusSelector: ".mv-preset-off" },
+                    ),
+                }),
+                intensiveConfirmPanel: renderHouseIntensiveConfirm({
+                  data: resolvedData,
+                  confirm: this._confirm,
+                  house,
+                  common,
+                  baseDisabled,
+                  onToggleIntensive: (turnOff) =>
+                    void this._toggleHouseIntensive(resolvedData, turnOff, house),
+                }),
                 confirm: this._confirm,
                 house,
                 common,
@@ -1085,6 +1294,8 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
                 onApplyPreset: (preset, title) =>
                   void this._applyHousePreset(resolvedData, preset, title, house),
                 onApplySensorMode: () => void this._applyHouseSensorMode(resolvedData, common),
+                onApplyProgramMode: (mode, title) =>
+                  void this._applyHouseProgramMode(resolvedData, mode, title, house),
                 onIntensiveClick: () => this._onIntensiveClick(resolvedData, house),
                 onApplyCvFavorite: (fav, resolved) =>
                   void this._applyCrossVentFavorite(resolvedData, fav, resolved, house),
@@ -1102,57 +1313,6 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
               onRetryRemaining: () => void this._retryRemainingBatch(resolvedData),
               onDismiss: () => this._dismissActionError(),
             })}
-
-            ${renderHouseActionDrawers({
-              data: resolvedData,
-              confirm: this._confirm,
-              customOpen: this._customOpen,
-              customCoupled: this._customCoupled,
-              customSupply: this._customSupply,
-              customExtract: this._customExtract,
-              customSupplyPreview: this._customSupplyPreview,
-              customExtractPreview: this._customExtractPreview,
-              busy: this._busy,
-              house,
-              common,
-              lang,
-              controlsDisabled,
-              baseDisabled,
-              airflowTargetCount: airflowTarget?.targetCount ?? resolvedData.available_unit_count,
-              onConfirmAllOff: () =>
-                void this._applyHouseAirflow(
-                  resolvedData,
-                  0,
-                  0,
-                  {
-                    full: house.toast_house_off,
-                    partial: house.toast_house_off_partial,
-                  },
-                  { closeCustomOnStart: true, restoreFocusSelector: ".mv-preset-off" },
-                ),
-              onToggleIntensive: (turnOff) =>
-                void this._toggleHouseIntensive(resolvedData, turnOff, house),
-              onToggleCustomCoupled: (cap) => this._toggleCustomCoupled(cap),
-              onCustomPreview: (stream, ev) => this._onCustomSliderPreview(stream, ev),
-              onCustomCommit: (stream, ev) => this._onCustomSliderCommit(stream, ev),
-              onCustomCancel: (stream) => this._onCustomSliderCancel(stream),
-              onCancelCustomPanel: () => this._cancelCustomPanel(),
-              onApplyCustom: (supply, extract) =>
-                void this._applyHouseAirflow(
-                  resolvedData,
-                  supply,
-                  extract,
-                  {
-                    full: house.toast_house_sent,
-                    partial: house.toast_house_sent_partial,
-                  },
-                  {
-                    closeCustomOnSuccess: true,
-                    forbidAllZero: true,
-                    restoreFocusSelector: ".mv-preset-custom",
-                  },
-                ),
-            })}
           </div>
 
           ${renderHouseThermalChips({
@@ -1165,9 +1325,17 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
             host: this,
             data: resolvedData,
             allowRoomNav,
+            dinExpanded: this._dinExpanded,
+            confirm: this._confirm,
+            controlsDisabled,
+            busy: this._busy,
             lang,
             house,
             common,
+            onToggleDinExpanded: (open) => this._onToggleDinExpanded(open),
+            onSelectDinStage: (stageKey) => this._toggleConfirmDinStage(stageKey),
+            onConfirmDinStage: (stage, plan) =>
+              this._applyDinStage(resolvedData, stage, plan, house),
           })}
         </div>
       </ha-card>

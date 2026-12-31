@@ -44,11 +44,17 @@ export interface HouseCardConfig {
 
 export type HouseQuickPresetId = "low" | "medium" | "high";
 export type HousePresetId = HouseQuickPresetId | "off";
+export type HouseProgramModeId = "interval" | "temperature_program" | "night_ventilation";
 export type HouseToggleState = "all" | "partial" | "none";
 
 export interface HouseQuickPresetSpec {
   readonly id: HouseQuickPresetId;
   readonly option: HouseQuickPresetId;
+  readonly icon: string;
+}
+
+export interface HouseProgramModeSpec {
+  readonly id: HouseProgramModeId;
   readonly icon: string;
 }
 
@@ -133,6 +139,16 @@ export const HOUSE_QUICK_PRESETS: readonly [
   { id: "high", option: "high", icon: "mdi:fan-speed-3" },
 ] as const;
 
+export const HOUSE_PROGRAM_MODES: readonly [
+  HouseProgramModeSpec,
+  HouseProgramModeSpec,
+  HouseProgramModeSpec,
+] = [
+  { id: "interval", icon: "mdi:timer-sync-outline" },
+  { id: "temperature_program", icon: "mdi:thermometer-auto" },
+  { id: "night_ventilation", icon: "mdi:weather-night" },
+] as const;
+
 export interface BalanceGaugeGeometry {
   readonly known: boolean;
   readonly direction: "negative" | "balanced" | "positive";
@@ -159,6 +175,11 @@ export interface HouseFilterSoonInfo {
 }
 
 export type DinStageKey = "fl" | "rl" | "nl" | "il";
+export type DinConfirmAction = `din_${DinStageKey}`;
+export type HouseConfirmAction = "all_off" | "intensive_partial" | DinConfirmAction;
+export type RoomAirChangeBand = "off" | "low" | "reduced" | "nominal" | "high";
+
+export const DIN_STAGE_HEADROOM_FACTOR = 1.05;
 
 export interface DinCoverageSummary {
   readonly basis: "nominal" | "fl" | null;
@@ -173,15 +194,28 @@ export interface DinTargetStage {
   readonly code: "FL" | "RL" | "NL" | "IL";
   readonly level: Exclude<VentilationLevelReached, "below_moisture_protection">;
   readonly label: string;
+  readonly description: string;
   readonly airflowM3h: number;
   readonly formattedAirflow: string;
   readonly isCurrent: boolean;
+  readonly isReached: boolean;
+}
+
+export interface DinStageApplyPlan {
+  readonly perUnitM3h: number;
+  readonly totalM3h: number;
+  readonly targetCount: number;
+  readonly configuredCount: number;
+  readonly partial: boolean;
+  readonly reachesTarget: boolean;
+  readonly capped: boolean;
 }
 
 export interface DinRoomAirChangeItem {
   readonly key: string;
   readonly name: string;
   readonly rate: number;
+  readonly band: RoomAirChangeBand;
   readonly formattedRate: string;
   readonly label: string;
   readonly navigationPath: string;
@@ -194,6 +228,7 @@ export interface DinHouseAirChangeSummary {
 }
 
 const _DEFAULT_HOUSE_AIRFLOW_CAP = 100;
+const _DIN_MIN_OPERATING_AIRFLOW = 10;
 const _HOUSE_FILTER_SOON_DAYS = 30;
 const _MAINTENANCE_VIEW_PATH = "maintenance";
 const _MIN_BALANCE_GAUGE_SCALE = 40;
@@ -239,6 +274,17 @@ function _isIntensiveCapableUnit(
   unit: Pick<HouseUnitSummaryPayload, "intensive_entity_id">,
 ): boolean {
   return _cleanId(unit.intensive_entity_id) !== null;
+}
+
+function _isUnitCapableOfProgramMode(
+  unit: Readonly<HouseUnitSummaryPayload>,
+  mode: HouseProgramModeId,
+): boolean {
+  return (
+    _cleanId(unit.operation_mode_entity_id) !== null &&
+    Array.isArray(unit.operation_mode_options) &&
+    unit.operation_mode_options.includes(mode)
+  );
 }
 
 function _isHouseQuickPresetId(value: string | null | undefined): value is HouseQuickPresetId {
@@ -312,6 +358,18 @@ export function housePresetLabel(
   }
 }
 
+/** Return the localized label for a whole-house local program mode. */
+export function houseProgramModeLabel(id: HouseProgramModeId, common: CommonLabels): string {
+  switch (id) {
+    case "interval":
+      return common.mode_interval;
+    case "temperature_program":
+      return common.mode_temperature_program;
+    case "night_ventilation":
+      return common.mode_night_ventilation;
+  }
+}
+
 /** Return true when at least one configured unit exposes an `intensive` switch entity. */
 export function hasIntensiveCapableUnits(data: Readonly<HouseOverviewPayload>): boolean {
   return data.units.some(_isIntensiveCapableUnit);
@@ -320,6 +378,14 @@ export function hasIntensiveCapableUnits(data: Readonly<HouseOverviewPayload>): 
 /** Return true when at least one configured unit supports automatic sensor control. */
 export function hasSensorCapableUnits(data: Readonly<HouseOverviewPayload>): boolean {
   return data.units.some((u) => isSensorCapableUnit(u));
+}
+
+/** Return true when at least one configured unit supports the given local program mode. */
+export function hasProgramModeCapableUnits(
+  data: Readonly<HouseOverviewPayload>,
+  mode: HouseProgramModeId,
+): boolean {
+  return data.units.some((u) => _isUnitCapableOfProgramMode(u, mode));
 }
 
 interface CapabilityToggleSummary {
@@ -384,6 +450,45 @@ export function computeHouseSensorState(data: Readonly<HouseOverviewPayload>): H
     ...summary,
     allUnitsCapable: configuredCount > 0 && summary.configuredCapableCount === configuredCount,
   };
+}
+
+/** Compute whole-house state (`all`, `partial`, `none`) for one local program mode across capable units. */
+export function computeHouseProgramModeState(
+  data: Readonly<HouseOverviewPayload>,
+  mode: HouseProgramModeId,
+): HouseSensorState {
+  const summary = _computeCapabilityToggleState(
+    data.units,
+    (u) => _isUnitCapableOfProgramMode(u, mode),
+    (u) => u.operation_mode === mode,
+  );
+  const configuredCount = _sanitizeCount(data.configured_unit_count);
+  return {
+    ...summary,
+    allUnitsCapable: configuredCount > 0 && summary.configuredCapableCount === configuredCount,
+  };
+}
+
+/**
+ * Collect online capable unit `operation_mode` targets for a local program mode,
+ * skipping units already running that mode to protect the 868.3 MHz RF / Modbus bus.
+ */
+export function collectProgramModeTargets(
+  data: Readonly<HouseOverviewPayload>,
+  mode: HouseProgramModeId,
+): HouseEntityTarget[] {
+  if (data.gateway_connected === false) {
+    return [];
+  }
+  const targets: HouseEntityTarget[] = [];
+  for (const unit of data.units) {
+    if (!unit.available || !_isUnitCapableOfProgramMode(unit, mode)) continue;
+    if (unit.operation_mode === mode) continue;
+    const entityId = _cleanId(unit.operation_mode_entity_id);
+    if (!entityId) continue;
+    targets.push({ entityId, unitName: unit.name });
+  }
+  return targets;
 }
 
 /**
@@ -968,7 +1073,7 @@ export function computeBalanceGauge(
     return {
       known: true,
       direction: "positive",
-      fillStartPct: 50,
+      fillStartPct: 50 - widthPct,
       fillWidthPct: widthPct,
       deltaValue: `+${delta}`,
       directionLabel: labels.balance_positive,
@@ -977,7 +1082,7 @@ export function computeBalanceGauge(
   return {
     known: true,
     direction: "negative",
-    fillStartPct: 50 - widthPct,
+    fillStartPct: 50,
     fillWidthPct: widthPct,
     deltaValue: `−${Math.abs(delta)}`,
     directionLabel: labels.balance_negative,
@@ -1412,9 +1517,110 @@ export function computeDinCoverage(
   };
 }
 
+/** Return the confirm action identifier for a DIN 1946-6 target stage. */
+export function dinStageConfirmAction(key: DinStageKey): DinConfirmAction {
+  return `din_${key}`;
+}
+
+/** Extract the DIN stage key from a confirmation action, or `null` for non-DIN actions. */
+export function dinStageKeyFromConfirmAction(
+  action: HouseConfirmAction | null,
+): DinStageKey | null {
+  switch (action) {
+    case "din_fl":
+      return "fl";
+    case "din_rl":
+      return "rl";
+    case "din_nl":
+      return "nl";
+    case "din_il":
+      return "il";
+    default:
+      return null;
+  }
+}
+
+/**
+ * Plan a balanced per-unit airflow setpoint (`m³/h`) that satisfies a DIN 1946-6
+ * stage target with ~5% headroom, rounded up to whole `m³/h`, floored at the
+ * Meltem minimum operating level (`10 m³/h`), and capped at the house airflow cap.
+ */
+export function planDinStageAirflow(
+  data: Readonly<HouseOverviewPayload>,
+  stageAirflowM3h: number,
+): DinStageApplyPlan | null {
+  const resolved = resolveHouseAirflowTarget(data);
+  if (
+    !resolved ||
+    resolved.targetCount <= 0 ||
+    !isFiniteNumber(stageAirflowM3h) ||
+    stageAirflowM3h <= 0
+  ) {
+    return null;
+  }
+  const cap = resolveHouseAirflowCap(data);
+  const minFlow = Math.min(cap, _DIN_MIN_OPERATING_AIRFLOW);
+  const targetCount = resolved.targetCount;
+  const configuredCount = Math.max(targetCount, _sanitizeCount(data.configured_unit_count));
+  const rawWithHeadroom = Math.ceil((stageAirflowM3h * DIN_STAGE_HEADROOM_FACTOR) / targetCount);
+  const perUnitM3h = Math.min(cap, Math.max(minFlow, rawWithHeadroom));
+  const totalM3h = perUnitM3h * targetCount;
+  return {
+    perUnitM3h,
+    totalM3h,
+    targetCount,
+    configuredCount,
+    partial: targetCount < configuredCount,
+    reachesTarget: totalM3h >= stageAirflowM3h,
+    capped: rawWithHeadroom > cap,
+  };
+}
+
+/** Classify a room air change rate (`h⁻¹`) into a gentle living-room orientation band. */
+export function classifyRoomAirChangeRate(rate: number): RoomAirChangeBand {
+  if (rate <= 0) return "off";
+  if (rate < 0.25) return "low";
+  if (rate < 0.4) return "reduced";
+  if (rate <= 0.8) return "nominal";
+  return "high";
+}
+
+/** Return a non-color-only Material Design Icon for a room air change rate band. */
+export function roomAirChangeBandIcon(band: RoomAirChangeBand): string {
+  switch (band) {
+    case "off":
+      return "mdi:minus-circle-outline";
+    case "low":
+      return "mdi:arrow-down-circle-outline";
+    case "reduced":
+      return "mdi:chevron-down-circle-outline";
+    case "nominal":
+      return "mdi:check-circle-outline";
+    case "high":
+      return "mdi:arrow-up-circle-outline";
+  }
+}
+
+/** Return the localized orientation label for a room air change rate band. */
+export function roomAirChangeBandLabel(band: RoomAirChangeBand, labels: HouseLabels): string {
+  switch (band) {
+    case "off":
+      return labels.din_ach_band_off;
+    case "low":
+      return labels.din_ach_band_low;
+    case "reduced":
+      return labels.din_ach_band_reduced;
+    case "nominal":
+      return labels.din_ach_band_nominal;
+    case "high":
+      return labels.din_ach_band_high;
+  }
+}
+
 /**
  * Build the ordered list of configured (non-null) DIN 1946-6 target airflow stages
- * (`FL` / `RL` / `NL` / `IL`), marking the currently reached stage.
+ * (`FL` / `RL` / `NL` / `IL`), marking both cumulatively reached stages and the
+ * highest currently reached stage.
  */
 export function buildDinTargetStages(
   concept: Readonly<VentilationConceptPayload>,
@@ -1427,6 +1633,7 @@ export function buildDinTargetStages(
     readonly code: "FL" | "RL" | "NL" | "IL";
     readonly level: Exclude<VentilationLevelReached, "below_moisture_protection">;
     readonly label: string;
+    readonly description: string;
     readonly value: number | null;
   }> = [
     {
@@ -1434,6 +1641,7 @@ export function buildDinTargetStages(
       code: "FL",
       level: "moisture_protection",
       label: labels.din_target_fl,
+      description: labels.din_target_fl_desc,
       value: concept.moisture_protection_m3h,
     },
     {
@@ -1441,6 +1649,7 @@ export function buildDinTargetStages(
       code: "RL",
       level: "reduced",
       label: labels.din_target_rl,
+      description: labels.din_target_rl_desc,
       value: concept.reduced_m3h,
     },
     {
@@ -1448,6 +1657,7 @@ export function buildDinTargetStages(
       code: "NL",
       level: "nominal",
       label: labels.din_target_nl,
+      description: labels.din_target_nl_desc,
       value: concept.nominal_m3h,
     },
     {
@@ -1455,20 +1665,28 @@ export function buildDinTargetStages(
       code: "IL",
       level: "intensive",
       label: labels.din_target_il,
+      description: labels.din_target_il_desc,
       value: concept.intensive_m3h,
     },
   ];
+  const currentFlow = isFiniteNumber(concept.current_airflow_m3h)
+    ? concept.current_airflow_m3h
+    : null;
   const stages: DinTargetStage[] = [];
   for (const spec of specs) {
     if (!isFiniteNumber(spec.value) || spec.value < 0) continue;
+    const isCurrent = concept.level_reached === spec.level;
+    const isReached = isCurrent || (currentFlow !== null && currentFlow >= spec.value);
     stages.push({
       key: spec.key,
       code: spec.code,
       level: spec.level,
       label: spec.label,
+      description: spec.description,
       airflowM3h: spec.value,
       formattedAirflow: `${_formatCompactDinNumber(spec.value, lang)}\u00a0${common.m3h_unit}`,
-      isCurrent: concept.level_reached === spec.level,
+      isCurrent,
+      isReached,
     });
   }
   return stages;
@@ -1521,6 +1739,7 @@ export function collectRoomAirChangeRates(
       key: unit.key,
       name: unit.name,
       rate: unit.air_change_rate,
+      band: classifyRoomAirChangeRate(unit.air_change_rate),
       formattedRate,
       label: `${unit.name}: ${formattedRate}`,
       navigationPath: unit.navigation_path,

@@ -18,6 +18,9 @@ from typing import Any, Final, Literal, NotRequired, ReadOnly, Required, TypedDi
 import pytest
 from homeassistant.components.diagnostics import REDACTED
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import area_registry as ar
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import floor_registry as fr
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant.common import MockConfigEntry
 
@@ -56,6 +59,7 @@ from custom_components.meltem_ventilation.const import (
     LevelWriteFallback,
     OperationMode,
     PresetMode,
+    RoomSortMode,
 )
 from custom_components.meltem_ventilation.coordinator import MeltemDataUpdateCoordinator
 from custom_components.meltem_ventilation.cumulative_diagnostics import CumulativeDiagnostics
@@ -65,7 +69,10 @@ from custom_components.meltem_ventilation.environment import (
     MoldRiskBasis,
     MoldRiskLevel,
 )
-from custom_components.meltem_ventilation.filter_maintenance import FilterMaintenanceStore
+from custom_components.meltem_ventilation.filter_maintenance import (
+    FilterCheckMode,
+    FilterMaintenanceStore,
+)
 from custom_components.meltem_ventilation.frontend import (
     _widget_common as ws_widget_common,
 )
@@ -105,10 +112,12 @@ from custom_components.meltem_ventilation.frontend.const import (
     WS_TYPE_DEVICE_CONFIG_HUB,
     WS_TYPE_FILTER_MAINTENANCE,
     WS_TYPE_HOUSE_OVERVIEW,
+    WS_TYPE_INTEGRATION_SETTINGS,
     WS_TYPE_REBOOT_GATEWAY,
     WS_TYPE_REFRESH_SCHEDULE,
     WS_TYPE_ROOM_OVERVIEW,
     WS_TYPE_SAVE_SCHEDULE_POINT,
+    WS_TYPE_SET_INTEGRATION_SETTINGS,
     WS_TYPE_SET_UNIT_SETTINGS,
     WS_TYPE_START_SELF_TEST,
     WS_TYPE_START_UNIT_PAIRING,
@@ -118,6 +127,7 @@ from custom_components.meltem_ventilation.frontend.const import (
     WS_TYPE_SUBSCRIBE_DEVICE_CONFIG_HUB,
     WS_TYPE_SUBSCRIBE_FILTER_MAINTENANCE,
     WS_TYPE_SUBSCRIBE_HOUSE_OVERVIEW,
+    WS_TYPE_SUBSCRIBE_INTEGRATION_SETTINGS,
     WS_TYPE_SUBSCRIBE_ROOM_OVERVIEW,
     WS_TYPE_SUBSCRIBE_SYSTEM_HEALTH,
     WS_TYPE_SUBSCRIBE_UNIT_SCHEDULE,
@@ -136,7 +146,9 @@ from custom_components.meltem_ventilation.frontend.schemas import (
     DeviceConfigHubPayload,
     FilterMaintenancePayload,
     HouseOverviewPayload,
+    IntegrationSettingsPayload,
     RoomOverviewPayload,
+    SetIntegrationSettingsResponsePayload,
     SystemHealthPayload,
     UnitSchedulePayload,
     UnitSettingsPayload,
@@ -150,6 +162,7 @@ from custom_components.meltem_ventilation.gateway_pairing import (
     PairingSeriesChoice,
     PairingStatus,
 )
+from custom_components.meltem_ventilation.identifiers import room_identifier
 from custom_components.meltem_ventilation.modbus_helpers import (
     MeltemConnectionError,
     MeltemModbusError,
@@ -184,6 +197,7 @@ from custom_components.meltem_ventilation.self_test import (
     SelfTestUnitVerdict,
 )
 from custom_components.meltem_ventilation.ventilation_concept import (
+    DinInsulationLevel,
     VentilationConceptConfig,
     VentilationConceptSource,
     VentilationLevelReached,
@@ -835,6 +849,13 @@ _WIDGET_CONTRACT_CASES: Final[tuple[_WidgetContractCase, ...]] = (
         "device_config_hub",
     ),
     _WidgetContractCase(
+        WS_TYPE_INTEGRATION_SETTINGS,
+        WS_TYPE_SUBSCRIBE_INTEGRATION_SETTINGS,
+        IntegrationSettingsPayload,
+        {"language": "en"},
+        "integration_settings",
+    ),
+    _WidgetContractCase(
         WS_TYPE_FILTER_MAINTENANCE,
         WS_TYPE_SUBSCRIBE_FILTER_MAINTENANCE,
         FilterMaintenancePayload,
@@ -1472,6 +1493,8 @@ def test_schema_literal_aliases_match_canonical_backend_types() -> None:
             _enum_values(ConnectionType),
             frozenset({CONNECTION_SERIAL, CONNECTION_RTU_OVER_TCP, CONNECTION_MODBUS_TCP}),
         ),
+        ws_schemas.DinInsulationLevelKind: (_literal_values(DinInsulationLevel),),
+        ws_schemas.FilterCheckModeKind: (_literal_values(FilterCheckMode),),
         ws_schemas.FilterEndDiscColorKind: (_literal_values(FilterEndDiscColor),),
         ws_schemas.FilterNoteKeyKind: (_literal_values(FilterNoteKey),),
         ws_schemas.FilterPositionKind: (_literal_values(FilterPosition),),
@@ -1495,6 +1518,7 @@ def test_schema_literal_aliases_match_canonical_backend_types() -> None:
             frozenset(ws_api_mod._PAIRING_SERIES_CHOICES),
         ),
         ws_schemas.PairingStatusKind: (_literal_values(PairingStatus),),
+        ws_schemas.RoomSortModeKind: (_literal_values(RoomSortMode),),
         ws_schemas.ScheduleModeKind: (frozenset(SCHEDULE_MODE_PROFILES),),
         ws_schemas.SelfTestStepKey: (_literal_values(SelfTestStepKey),),
         ws_schemas.SelfTestStepVerdict: (_literal_values(SelfTestStepVerdict),),
@@ -1662,7 +1686,7 @@ async def test_overview_and_cross_vent_ws_contracts(hass: HomeAssistant) -> None
     assert hrv_statuses["slave_5"] is None
     assert level_sources["slave_2"] == "target"
     assert level_sources["slave_3"] == "measured"
-    assert level_sources["slave_4"] == "measured"
+    assert level_sources["slave_4"] == "target"
 
     # Exercise remaining HeatRecoveryStatusKind branches (small ΔT and missing readings).
     original_bedroom = coord.data["slave_4"]
@@ -2035,6 +2059,79 @@ def _validate_transport_error_kinds(
     hass.config_entries.async_update_entry(entry, data={CONF_PORT: _SERIAL_PORT})
 
 
+async def _exercise_set_integration_settings(
+    hass: HomeAssistant,
+    entry: MockConfigEntry,
+    coverage: _ContractCoverage,
+) -> None:
+    """Exercise all integration-settings WS mutations and floor_name str/None variants."""
+    floor = fr.async_get(hass).async_create("Ground Floor", level=0)
+    area = ar.async_get(hass).async_create("Living Area", floor_id=floor.floor_id)
+    dev_reg = dr.async_get(hass)
+    slave2_device = dev_reg.async_get_device_by_identifier(
+        room_identifier("slave_2"), entry.entry_id
+    )
+    assert slave2_device is not None
+    dev_reg.async_update_device(slave2_device.id, area_id=area.id)
+
+    set_int_handler, set_int_schema = hass.data["websocket_api"][WS_TYPE_SET_INTEGRATION_SETTINGS]
+    for patch_idx, settings_patch in enumerate(
+        (
+            {
+                "room_sort_mode": "floor_and_name",
+                "living_area_m2": 120.0,
+                "din_insulation_level": "high",
+                "planner_moisture_protection_m3h": 35.0,
+                "planner_reduced_m3h": 75.0,
+                "planner_nominal_m3h": 115.0,
+                "planner_intensive_m3h": 150.0,
+                "outdoor_temperature_entity": "sensor.outdoor_ext",
+                "room_volumes_m3": {"slave_2": 60.0},
+                "surface_temperature_entities": {"slave_2": "sensor.wall_living"},
+                "filter_check_mode": "off",
+                "filter_check_days": 150,
+                "filter_heating_season_hint": False,
+                "max_requests_per_second": 3.0,
+            },
+            {
+                "room_sort_mode": "name",
+                "din_insulation_level": "low",
+                "filter_check_mode": "half_year",
+            },
+            {
+                "room_sort_mode": "slave",
+                "filter_check_mode": "custom",
+            },
+            {
+                "room_sort_mode": "custom",
+                "room_order": ["slave_4", "slave_2"],
+            },
+        ),
+        start=300,
+    ):
+        conn = FakeWsConnection(is_admin=True)
+        set_int_handler(
+            hass,
+            conn,
+            set_int_schema(
+                {
+                    "id": patch_idx,
+                    "type": WS_TYPE_SET_INTEGRATION_SETTINGS,
+                    "settings": settings_patch,
+                }
+            ),
+        )
+        await hass.async_block_till_done()
+        assert conn.errors == []
+        assert_matches_typeddict(
+            conn.results[0][1],
+            SetIntegrationSettingsResponsePayload,
+            path=f"live.ws.set_integration_settings.{patch_idx}",
+            coverage=coverage,
+            forbid_secrets=_SERIAL_SECRETS,
+        )
+
+
 async def test_all_ws_commands_unloaded_fallback_and_full_schema_coverage(
     hass: HomeAssistant,
     monkeypatch: pytest.MonkeyPatch,
@@ -2110,6 +2207,10 @@ async def test_all_ws_commands_unloaded_fallback_and_full_schema_coverage(
     covered_commands.add(WS_TYPE_ACKNOWLEDGE_FILTER_CHECK)
 
     unloaded_mutations: tuple[tuple[str, dict[str, object]], ...] = (
+        (
+            WS_TYPE_SET_INTEGRATION_SETTINGS,
+            {"settings": {"room_sort_mode": "name"}},
+        ),
         (
             WS_TYPE_SET_UNIT_SETTINGS,
             {"unit": "slave_2", "settings": {"keypad_low_airflow": 20}},
@@ -2193,6 +2294,10 @@ async def test_all_ws_commands_unloaded_fallback_and_full_schema_coverage(
     coord.data["slave_4"] = replace(coord.data["slave_4"], extract_air_temperature=21.2)
     coord._optional_reads.store_external_input_value("slave_3", "external_input_level", 70)
     coord.device_config.store.set_tag("slave_2", "keypad_low_airflow", 18, debounce=False)
+    hass.config_entries.async_update_entry(
+        entry,
+        options={**entry.options, "room_sort_mode": "name"},
+    )
     async_notify_frontend_update(hass, entry_id=entry.entry_id)
     await asyncio.sleep(0)
     await asyncio.sleep(0)
@@ -2335,6 +2440,13 @@ async def test_all_ws_commands_unloaded_fallback_and_full_schema_coverage(
             assert any(
                 a["code"] == "din_under_ventilation" and a["severity"] == "warning"
                 for a in house_din["alerts"]
+            )
+            climate_din = ws_call(hass, WS_TYPE_CLIMATE_HISTORY_META, scope="house", language="en")
+            assert_matches_typeddict(
+                climate_din,
+                ClimateHistoryMetaPayload,
+                path=f"live.ws.climate_history_meta.{label}",
+                coverage=coverage,
             )
 
     for conn_type, port in ((CONNECTION_RTU_OVER_TCP, 5020), (CONNECTION_MODBUS_TCP, 502)):
@@ -2510,6 +2622,10 @@ async def test_all_ws_commands_unloaded_fallback_and_full_schema_coverage(
     coord.pairing._snapshot = PairingSnapshot()
     _validate_transport_error_kinds(hass, entry, coord, coverage)
 
+    # Exercise set_integration_settings across all Literal arms of RoomSortModeKind,
+    # DinInsulationLevelKind, and FilterCheckModeKind plus non-None optional fields.
+    await _exercise_set_integration_settings(hass, entry, coverage)
+
     # 5. Meta-assertions: 100% of registered Meltem WS commands and 100% of schemas.py contracts.
     registered_meltem_commands = {
         cmd for cmd in hass.data["websocket_api"] if cmd.startswith(f"{DOMAIN}/")
@@ -2525,6 +2641,7 @@ async def test_all_ws_commands_unloaded_fallback_and_full_schema_coverage(
         WS_TYPE_SYNC_GATEWAY_TIME_SETTINGS,
         WS_TYPE_REBOOT_GATEWAY,
         WS_TYPE_ACKNOWLEDGE_FILTER_CHECK,
+        WS_TYPE_SET_INTEGRATION_SETTINGS,
         WS_TYPE_SET_UNIT_SETTINGS,
         WS_TYPE_SYNC_DEVICE_SETTINGS,
         WS_TYPE_COPY_DEVICE_SETTINGS,

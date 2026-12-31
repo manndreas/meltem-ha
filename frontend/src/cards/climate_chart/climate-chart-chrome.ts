@@ -22,17 +22,23 @@ import {
   type ChartSeriesDescriptor,
   type ClimateChartCardConfig,
   computeMultiSeriesBounds,
+  computeSeriesMean,
   excludedHouseTempUnits,
   findSeriesPeak,
   formatChartValue,
   formatCompactTempRange,
   formatSignedChartDelta,
   formatTooltipTime,
+  HOUSE_EXHAUST_AVG_KEY,
   HOUSE_OUTDOOR_TEMP_KEY,
   HOUSE_TEMP_AVG_KEY,
+  type HouseAirflowMode,
   type HumidityChartMode,
+  hasHouseClimateCompareSensors,
+  houseExhaustTempUnits,
   houseTempRoomUnits,
   isExhaustOnlyTempMeta,
+  isHouseExhaustOnlyTempView,
   isHouseTemperatureView,
   isMultiRoomComparison,
   isStatisticsRange,
@@ -106,6 +112,7 @@ export interface SummaryTextOptions {
   readonly geom: PlotGeometry;
   readonly seriesMatches: boolean;
   readonly renderHumidityMode: HumidityChartMode;
+  readonly renderHouseAirflowMode?: HouseAirflowMode;
   readonly displayUnit: string;
   readonly text: ChartTextHelper;
 }
@@ -162,7 +169,7 @@ function _selectEventValue(ev: Event): string {
 }
 
 function _rangeAvgLabel(seriesRange: MeltemChartRange, text: ChartTextHelper): string {
-  if (seriesRange === "30d") return text.t("tooltip_avg_daily");
+  if (seriesRange === "30d" || seriesRange === "365d") return text.t("tooltip_avg_daily");
   if (seriesRange === "7d") return text.t("tooltip_avg_hourly");
   return "";
 }
@@ -285,7 +292,7 @@ export function computeTabLiveSummary(opts: TabLiveSummaryOptions): TabLiveSumma
   const unit = resolveMetricDisplayUnit(metric, meta, states, humMode, fallbackTempUnit);
 
   if (isHouseTemperatureView(metric, meta)) {
-    if (houseTempRoomUnits(meta).length > 0) {
+    if (houseTempRoomUnits(meta).length > 0 || houseExhaustTempUnits(meta).length > 0) {
       const spread = liveHouseRoomTempSpread(meta, states, unit);
       if (!spread) return { text: "—" };
       if (spread.count === 1) {
@@ -517,8 +524,9 @@ export function renderChartHeader(opts: ChartHeaderOptions): TemplateResult | ty
   const showSelector = config.show_unit_selector === true && meta.available_units.length >= 2;
   const showProfileBadge = config.show_profile_badge === true;
   const profileLabel = meta.profile_label.trim();
-  const houseTitle =
-    meta.compare_units.length > 0 ? text.t("title_house_compare") : text.t("title_house");
+  const houseTitle = hasHouseClimateCompareSensors(meta)
+    ? text.t("title_house_compare")
+    : text.t("title_house");
   // Keep the title stable when the unit switcher is visible so selecting Whole house never causes a header jump.
   const title = showSelector
     ? text.t("title")
@@ -620,6 +628,7 @@ export function renderSummaryText(opts: SummaryTextOptions): TemplateResult {
     geom,
     seriesMatches,
     renderHumidityMode,
+    renderHouseAirflowMode = "total",
     displayUnit,
     text,
   } = opts;
@@ -635,11 +644,22 @@ export function renderSummaryText(opts: SummaryTextOptions): TemplateResult {
   }
   const avgLabel = _rangeAvgLabel(seriesRange, text);
   const avgSuffix = avgLabel ? ` · ${avgLabel}` : "";
+  const formatPrimaryMean = (seriesKey: string | undefined): string => {
+    if (!seriesKey) return "";
+    const pts = ownGet(geom.effectiveMap, seriesKey) ?? [];
+    const mean = computeSeriesMean(pts, geom.stepMode, geom.endMs);
+    if (mean === null || !Number.isFinite(mean)) return "";
+    return text.t("summary_avg", {
+      value: formatChartValue(metric, mean, lang, displayUnit, renderHumidityMode),
+    });
+  };
 
   if (isHouseTemperatureView(metric, meta)) {
     const visibleKeys = new Set(geom.visibleSeries.map((s) => s.key));
-    const tempUnits = houseTempRoomUnits(meta);
-    const hasAvg = visibleKeys.has(HOUSE_TEMP_AVG_KEY);
+    const exhaustOnly = isHouseExhaustOnlyTempView(meta);
+    const avgKey = exhaustOnly ? HOUSE_EXHAUST_AVG_KEY : HOUSE_TEMP_AVG_KEY;
+    const tempUnits = exhaustOnly ? houseExhaustTempUnits(meta) : houseTempRoomUnits(meta);
+    const hasAvg = visibleKeys.has(avgKey);
     const visibleRoomSeries = geom.visibleSeries.filter((s) => s.key.startsWith("room_"));
     const roomCount = hasAvg ? tempUnits.length : visibleRoomSeries.length;
     const excluded = excludedHouseTempUnits(meta);
@@ -647,10 +667,12 @@ export function renderSummaryText(opts: SummaryTextOptions): TemplateResult {
       excluded.length > 0
         ? html`
             <mv-tooltip
-              text=${text.t("no_temp_sensor_hint", {
+              text=${text.t(exhaustOnly ? "no_exhaust_sensor_hint" : "no_temp_sensor_hint", {
                 units: excluded.map((u) => u.name.trim() || u.key).join(", "),
               })}
-              label=${text.t("no_temp_sensor_tooltip_aria")}
+              label=${text.t(
+                exhaustOnly ? "no_exhaust_sensor_tooltip_aria" : "no_temp_sensor_tooltip_aria",
+              )}
             ></mv-tooltip>
           `
         : nothing;
@@ -674,15 +696,25 @@ export function renderSummaryText(opts: SummaryTextOptions): TemplateResult {
     let indoorBounds: SeriesBounds | null = null;
     if (hasAvg) {
       indoorBounds = computeMultiSeriesBounds(
-        { avg: ownGet(geom.effectiveMap, HOUSE_TEMP_AVG_KEY) ?? [] },
+        { avg: ownGet(geom.effectiveMap, avgKey) ?? [] },
         true,
       );
+      const meanText = formatPrimaryMean(avgKey);
+      if (meanText) {
+        parts.push(html`<span class="mc-span-text"><bdi>${meanText}</bdi></span>`);
+      }
     } else if (visibleRoomSeries.length > 0) {
       const roomMap: Record<string, readonly (typeof geom.effectiveMap)[string][number][]> = {};
       for (const s of visibleRoomSeries) {
         ownSet(roomMap, s.key, ownGet(geom.effectiveMap, s.key) ?? []);
       }
       indoorBounds = computeMultiSeriesBounds(roomMap, false);
+      if (visibleRoomSeries.length === 1) {
+        const meanText = formatPrimaryMean(visibleRoomSeries[0].key);
+        if (meanText) {
+          parts.push(html`<span class="mc-span-text"><bdi>${meanText}</bdi></span>`);
+        }
+      }
     }
     if (indoorBounds) {
       parts.push(html`
@@ -736,7 +768,7 @@ export function renderSummaryText(opts: SummaryTextOptions): TemplateResult {
     `;
   }
 
-  if (isMultiRoomComparison(metric, meta)) {
+  if (isMultiRoomComparison(metric, meta, renderHouseAirflowMode)) {
     const spanText = _formatWindowSpan(
       metric,
       seriesRange,
@@ -777,7 +809,15 @@ export function renderSummaryText(opts: SummaryTextOptions): TemplateResult {
     const roomBounds = visibleKeys.has("extract_air_temperature")
       ? computeMultiSeriesBounds({ r: geom.effectiveMap.extract_air_temperature ?? [] }, false)
       : null;
+    const exhaustBounds =
+      !roomBounds && visibleKeys.has("exhaust_temperature")
+        ? computeMultiSeriesBounds({ e: geom.effectiveMap.exhaust_temperature ?? [] }, false)
+        : null;
     if (roomBounds) {
+      const meanText = formatPrimaryMean("extract_air_temperature");
+      if (meanText) {
+        parts.push(html`<span class="mc-span-text"><bdi>${meanText}</bdi></span>`);
+      }
       parts.push(html`
         <span class="mc-span-text">
           ${text.t("summary_room_span", {
@@ -786,10 +826,25 @@ export function renderSummaryText(opts: SummaryTextOptions): TemplateResult {
           })}
         </span>
       `);
-    } else {
-      const outBounds = visibleKeys.has("outdoor_air_temperature")
-        ? computeMultiSeriesBounds({ o: geom.effectiveMap.outdoor_air_temperature ?? [] }, false)
-        : null;
+    } else if (exhaustBounds) {
+      const meanText = formatPrimaryMean("exhaust_temperature");
+      if (meanText) {
+        parts.push(html`<span class="mc-span-text"><bdi>${meanText}</bdi></span>`);
+      }
+      parts.push(html`
+        <span class="mc-span-text">
+          ${text.t("summary_exhaust_span", {
+            min: formatChartValue("temp", exhaustBounds.min, lang, displayUnit),
+            max: formatChartValue("temp", exhaustBounds.max, lang, displayUnit),
+          })}
+        </span>
+      `);
+    }
+    if (visibleKeys.has("outdoor_air_temperature") && (!roomBounds || exhaustBounds)) {
+      const outBounds = computeMultiSeriesBounds(
+        { o: geom.effectiveMap.outdoor_air_temperature ?? [] },
+        false,
+      );
       if (outBounds) {
         parts.push(html`
           <span class="mc-span-text">
@@ -827,9 +882,11 @@ export function renderSummaryText(opts: SummaryTextOptions): TemplateResult {
       renderHumidityMode,
       text,
     );
+    const meanText = formatPrimaryMean(geom.visibleSeries[0]?.key);
     const showInlineBalance = availableMetricsForMeta(meta).length > 1;
     return html`
       <div class="mc-summary-row">
+        ${meanText ? html`<span class="mc-span-text mc-span-strong"><bdi>${meanText}</bdi></span>${_renderSummaryDot()}` : nothing}
         <span class="mc-span-text">${spanText}${avgSuffix}</span>
         ${
           showInlineBalance
@@ -848,6 +905,7 @@ export function renderSummaryText(opts: SummaryTextOptions): TemplateResult {
     renderHumidityMode,
     text,
   );
+  const meanText = formatPrimaryMean(geom.visibleSeries[0]?.key);
 
   let peakStr = "";
   if (
@@ -877,6 +935,7 @@ export function renderSummaryText(opts: SummaryTextOptions): TemplateResult {
 
   return html`
     <div class="mc-summary-row">
+      ${meanText ? html`<span class="mc-span-text mc-span-strong"><bdi>${meanText}</bdi></span>${_renderSummaryDot()}` : nothing}
       <span class="mc-span-text">${baseSpan}${avgSuffix}</span>
       ${peakStr ? html`${_renderSummaryDot()}<span class="mc-span-text">${peakStr}</span>` : nothing}
     </div>

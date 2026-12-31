@@ -13,6 +13,7 @@ import "../../components/airflow_slider.ts";
 import "../../components/tooltip.ts";
 import { AnimationVisibilityController } from "../../controllers/animation_visibility.ts";
 import { FlowAnimationController } from "../../controllers/flow_animation.ts";
+import { OutsidePointerController } from "../../controllers/outside_pointer.ts";
 import { extractHaErrorMessage } from "../../errors.ts";
 import { COMMON_UI_I18N } from "../../generated/i18n/common.ts";
 import { CROSS_VENT_CARD_I18N } from "../../generated/i18n/cross_vent.ts";
@@ -51,6 +52,7 @@ import {
 import { MV_HOUSE_FLOW_STYLES } from "../house_flow/house-flow-styles.ts";
 import { nextHouseFlowSvgUid, syncHouseFlowAnimations } from "../house_flow/house-flow-svg.ts";
 import { cardMeta } from "../meta.ts";
+import { PopoutPositionController } from "../popout_position.ts";
 import {
   buildEntityWatchKey,
   buildSensorReturnTargets,
@@ -223,6 +225,8 @@ export class MeltemCrossVentilationCard extends MeltemWidgetCard<
   private readonly _svgUid: number;
   private readonly _animVis: AnimationVisibilityController;
   private readonly _flowAnim: FlowAnimationController;
+  private readonly _outsidePointer: OutsidePointerController;
+  private readonly _popoutPosition: PopoutPositionController;
   private readonly _favs: CrossVentFavoritesController;
 
   constructor() {
@@ -234,6 +238,8 @@ export class MeltemCrossVentilationCard extends MeltemWidgetCard<
     this._svgUid = nextHouseFlowSvgUid();
     this._animVis = new AnimationVisibilityController(this);
     this._flowAnim = new FlowAnimationController(this);
+    this._outsidePointer = new OutsidePointerController(this);
+    this._popoutPosition = new PopoutPositionController(this);
     this._roles = {};
     this._airflow = DEFAULT_CROSS_VENT_AIRFLOW;
     this._airflowPreview = null;
@@ -326,15 +332,37 @@ export class MeltemCrossVentilationCard extends MeltemWidgetCard<
   }
 
   override disconnectedCallback(): void {
+    this._outsidePointer.stop();
+    this._popoutPosition.stop();
     super.disconnectedCallback();
     this._actionGen += 1;
     this._busyAction = null;
     this._airflowPreview = null;
     this._flowRates = null;
+    this._favs.closeSave();
+    this._favs.closeDeleteConfirm();
   }
 
   protected override updated(): void {
     this._syncFlowAnimations();
+    const deleteConfirmOpen = this._favs.pendingDeleteId !== null;
+    this._outsidePointer.sync(
+      deleteConfirmOpen && this._busyAction === null,
+      () => this._favs.closeDeleteConfirm(),
+      (path) => {
+        const confirmBar = this.shadowRoot?.querySelector(".mv-cv-fav-confirm");
+        if (confirmBar && path.includes(confirmBar)) return true;
+        return path.some(
+          (node) => node instanceof Element && node.classList.contains("mv-cv-fav-delete"),
+        );
+      },
+    );
+    this._popoutPosition.sync(deleteConfirmOpen, () => [
+      {
+        panel: this.shadowRoot?.querySelector<HTMLElement>(".mv-cv-fav-confirm"),
+        preferredPlacement: "below",
+      },
+    ]);
   }
 
   private _syncFlowAnimations(): void {

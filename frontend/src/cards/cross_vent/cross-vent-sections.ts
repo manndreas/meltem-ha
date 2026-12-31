@@ -312,7 +312,7 @@ export function renderCrossVentUnitRow(opts: {
           ?disabled=${roleDisabled}
           @click=${() => onSetUnitRole(units, unit.key, "supply")}
         >
-          <ha-icon icon="mdi:arrow-right-circle-outline" aria-hidden="true"></ha-icon>
+          <ha-icon icon="mdi:home-import-outline" aria-hidden="true"></ha-icon>
           <span>${common.supply}</span>
         </button>
         <button
@@ -331,7 +331,7 @@ export function renderCrossVentUnitRow(opts: {
           ?disabled=${roleDisabled}
           @click=${() => onSetUnitRole(units, unit.key, "extract")}
         >
-          <ha-icon icon="mdi:arrow-left-circle-outline" aria-hidden="true"></ha-icon>
+          <ha-icon icon="mdi:home-export-outline" aria-hidden="true"></ha-icon>
           <span>${common.extract}</span>
         </button>
       </div>
@@ -1068,7 +1068,7 @@ export function renderCrossVentPreview(opts: {
         <div class="mv-cv-stage">
           <div class="mv-cv-stage-side is-supply">
             <span class="mv-cv-stage-label is-supply">
-              <ha-icon icon="mdi:arrow-right-circle-outline" aria-hidden="true"></ha-icon>
+              <ha-icon icon="mdi:home-import-outline" aria-hidden="true"></ha-icon>
               <span>${common.supply}</span>
             </span>
             <span class="mv-cv-stage-val-row">
@@ -1103,7 +1103,7 @@ export function renderCrossVentPreview(opts: {
 
           <div class="mv-cv-stage-side is-extract">
             <span class="mv-cv-stage-label is-extract">
-              <ha-icon icon="mdi:arrow-left-circle-outline" aria-hidden="true"></ha-icon>
+              <ha-icon icon="mdi:home-export-outline" aria-hidden="true"></ha-icon>
               <span>${common.extract}</span>
             </span>
             <span class="mv-cv-stage-val-row">

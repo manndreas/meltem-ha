@@ -79,6 +79,7 @@ import {
   coupledSliderValue,
   DEFAULT_RESTORE_AIRFLOW,
   effectiveTargetPair,
+  hasUnifiedModeMenu,
   isFrostSplitBlocked,
   isRoomEffectivelyAvailable,
   isRoomInitializing,
@@ -89,6 +90,7 @@ import {
   type RoomCardConfig,
   type RoomCardLayout,
   type RoomLabels,
+  resolveActivePreset,
   resolveModeMenuOptions,
   resolveRoomKpiMode,
   resolveRoomLayout,
@@ -217,6 +219,7 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
 
   protected override _normalizeConfig(raw: Record<string, unknown>): RoomCardConfig {
     const rawNavPath = cleanConfigString(raw.navigation_path);
+    const rawSettingsPath = cleanConfigString(raw.settings_path);
     return {
       type: cleanConfigString(raw.type),
       unit: normalizeTargetRef(raw.unit),
@@ -236,6 +239,7 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
           ? raw.kpi_mode
           : undefined,
       navigation_path: canNavigateRoom(rawNavPath, true) ? rawNavPath : undefined,
+      settings_path: canNavigateRoom(rawSettingsPath, true) ? rawSettingsPath : undefined,
       language: cleanConfigString(raw.language),
     };
   }
@@ -260,8 +264,6 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
     } else if (resolveRoomLayout(nextConfig) !== resolveRoomLayout(prevConfig)) {
       this._previewSupply = null;
       this._previewExtract = null;
-      this._closeModeMenu(false);
-    } else if (nextConfig.show_header === false) {
       this._closeModeMenu(false);
     }
   }
@@ -443,8 +445,13 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
       void this.updateComplete.then(() => {
         if (!this.isConnected || !this._modeMenuOpen) return;
         const items = Array.from(
-          this.shadowRoot?.querySelectorAll<HTMLButtonElement>(".mv-mode-menu .mv-menu-item") ?? [],
-        ).filter((el) => !el.disabled && !el.hidden);
+          this.shadowRoot?.querySelectorAll<HTMLElement>(".mv-mode-menu .mv-menu-item") ?? [],
+        ).filter(
+          (el) =>
+            !el.hidden &&
+            !(el as HTMLButtonElement).disabled &&
+            el.getAttribute("aria-disabled") !== "true",
+        );
         items[items.length - 1]?.focus();
       });
     }
@@ -518,7 +525,12 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
       this._resetTransientState(true);
     }
     const effectiveAvailable = isRoomEffectivelyAvailable(payload);
-    if (!effectiveAvailable || resolveModeMenuOptions(payload).length === 0) {
+    const timeProgramEntity =
+      cleanEntityId(payload.time_program_entity_id) ?? cleanEntityId(payload.entities.time_program);
+    if (
+      !effectiveAvailable ||
+      !hasUnifiedModeMenu(payload, resolveModeMenuOptions(payload), timeProgramEntity)
+    ) {
       this._closeModeMenu(false);
     }
     if (this._lastAirflowLinked !== null && payload.airflow_linked !== this._lastAirflowLinked) {
@@ -836,9 +848,11 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
     const presetEntity = cleanEntityId(data.entities.preset_mode);
     if (!hass || this._busy || !isRoomEffectivelyAvailable(data) || !presetEntity) return;
     if (!forceWrite) {
-      const stopped = isRoomStopped(this._effectiveData(data));
+      const effective = this._effectiveData(data);
+      const target = effectiveTargetPair(effective);
+      const stopped = isRoomStopped(effective);
       const automatedActive = isAutomatedOperationMode(data.operation_mode);
-      if (data.preset_mode === preset && !stopped && !data.intensive_active && !automatedActive) {
+      if (resolveActivePreset(effective, target, true, stopped, automatedActive) === preset) {
         return;
       }
     }
@@ -1122,6 +1136,7 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
       showProfileBadge:
         !compact && this._config.show_profile_badge === true && Boolean(data.profile_label.trim()),
       navPath,
+      settingsPath: this._config.settings_path,
       canNavigateTitle,
       moreInfoEntity,
       kpiMode: resolveRoomKpiMode(this._config),
@@ -1240,13 +1255,6 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
             ? renderRoomHeader(view, {
                 host: this,
                 busy: this._busy,
-                animPaused: this._animVis.paused,
-                modeMenuOpen: this._modeMenuOpen,
-                onToggleModeMenu: (ev) => this._onToggleModeMenu(ev),
-                onModeTriggerKeydown: (ev) => this._onModeTriggerKeydown(ev),
-                onCloseModeMenu: (restoreFocus) => this._closeModeMenu(restoreFocus),
-                onSelectMode: (d, opt) => void this._onSelectMode(d, opt),
-                onToggleTimeProgram: (d) => void this._onToggleTimeProgram(d),
                 onTogglePower: this._handleTogglePower,
               })
             : nothing
@@ -1261,12 +1269,12 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
               busy: this._busy,
               animPaused: this._animVis.paused,
               onTogglePower: this._handleTogglePower,
+              onBalanceApply: (d, coupledTarget) =>
+                void this._sendAirflow(d, coupledTarget, coupledTarget),
             })}
             ${renderRoomStatusStrip(view, {
               host: this,
               onRetryWrite: (d) => void this._onRetryWrite(d),
-              onBalanceApply: (d, coupledTarget) =>
-                void this._sendAirflow(d, coupledTarget, coupledTarget),
             })}
             ${renderRoomSliders(view, {
               host: this,
@@ -1284,9 +1292,17 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
             })}
           </div>
           ${renderRoomToolbar(view, {
+            host: this,
             busy: this._busy,
+            animPaused: this._animVis.paused,
+            modeMenuOpen: this._modeMenuOpen,
+            onToggleModeMenu: (ev) => this._onToggleModeMenu(ev),
+            onModeTriggerKeydown: (ev) => this._onModeTriggerKeydown(ev),
+            onCloseModeMenu: (restoreFocus) => this._closeModeMenu(restoreFocus),
+            onSelectMode: (d, opt) => void this._onSelectMode(d, opt),
             onSelectPreset: (d, opt) => void this._onSelectPreset(d, opt),
             onToggleIntensive: (d) => void this._onToggleIntensive(d),
+            onToggleTimeProgram: (d) => void this._onToggleTimeProgram(d),
           })}
           ${renderRoomKpisAndFooter(this, this._widget.hass, view)}
         </div>

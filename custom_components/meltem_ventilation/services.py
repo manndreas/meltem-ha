@@ -42,6 +42,7 @@ from .frontend.const import (
     DEVICE_CONFIG_VIEW_PATH,
     MAINTENANCE_VIEW_PATH,
     OVERVIEW_VIEW_PATH,
+    SETTINGS_VIEW_PATH,
 )
 from .frontend.dashboard import build_dashboard_config, build_view_config
 from .frontend.widgets import resolve_loaded_coordinator, resolve_room, room_view_path
@@ -153,6 +154,7 @@ _EXPORT_VIEWS: Final = (
     CROSS_VENTILATION_VIEW_PATH,
     CLIMATE_VIEW_PATH,
     MAINTENANCE_VIEW_PATH,
+    SETTINGS_VIEW_PATH,
     DEVICE_CONFIG_VIEW_PATH,
     "room",
 )

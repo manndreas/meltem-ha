@@ -160,6 +160,55 @@ class TestTargetAndReportedLevels:
 
         assert reported_levels(state) == (None, None)
 
+    @pytest.mark.parametrize(
+        "base_state",
+        [
+            pytest.param(
+                RoomState(
+                    operation_mode=OPERATION_MODE_MANUAL,
+                    balanced_target_readback=30,
+                    target_level=30,
+                    intensive_active=True,
+                    supply_air_flow=80,
+                    extract_air_flow=80,
+                ),
+                id="manual",
+            ),
+            pytest.param(
+                RoomState(
+                    operation_mode=OPERATION_MODE_UNBALANCED,
+                    target_level=60,
+                    extract_target_level=20,
+                    intensive_active=True,
+                    supply_air_flow=80,
+                    extract_air_flow=80,
+                ),
+                id="unbalanced",
+            ),
+            pytest.param(
+                RoomState(
+                    operation_mode=OPERATION_MODE_OFF,
+                    target_level=0,
+                    intensive_active=True,
+                    supply_air_flow=80,
+                    extract_air_flow=80,
+                ),
+                id="off",
+            ),
+        ],
+    )
+    def test_intensive_active_uses_measured_flow_instead_of_base_targets(
+        self, base_state: RoomState
+    ) -> None:
+        assert target_levels(base_state, airflow_is_fresh=False) == (None, None)
+        assert target_levels(base_state, airflow_is_fresh=True) == (80, 80)
+
+        fresh_both = with_fresh_read_groups(base_state, "flow_control", "flow")
+        assert reported_levels(fresh_both) == ((80, 80), LEVEL_SOURCE_MEASURED)
+
+        stale_flow = with_fresh_read_groups(base_state, "flow_control")
+        assert reported_levels(stale_flow) == (None, None)
+
 
 class TestModeWriteLevels:
     def test_prefers_exact_balanced_readback_over_coarse_target_when_effective_missing(

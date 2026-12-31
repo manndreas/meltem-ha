@@ -18,11 +18,13 @@
  *   with cancelable dirty-draft protection (`ev.preventDefault()`).
  */
 
-import { html, nothing, type TemplateResult } from "lit";
+import { html, nothing, type PropertyValues, type TemplateResult } from "lit";
 
 import "../../components/airflow_slider.ts";
 import "../../components/tooltip.ts";
 import { DeviceConfigUnitSyncController } from "../../controllers/device_config_unit_sync.ts";
+import { EscapeController } from "../../controllers/escape.ts";
+import { OutsidePointerController } from "../../controllers/outside_pointer.ts";
 import { extractHaErrorMessage } from "../../errors.ts";
 import { COMMON_UI_I18N, type CommonUiI18nKey } from "../../generated/i18n/common.ts";
 import {
@@ -72,6 +74,7 @@ import {
   renderPostLoadErrorBanner,
 } from "../chrome.ts";
 import { cardMeta } from "../meta.ts";
+import { PopoutPositionController } from "../popout_position.ts";
 import {
   buildEntityWatchKey,
   callHaService,
@@ -103,6 +106,7 @@ import {
   NIGHT_PROGRAM_KEYS,
   normalizeSettingInput,
   parseLocalizedNumber,
+  parseUnitSettingsSection,
   type SettingDraftValue,
   type SettingValidationIssue,
   stepSettingValue,
@@ -118,6 +122,7 @@ import {
 import {
   renderDisabledExternalFootnote,
   renderUnitSettingsSection,
+  renderUnitSettingsSectionBody,
   type UnitSettingsSectionsView,
 } from "./unit-settings-sections.ts";
 import { UNIT_SETTINGS_STYLES } from "./unit-settings-styles.ts";
@@ -217,6 +222,9 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
   };
 
   private readonly _uid = `us${++_cardInstanceCounter}`;
+  private readonly _escape: EscapeController;
+  private readonly _outsidePointer: OutsidePointerController;
+  private readonly _popoutPosition: PopoutPositionController;
   private readonly _unitSync: DeviceConfigUnitSyncController;
   private _sectionsUserToggled = false;
   private _lastDefaultExpandCurves: boolean | undefined;
@@ -266,6 +274,9 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
     this._copyDone = 0;
     this._copyTotal = 0;
     this._actionError = null;
+    this._escape = new EscapeController(this);
+    this._outsidePointer = new OutsidePointerController(this);
+    this._popoutPosition = new PopoutPositionController(this);
     this._unitSync = new DeviceConfigUnitSyncController(this, {
       isEnabled: () => this._config.sync_selected_unit === true,
       getConfigEntryId: () => this._config.entry_id,
@@ -326,6 +337,11 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
       this._actionError = null;
     }
     this._pruneAppliedFromPayload(payload);
+
+    // Auto-close copy panel when no copy targets remain (unless a copy run is in progress).
+    if (payload.copy_targets.length === 0 && !this._copying && this._copyOpen) {
+      this._copyOpen = false;
+    }
 
     // Prune copy target selections that disappeared from copy_targets.
     if (this._copyTargets.size > 0) {
@@ -477,12 +493,57 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
     }
   }
 
+  private _syncCopyEscape(): void {
+    const canEsc = this._copyOpen && !this._copying;
+    if (!canEsc) {
+      this._escape.stop();
+      return;
+    }
+    this._escape.sync(true, (ev) => {
+      ev.preventDefault();
+      this._closeCopyPanel(true);
+    });
+  }
+
+  private _closeCopyPanel(restoreFocus: boolean): void {
+    if (!this._copyOpen) return;
+    this._copyOpen = false;
+    this._syncCopyEscape();
+    if (restoreFocus) {
+      const btn = this.shadowRoot?.querySelector<HTMLButtonElement>('button[data-action="copy"]');
+      btn?.focus();
+    }
+  }
+
+  protected override updated(changed: PropertyValues): void {
+    super.updated(changed);
+    this._outsidePointer.sync(
+      this._copyOpen && !this._copying,
+      () => this._closeCopyPanel(false),
+      (path) => {
+        const anchor = this.shadowRoot?.querySelector('.us-copy-anchor[data-menu="copy"]');
+        return Boolean(anchor && path.includes(anchor));
+      },
+    );
+    this._popoutPosition.sync(this._copyOpen, () => [
+      {
+        panel: this.shadowRoot?.querySelector<HTMLElement>(".us-copy-panel"),
+        preferredPlacement: "below",
+      },
+    ]);
+    this._syncCopyEscape();
+  }
+
   override connectedCallback(): void {
     super.connectedCallback();
     this._pruneExpiredApplied();
   }
 
   override disconnectedCallback(): void {
+    this._copyOpen = false;
+    this._outsidePointer.stop();
+    this._popoutPosition.stop();
+    this._escape.stop();
     super.disconnectedCallback();
     this._cancelTransientState(false);
   }
@@ -498,6 +559,7 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
       show_profile_badge: cleanOptionalBoolean(raw.show_profile_badge),
       default_expand_curves: cleanOptionalBoolean(raw.default_expand_curves),
       sync_selected_unit: cleanOptionalBoolean(raw.sync_selected_unit),
+      active_section: parseUnitSettingsSection(raw.active_section),
       language: cleanConfigString(raw.language),
     };
   }
@@ -1160,8 +1222,15 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
     const nextOpen = !this._copyOpen;
     if (nextOpen && !this._isEffectiveAvailable(data)) return;
     this._copyOpen = nextOpen;
-    if (nextOpen && this._copyGroupIds.size === 0) {
-      this._copyGroupIds = new Set(availableCopyGroupOptions(data).map((opt) => opt.id));
+    if (nextOpen) {
+      if (this._copyGroupIds.size === 0) {
+        this._copyGroupIds = new Set(availableCopyGroupOptions(data).map((opt) => opt.id));
+      }
+      focusShadowElement(this, [
+        ".us-copy-panel button[data-copy-target]:not(:disabled)",
+        ".us-copy-panel button:not(:disabled)",
+        ".us-copy-close",
+      ]);
     }
   }
 
@@ -1435,6 +1504,7 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
   private _renderToolbar(
     data: UnitSettingsPayload,
     sections: readonly UnitSettingsSectionId[],
+    singleSectionMode: boolean,
   ): TemplateResult | typeof nothing {
     const allOpen = sections.length > 0 && sections.every((id) => this._expandedSections.has(id));
     const showSync = data.device_settings_total_count > 0;
@@ -1451,17 +1521,18 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
             },
           )
         : "";
+    const showToggleAll = !singleSectionMode && sections.length > 0;
     const showRefresh = data.can_manage;
     const showCopy = data.can_manage && data.copy_targets.length > 0;
     const effectiveAvailable = this._isEffectiveAvailable(data);
-    if (!syncText && sections.length === 0 && !showRefresh && !showCopy) return nothing;
+    if (!syncText && !showToggleAll && !showRefresh && !showCopy) return nothing;
 
     return html`
       <div class="us-toolbar">
         ${syncText ? html`<span class="us-sync-status">${syncText}</span>` : nothing}
         <span class="us-toolbar-actions">
           ${
-            sections.length > 0
+            showToggleAll
               ? html`
                   <button
                     type="button"
@@ -1495,17 +1566,39 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
           ${
             showCopy
               ? html`
-                  <button
-                    type="button"
-                    class="mv-chip us-toolbar-btn ${this._copyOpen ? "is-active" : ""}"
-                    data-action="copy"
-                    aria-expanded=${this._copyOpen ? "true" : "false"}
-                    ?disabled=${!effectiveAvailable || this._copying}
-                    @click=${() => this._toggleCopyPanel(data)}
-                  >
-                    <ha-icon icon="mdi:content-copy" aria-hidden="true"></ha-icon>
-                    <span>${this._t("copy_btn")}</span>
-                  </button>
+                  <span class="us-copy-anchor" data-menu="copy">
+                    <button
+                      type="button"
+                      class="mv-chip us-toolbar-btn ${this._copyOpen ? "is-active" : ""}"
+                      data-action="copy"
+                      aria-expanded=${this._copyOpen ? "true" : "false"}
+                      aria-controls=${this._copyOpen ? `${this._uid}-copy-panel` : nothing}
+                      ?disabled=${!effectiveAvailable || this._copying}
+                      @click=${() => this._toggleCopyPanel(data)}
+                    >
+                      <ha-icon icon="mdi:content-copy" aria-hidden="true"></ha-icon>
+                      <span>${this._t("copy_btn")}</span>
+                    </button>
+                    ${renderUnitSettingsCopyPanel({
+                      panelId: `${this._uid}-copy-panel`,
+                      data,
+                      copyOpen: this._copyOpen,
+                      copying: this._copying,
+                      copyTargets: this._copyTargets,
+                      copyGroupIds: this._copyGroupIds,
+                      copyDone: this._copyDone,
+                      copyTotal: this._copyTotal,
+                      effectiveAvailable,
+                      t: (key, vars) => this._t(key, vars),
+                      common: (key) => this._common(key),
+                      onClose: () => this._closeCopyPanel(true),
+                      onToggleSelectAll: () => this._toggleSelectAllCopyTargets(data),
+                      onToggleTarget: (key) => this._toggleCopyTarget(key),
+                      onToggleGroup: (groupId) => this._toggleCopyGroup(groupId),
+                      onCancelCopy: () => this._cancelCopy(),
+                      onRunCopy: () => void this._runSequentialCopy(),
+                    })}
+                  </span>
                 `
               : nothing
           }
@@ -1531,7 +1624,6 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
         : null,
       dismissLabel: this._common("close"),
       onDismiss: this._dismissActionError,
-      dismissIconOnly: true,
     });
   }
 
@@ -1649,8 +1741,19 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
       });
 
     const sections = visibleSectionIds(resolvedData);
+    const requestedSection = this._config.active_section;
+    const activeSection: UnitSettingsSectionId | null =
+      requestedSection === "external_input"
+        ? "external_input"
+        : requestedSection && sections.length > 0
+          ? sections.includes(requestedSection)
+            ? requestedSection
+            : sections[0]
+          : null;
     const hasCurves = resolvedData.supports_humidity_control || resolvedData.supports_co2_control;
-    const sensorsExpanded = this._expandedSections.has("sensors");
+    const sensorsExpanded = activeSection
+      ? activeSection === "sensors"
+      : this._expandedSections.has("sensors");
     const alertId = `${this._uid}-validation-alert`;
     const opMode = cleanConfigString(resolvedData.operation_mode) ?? null;
     const isManualMode = opMode === "manual" || opMode === "unbalanced";
@@ -1718,7 +1821,7 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
 
         <div class="mv-stack">
           ${renderPostLoadErrorBanner(err, this._common("retry"), this._widget.retry)}
-          ${this._renderToolbar(resolvedData, sections)}
+          ${this._renderToolbar(resolvedData, sections, activeSection !== null)}
           ${renderLiveRegion({
             role: "status",
             politeness: "polite",
@@ -1756,34 +1859,26 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
           ${
             sections.length === 0
               ? renderEmptyState(this._t("unsupported_curves"))
-              : html`
-                  <div class="us-flat-list">
-                    ${sections.map((sectionId) =>
-                      renderUnitSettingsSection(sectionId, renderCtx, sectionsView),
-                    )}
-                  </div>
-                `
+              : activeSection !== null
+                ? html`
+                    <div class="us-single-section">
+                      ${renderUnitSettingsSectionBody(activeSection, renderCtx, sectionsView)}
+                    </div>
+                  `
+                : html`
+                    <div class="us-flat-list">
+                      ${sections.map((sectionId) =>
+                        renderUnitSettingsSection(sectionId, renderCtx, sectionsView),
+                      )}
+                    </div>
+                  `
           }
 
-          ${renderDisabledExternalFootnote(resolvedData, (key, vars) => this._t(key, vars))}
-          ${renderUnitSettingsCopyPanel({
-            data: resolvedData,
-            copyOpen: this._copyOpen,
-            copying: this._copying,
-            copyTargets: this._copyTargets,
-            copyGroupIds: this._copyGroupIds,
-            copyDone: this._copyDone,
-            copyTotal: this._copyTotal,
-            effectiveAvailable,
-            t: (key, vars) => this._t(key, vars),
-            common: (key) => this._common(key),
-            onClose: () => this._toggleCopyPanel(resolvedData),
-            onToggleSelectAll: () => this._toggleSelectAllCopyTargets(resolvedData),
-            onToggleTarget: (key) => this._toggleCopyTarget(key),
-            onToggleGroup: (groupId) => this._toggleCopyGroup(groupId),
-            onCancelCopy: () => this._cancelCopy(),
-            onRunCopy: () => void this._runSequentialCopy(),
-          })}
+          ${
+            activeSection === null
+              ? renderDisabledExternalFootnote(resolvedData, (key, vars) => this._t(key, vars))
+              : nothing
+          }
 
           ${renderLiveRegion({
             role: "alert",

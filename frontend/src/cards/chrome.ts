@@ -169,6 +169,7 @@ export function renderActionErrorBox(opts: ActionErrorBoxOptions): TemplateResul
   const retryExtra = retry?.extraClass?.trim() || "";
   const retryClass = retryExtra ? `mv-retry-btn ${retryExtra}` : "mv-retry-btn";
   const dismissLabel = opts.dismissLabel.trim() || COMMON_UI_I18N.en.close;
+  const dismissIconOnly = opts.dismissIconOnly ?? true;
   const actions = html`
     <span class=${actionsCls || nothing}>
       ${
@@ -192,11 +193,12 @@ export function renderActionErrorBox(opts: ActionErrorBoxOptions): TemplateResul
         type="button"
         class="mv-retry-btn"
         data-action=${opts.dismissDataAction?.trim() || nothing}
-        aria-label=${opts.dismissIconOnly ? dismissLabel : nothing}
+        aria-label=${dismissIconOnly ? dismissLabel : nothing}
+        title=${dismissIconOnly ? dismissLabel : nothing}
         @click=${opts.onDismiss}
       >
         ${
-          opts.dismissIconOnly
+          dismissIconOnly
             ? html`<ha-icon icon="mdi:close" aria-hidden="true"></ha-icon>`
             : html`<span>${dismissLabel}</span>`
         }
@@ -217,10 +219,15 @@ export function renderDismissibleErrorBox(
   onDismiss?: (() => void) | null,
   role: string | null = "alert",
 ): TemplateResult | typeof nothing {
+  const dismissLabel = closeLabel?.trim() || COMMON_UI_I18N.en.close;
   const action = onDismiss
-    ? html`<button type="button" class="mv-retry-btn" @click=${onDismiss}><span>${
-        closeLabel?.trim() || COMMON_UI_I18N.en.close
-      }</span></button>`
+    ? html`<button
+        type="button"
+        class="mv-retry-btn"
+        aria-label=${dismissLabel}
+        title=${dismissLabel}
+        @click=${onDismiss}
+      ><ha-icon icon="mdi:close" aria-hidden="true"></ha-icon></button>`
     : nothing;
   return _renderErrorBox(message, role, action);
 }
@@ -698,6 +705,26 @@ export function handleMenuKeydown(ev: KeyboardEvent, opts: MenuKeydownOptions = 
     return true;
   }
 
+  if ((ev.key === "Enter" || ev.key === " ") && !ev.defaultPrevented && !ev.shiftKey) {
+    const container =
+      opts.container ??
+      (ev.currentTarget && "querySelectorAll" in ev.currentTarget
+        ? (ev.currentTarget as ParentNode)
+        : null);
+    const activeEl = container ? _resolveActiveElement(container) : null;
+    if (
+      activeEl instanceof HTMLAnchorElement &&
+      activeEl.classList.contains("mv-menu-item") &&
+      _isEnabledMenuItem(activeEl)
+    ) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      activeEl.click();
+      return true;
+    }
+    return false;
+  }
+
   if (ev.key !== "ArrowDown" && ev.key !== "ArrowUp" && ev.key !== "Home" && ev.key !== "End") {
     return false;
   }
@@ -738,7 +765,9 @@ export function handleMenuKeydown(ev: KeyboardEvent, opts: MenuKeydownOptions = 
 export interface MenuItemOption {
   readonly label: string;
   readonly icon?: string | null;
+  readonly trailingIcon?: string | null;
   readonly meta?: string | null;
+  readonly title?: string | null;
   readonly active?: boolean;
   readonly disabled?: boolean;
   readonly role?: "menuitem" | "menuitemradio" | "menuitemcheckbox";
@@ -747,9 +776,15 @@ export interface MenuItemOption {
   readonly extraClass?: string | null;
 }
 
+export interface MenuHeadingOption {
+  readonly kind: "heading";
+  readonly label: string;
+  readonly className?: string | null;
+}
+
 export interface MenuPanelOptions {
   readonly open: boolean;
-  readonly items: readonly (MenuItemOption | "divider")[];
+  readonly items: readonly (MenuItemOption | MenuHeadingOption | "divider")[];
   readonly ariaLabel?: string | null;
   readonly labelledBy?: string | null;
   readonly align?: "start" | "end";
@@ -794,10 +829,18 @@ export function renderMenuPanel(opts: MenuPanelOptions): TemplateResult | typeof
         if (entry === "divider") {
           return html`<hr class="mv-menu-divider" aria-hidden="true" />`;
         }
+        if ("kind" in entry) {
+          const heading = entry.label.trim();
+          if (!heading) return nothing;
+          const cls = entry.className?.trim() || "";
+          return html`<div class=${cls || nothing} role="presentation">${heading}</div>`;
+        }
         const label = entry.label.trim();
         if (!label) return nothing;
         const icon = entry.icon?.trim() || "";
+        const trailingIcon = entry.trailingIcon?.trim() || "";
         const meta = entry.meta?.trim() || "";
+        const title = entry.title?.trim() || "";
         const itemRole = entry.role ?? (entry.active !== undefined ? "menuitemradio" : "menuitem");
         const isCheckable = itemRole === "menuitemradio" || itemRole === "menuitemcheckbox";
         const itemClasses = ["mv-menu-item"];
@@ -809,6 +852,7 @@ export function renderMenuPanel(opts: MenuPanelOptions): TemplateResult | typeof
           ${icon ? html`<ha-icon icon=${icon} aria-hidden="true"></ha-icon>` : nothing}
           <span>${label}</span>
           ${meta ? html`<span class="mv-menu-item-meta">${meta}</span>` : nothing}
+          ${trailingIcon ? html`<ha-icon icon=${trailingIcon} aria-hidden="true"></ha-icon>` : nothing}
         `;
         const safeHref = _normalizeSafeMenuHref(entry.href);
         if (safeHref && !entry.disabled) {
@@ -818,6 +862,7 @@ export function renderMenuPanel(opts: MenuPanelOptions): TemplateResult | typeof
               class=${itemClasses.join(" ")}
               role=${itemRole}
               href=${safeHref}
+              title=${title || nothing}
               rel=${isExternal ? "noopener noreferrer" : nothing}
               aria-checked=${isCheckable ? (entry.active ? "true" : "false") : nothing}
               @click=${entry.onSelect ?? nothing}
@@ -831,6 +876,7 @@ export function renderMenuPanel(opts: MenuPanelOptions): TemplateResult | typeof
             type="button"
             class=${itemClasses.join(" ")}
             role=${itemRole}
+            title=${title || nothing}
             aria-checked=${isCheckable ? (entry.active ? "true" : "false") : nothing}
             ?disabled=${Boolean(entry.disabled)}
             @click=${entry.onSelect ?? nothing}
@@ -839,7 +885,7 @@ export function renderMenuPanel(opts: MenuPanelOptions): TemplateResult | typeof
           </button>
         `;
       })}
-      ${hasFooter ? html`<div class="mv-menu-footer">${opts.footer}</div>` : nothing}
+      ${hasFooter ? html`<div class="mv-menu-footer" role="presentation">${opts.footer}</div>` : nothing}
     </div>
   `;
 }

@@ -7,14 +7,14 @@ from typing import TYPE_CHECKING, Final
 
 from homeassistant.components.sensor import SensorDeviceClass
 from homeassistant.const import UnitOfTemperature
-from homeassistant.core import CALLBACK_TYPE, Event, callback
+from homeassistant.core import CALLBACK_TYPE, Event, State, callback
 from homeassistant.helpers.event import EventStateChangedData
 from homeassistant.util import dt as dt_util
 from homeassistant.util.unit_conversion import TemperatureConverter
 
 from ..coercion import is_strict_int
 from ..const import HUMIDITY_PROFILES
-from ..frontend.subscriptions import FRONTEND_TOPIC_ROOM
+from ..frontend.subscriptions import FRONTEND_TOPIC_ALL, FRONTEND_TOPIC_ROOM
 from ..ventilation_concept import (
     VentilationConceptConfig,
     VentilationConceptEvaluation,
@@ -27,6 +27,8 @@ if TYPE_CHECKING:
 
 __all__ = [
     "async_add_building_physics_listener",
+    "external_outdoor_temperature",
+    "external_outdoor_temperature_entity",
     "notify_building_physics_listeners",
     "observe_under_ventilation",
     "refresh_building_physics_options",
@@ -70,12 +72,11 @@ def total_configured_room_volume_m3(
     return round(total, 1) + 0.0
 
 
-def room_surface_temperature(
+def _read_external_temperature_c(
     coordinator: MeltemDataUpdateCoordinator,
-    room_key: str,
+    entity_id: str | None,
 ) -> float | None:
-    """Return the bound external surface temperature in °C for ``room_key``, if valid."""
-    entity_id = coordinator.ventilation_concept_config().surface_temperature_entity(room_key)
+    """Read a bound external HA temperature sensor in °C, returning ``None`` if invalid."""
     if entity_id is None:
         return None
     state = coordinator.hass.states.get(entity_id)
@@ -108,6 +109,46 @@ def room_surface_temperature(
     ):
         return None
     return temp_c + 0.0
+
+
+def room_surface_temperature(
+    coordinator: MeltemDataUpdateCoordinator,
+    room_key: str,
+) -> float | None:
+    """Return the bound external surface temperature in °C for ``room_key``, if valid."""
+    entity_id = coordinator.ventilation_concept_config().surface_temperature_entity(room_key)
+    return _read_external_temperature_c(coordinator, entity_id)
+
+
+def _is_valid_external_temperature_state(state: State) -> bool:
+    """Return False when a live HA state explicitly describes a non-temperature entity."""
+    raw_unit = state.attributes.get("unit_of_measurement")
+    if raw_unit is not None:
+        return isinstance(raw_unit, str) and raw_unit in TemperatureConverter.VALID_UNITS
+    device_class = state.attributes.get("device_class")
+    return device_class is None or device_class == SensorDeviceClass.TEMPERATURE
+
+
+def external_outdoor_temperature_entity(
+    coordinator: MeltemDataUpdateCoordinator,
+) -> str | None:
+    """Return the optional configured external outdoor temperature sensor entity ID."""
+    entity_id = coordinator.ventilation_concept_config().outdoor_temperature_entity
+    if entity_id is None:
+        return None
+    state = coordinator.hass.states.get(entity_id)
+    if state is not None and not _is_valid_external_temperature_state(state):
+        return None
+    return entity_id
+
+
+def external_outdoor_temperature(
+    coordinator: MeltemDataUpdateCoordinator,
+) -> float | None:
+    """Return the live external outdoor temperature in °C when configured and valid."""
+    return _read_external_temperature_c(
+        coordinator, external_outdoor_temperature_entity(coordinator)
+    )
 
 
 def whole_home_airflow_totals(
@@ -212,7 +253,9 @@ def refresh_building_physics_options(coordinator: MeltemDataUpdateCoordinator) -
         coordinator._unsub_surface_sensors()
         coordinator._unsub_surface_sensors = None
 
-    surface_map = coordinator.ventilation_concept_config().surface_temperature_entities
+    concept = coordinator.ventilation_concept_config()
+    surface_map = concept.surface_temperature_entities
+    outdoor_entity = concept.outdoor_temperature_entity
     rooms_by_entity: dict[str, list[str]] = {}
     for room_key, entity_id in surface_map.items():
         room = coordinator._rooms_by_key.get(room_key)
@@ -220,7 +263,11 @@ def refresh_building_physics_options(coordinator: MeltemDataUpdateCoordinator) -
             continue
         rooms_by_entity.setdefault(entity_id, []).append(room_key)
 
-    if rooms_by_entity and not coordinator._unloading and not coordinator._polling_stopped:
+    tracked_entities: list[str] = list(rooms_by_entity)
+    if outdoor_entity is not None and outdoor_entity not in rooms_by_entity:
+        tracked_entities.append(outdoor_entity)
+
+    if tracked_entities and not coordinator._unloading and not coordinator._polling_stopped:
         frozen_rooms_by_entity = {
             entity_id: tuple(sorted(room_keys)) for entity_id, room_keys in rooms_by_entity.items()
         }
@@ -244,18 +291,26 @@ def refresh_building_physics_options(coordinator: MeltemDataUpdateCoordinator) -
             ):
                 return
             entity_id = event.data["entity_id"]
-            coordinator._notify_building_physics_listeners()
-            for affected_room_key in frozen_rooms_by_entity.get(entity_id, ()):
+            if entity_id in frozen_rooms_by_entity:
+                coordinator._notify_building_physics_listeners()
+            if outdoor_entity is not None and entity_id == outdoor_entity:
                 async_notify_frontend_update(
                     coordinator.hass,
                     entry_id=coordinator._entry_id,
-                    room_key=affected_room_key,
-                    topic=FRONTEND_TOPIC_ROOM,
+                    topic=FRONTEND_TOPIC_ALL,
                 )
+            else:
+                for affected_room_key in frozen_rooms_by_entity.get(entity_id, ()):
+                    async_notify_frontend_update(
+                        coordinator.hass,
+                        entry_id=coordinator._entry_id,
+                        room_key=affected_room_key,
+                        topic=FRONTEND_TOPIC_ROOM,
+                    )
 
         coordinator._unsub_surface_sensors = async_track_state_change_event(
             coordinator.hass,
-            tuple(frozen_rooms_by_entity),
+            tuple(tracked_entities),
             _handle_surface_sensor_event,
         )
 

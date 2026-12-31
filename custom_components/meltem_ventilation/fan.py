@@ -28,6 +28,7 @@ from .const import (
     DIRECTION_SUPPLY,
     LEVEL_SOURCE_PENDING,
     LEVEL_WRITE_FALLBACK_BALANCED,
+    PRESET_MODE_INTENSIVE,
     Direction,
     profile_max_airflow,
 )
@@ -123,6 +124,7 @@ class MeltemDirectionalFanEntity(MeltemEntity, RestoreEntity, FanEntity):
             state.intensive_active
             or state.external_override_active
             or self.coordinator.optimistic_intensive(self.room.key)
+            or self.coordinator.optimistic_preset_mode(self.room.key) == PRESET_MODE_INTENSIVE
         ) and self.coordinator.level_source(self.room.key) != LEVEL_SOURCE_PENDING:
             return
         if (percentage := self.percentage) is not None and percentage > 0:

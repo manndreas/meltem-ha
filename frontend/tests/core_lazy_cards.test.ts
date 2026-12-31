@@ -14,10 +14,10 @@ import type { SizedLazyElement } from "./helpers/core.ts";
 import { createDeferred, makeMockHass } from "./helpers/hass.ts";
 
 describe("lazy card wrappers & index.ts", () => {
-  it("hydrates all 11 lazy card shells into their -impl elements on mount", async () => {
+  it("hydrates all 12 lazy card shells into their -impl elements on mount", async () => {
     registerAllLazyCards();
     const tags = CARD_METAS.map((m) => m.tagName);
-    expect(tags).toHaveLength(11);
+    expect(tags).toHaveLength(12);
     const elements = tags.map((tag) => document.createElement(tag));
     document.body.append(...elements);
     await vi.waitFor(() => {

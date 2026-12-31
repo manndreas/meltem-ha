@@ -279,12 +279,13 @@ per-unit self-test has been run since the last reload, its latest results are
 also included under `coordinator.self_test`. Under
 `coordinator.building_physics`, the download includes a compact summary of the
 DIN 1946-6 configuration (living area, insulation level, planner targets,
-`room_volume_count`, `surface_sensor_count`, and any active
-under-ventilation tracking state) without raw room names, entity IDs, or
-secrets (`surface_temperature_entities` is redacted in `entry.options`). Under
-`coordinator.filter_maintenance`, the download includes a per-unit automatic
-filter lifecycle summary (`last_observed_days`, `check_acknowledged_at`,
-`history_count`, and `last_changed_at`).
+`room_volume_count`, `surface_sensor_count`, whether an external outdoor
+temperature sensor is configured, and any active under-ventilation tracking
+state) without raw room names, entity IDs, or secrets
+(`surface_temperature_entities` and `outdoor_temperature_entity` are redacted
+in `entry.options`). Under `coordinator.filter_maintenance`, the download
+includes a per-unit automatic filter lifecycle summary (`last_observed_days`,
+`check_acknowledged_at`, `history_count`, and `last_changed_at`).
 
 ### Reporting a problem
 
@@ -599,7 +600,7 @@ valid link response; it does not mean the physical gateway rebooted.
 
 | Symptom | Likely cause | Action |
 | --- | --- | --- |
-| Gateway reports `0` units during setup or rescan | Brand-new/empty gateway, or units not yet paired | Complete the Day-1 empty-gateway setup and pair units locally via **System → Gateway management & unit pairing → + Pair first unit** or **Add unit → Pair new ventilation unit**; if the gateway itself does not answer, verify power, a data-capable USB cable, or TCP bridge settings (`5020` for RTU over TCP, `502` for MBAP). |
+| Gateway reports `0` units during setup or rescan | Brand-new/empty gateway, or units not yet paired | Complete the Day-1 empty-gateway setup and pair units locally via **System → Gateway management & unit pairing → Pair first unit** or **Add unit → Pair new ventilation unit**; if the gateway itself does not answer, verify power, a data-capable USB cable, or TCP bridge settings (`5020` for RTU over TCP, `502` for MBAP). |
 | Gateway clock shows `No NTP`, `Timezone mismatch`, or `Clock drift` | Gateway lacks Ethernet/LAN NTP access (the gateway UTC clock is read-only over USB Modbus) or its timezone/DST settings do not match Home Assistant | Click **Sync timezone** under **System → Gateway management & unit pairing** (or call `meltem_ventilation.sync_gateway_time_settings`) for timezone/DST mismatches; for `No NTP` or `Clock drift` on air-gapped LANs, provide a local NTP server (e.g. via router DHCP Option 42). |
 | Entities populate gradually over 60–90 s after startup | Normal staggered polling under the shared request-rate cap (`4 req/s` default) protecting the 868.3 MHz radio bus | Wait for initial groups (airflow → status → temperatures → filter/settings) to complete; avoid raising `max_requests_per_second` if retries or timeouts appear. |
 | A single unit is unavailable / **Reachable** is `off` | Unit powered off, RF link dropout, or `>= 3` failed read jobs / `> 120 s` without a unit reply | Check unit power and radio range, inspect the unit's read-group details in the **System** tab (or enable **Data health** on the unit's device page to inspect its attributes), and check **Last read error per unit** in System Information; see [A single unit is unavailable](#a-single-unit-is-unavailable). |

@@ -12,6 +12,12 @@ import { css } from "lit";
 export const UNIT_SETTINGS_STYLES = css`
   ha-card {
     --mv-stack-gap: 10px;
+    container-name: us-settings-card;
+  }
+
+  :host(:has(.us-copy-panel)) {
+    position: relative;
+    z-index: 30;
   }
 
   .us-header-meta {
@@ -78,6 +84,14 @@ export const UNIT_SETTINGS_STYLES = css`
   .us-flat-list {
     display: flex;
     flex-direction: column;
+    min-width: 0;
+  }
+
+  .us-single-section {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    padding-top: 4px;
     min-width: 0;
   }
 
@@ -275,15 +289,15 @@ export const UNIT_SETTINGS_STYLES = css`
     line-height: var(--mv-lh-tight);
     color: var(--mv-subtle-muted);
     min-width: 0;
-    --mdc-icon-size: 15px;
+    --mdc-icon-size: 18px;
   }
 
   .us-block-title ha-icon {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 15px;
-    height: 15px;
+    width: 18px;
+    height: 18px;
     line-height: 1;
     flex-shrink: 0;
   }
@@ -327,15 +341,32 @@ export const UNIT_SETTINGS_STYLES = css`
   .us-grid-3 {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 14px 16px;
+    grid-template-rows: auto auto auto;
+    gap: 0 16px;
     min-width: 0;
   }
 
   .us-grid-2 {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 14px 20px;
+    grid-template-rows: auto auto auto;
+    gap: 0 20px;
     min-width: 0;
+  }
+
+  /* Align sibling field headers, controls, and footers across columns via CSS Subgrid
+     (e.g. slider next to stepper with quick-select chips). */
+  :is(.us-grid-2, .us-grid-3) > .us-field {
+    display: grid;
+    /* Same-cascade fallback: ignored when subgrid is supported. */
+    grid-template-rows: auto auto auto;
+    grid-template-rows: subgrid;
+    grid-row: span 3;
+    gap: 0;
+  }
+
+  :is(.us-grid-2, .us-grid-3) > .us-field > :is(.us-slider-row, .us-stepper, .us-field-foot) {
+    margin-block-start: 6px;
   }
 
   .us-split-cols {
@@ -398,6 +429,17 @@ export const UNIT_SETTINGS_STYLES = css`
     height: 14px;
     line-height: 1;
     flex-shrink: 0;
+  }
+
+  .us-field-label-wrap ha-icon:is(.us-tone-supply, .us-tone-extract) {
+    --mdc-icon-size: 17px;
+    width: 17px;
+    height: 17px;
+  }
+
+  :host(:dir(rtl))
+    ha-icon:is([icon="mdi:home-import-outline"], [icon="mdi:home-export-outline"]) {
+    transform: scaleX(-1);
   }
 
   .us-field-label {
@@ -634,9 +676,9 @@ export const UNIT_SETTINGS_STYLES = css`
   }
 
   .us-field-foot {
-    display: flex;
+    display: grid;
+    grid-template-columns: 1fr minmax(0, auto) 1fr;
     align-items: center;
-    justify-content: space-between;
     gap: 6px;
     min-width: 0;
     min-height: 20px;
@@ -647,8 +689,15 @@ export const UNIT_SETTINGS_STYLES = css`
   }
 
   .us-field-foot > span:first-child {
+    grid-column: 2;
     min-width: 0;
+    text-align: center;
     overflow-wrap: anywhere;
+  }
+
+  .us-field-foot > :is(.us-write-tag, .us-write-tip) {
+    grid-column: 3;
+    justify-self: end;
   }
 
   .us-m3h-hint {
@@ -867,14 +916,28 @@ export const UNIT_SETTINGS_STYLES = css`
     color: var(--mv-error-accent);
   }
 
-  /* ── Inline Copy Settings Panel ─────────────────────────────────────────── */
+  /* ── Copy Settings Popout (Desktop) / Inline Drawer (Mobile) ────────────── */
+  .us-toolbar-actions:has(.us-copy-panel) {
+    flex: 1 0 100%;
+    width: 100%;
+  }
+
+  .us-copy-anchor {
+    display: contents;
+  }
+
   .us-copy-panel {
+    box-sizing: border-box;
+    order: 10;
+    flex: 1 0 100%;
+    width: 100%;
     display: flex;
     flex-direction: column;
     gap: 10px;
     padding: 12px 14px;
-    border-radius: var(--mv-radius-m);
+    border-radius: var(--mv-radius-l);
     background: var(--mv-surface-tonal);
+    box-shadow: inset 0 0 0 1px var(--mv-divider);
     min-width: 0;
     animation: mv-panel-in var(--mv-dur-enter) var(--mv-ease-out) backwards;
   }
@@ -883,14 +946,27 @@ export const UNIT_SETTINGS_STYLES = css`
     display: flex;
     align-items: center;
     justify-content: space-between;
-    flex-wrap: wrap;
-    gap: 6px 10px;
+    gap: 8px;
+    min-width: 0;
   }
 
   .us-copy-title {
+    flex: 1 1 auto;
+    min-width: 0;
     font-size: var(--mv-font-s);
     font-weight: 700;
     color: var(--primary-text-color, #212121);
+    overflow-wrap: anywhere;
+  }
+
+  .us-copy-close {
+    width: 30px;
+    height: 30px;
+    background: transparent;
+  }
+
+  .us-copy-close:hover:where(:not(:disabled)) {
+    background: var(--mv-surface-tonal-hover);
   }
 
   .us-copy-subhead {
@@ -911,6 +987,15 @@ export const UNIT_SETTINGS_STYLES = css`
 
   .us-copy-chip {
     min-height: 28px;
+  }
+
+  .us-copy-chip[data-copy-target].is-active {
+    background: var(--mv-tint-ok);
+    box-shadow: inset 0 0 0 1.5px var(--mv-recovery-accent);
+  }
+
+  .us-copy-chip[data-copy-target].is-active ha-icon {
+    color: var(--mv-recovery-accent);
   }
 
   .us-copy-foot {
@@ -1031,6 +1116,42 @@ export const UNIT_SETTINGS_STYLES = css`
   }
 
   /* ── Container Breakpoints ──────────────────────────────────────────────── */
+  @container us-settings-card (min-width: 600px) {
+    .us-toolbar-actions:has(.us-copy-panel) {
+      flex: initial;
+      width: auto;
+    }
+
+    .us-copy-anchor {
+      display: inline-flex;
+      position: relative;
+      align-items: center;
+    }
+
+    .us-copy-panel {
+      position: absolute;
+      top: calc(100% + 8px);
+      inset-inline-end: 0;
+      z-index: 40;
+      order: 0;
+      flex: none;
+      width: min(440px, calc(100cqi - 32px));
+      max-width: min(440px, calc(100vw - 24px));
+      border: 1px solid var(--mv-divider);
+      background: var(--mv-surface-card);
+      box-shadow: var(--mv-shadow-popover);
+    }
+
+    .us-copy-panel[data-popout-shifted] {
+      translate: var(--mv-popout-shift-x, 0px) 0;
+    }
+
+    .us-copy-panel[data-popout-placement="above"] {
+      top: auto;
+      bottom: calc(100% + 8px);
+    }
+  }
+
   @container (min-width: 760px) {
     .us-curves-grid.has-two {
       display: grid;
@@ -1060,7 +1181,19 @@ export const UNIT_SETTINGS_STYLES = css`
   @container us-section (max-width: 580px) {
     .us-grid-3 {
       grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: auto;
       gap: 12px;
+    }
+
+    .us-grid-3 > .us-field {
+      display: flex;
+      flex-direction: column;
+      grid-row: auto;
+      gap: 6px;
+    }
+
+    .us-grid-3 > .us-field > :is(.us-slider-row, .us-stepper, .us-field-foot) {
+      margin-block-start: 0;
     }
   }
 
@@ -1089,14 +1222,38 @@ export const UNIT_SETTINGS_STYLES = css`
 
     .us-grid-2 {
       grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: auto;
       gap: 12px;
+    }
+
+    .us-grid-2 > .us-field {
+      display: flex;
+      flex-direction: column;
+      grid-row: auto;
+      gap: 6px;
+    }
+
+    .us-grid-2 > .us-field > :is(.us-slider-row, .us-stepper, .us-field-foot) {
+      margin-block-start: 0;
     }
   }
 
   @container us-curve (max-width: 400px) {
     .us-grid-2 {
       grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: auto;
       gap: 12px;
+    }
+
+    .us-grid-2 > .us-field {
+      display: flex;
+      flex-direction: column;
+      grid-row: auto;
+      gap: 6px;
+    }
+
+    .us-grid-2 > .us-field > :is(.us-slider-row, .us-stepper, .us-field-foot) {
+      margin-block-start: 0;
     }
   }
 
@@ -1120,6 +1277,11 @@ export const UNIT_SETTINGS_STYLES = css`
     .us-prog-start-btn,
     .us-copy-chip {
       min-height: 36px;
+    }
+
+    .us-copy-close {
+      width: 36px;
+      height: 36px;
     }
   }
 

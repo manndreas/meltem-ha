@@ -9,25 +9,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **Built-in Meltem dashboard & 11 custom cards:** Automatically adds a
+- **Built-in Meltem dashboard & 12 custom cards:** Automatically adds a
   ready-to-use **Meltem** dashboard to the Home Assistant sidebar in English or
-  German (matching your user profile), with light/dark theme support and no
-  extra Modbus reads. You can show or hide it live under **Configure** →
-  **Dashboard settings**, or add any of the 11 cards individually from the Card
-  Picker:
+  German (matching your user profile), with light/dark theme support,
+  consistent configurable room sorting across all tabs (**Floor & Name**
+  default, **Alphabetical**, **Modbus ID**, or **Custom** order), persisted
+  accordion disclosure states across browser reloads, and no extra Modbus reads.
+  You can show or hide the dashboard live under **Settings** → **Dashboard &
+  room order** (or **Configure** → **Dashboard settings**), or add any of the
+  12 cards individually from the Card Picker:
   - **Whole-house control (`custom:meltem-house-control-card`):** Live house
-    airflow and balance graphic, outdoor temperature and filter status,
-    whole-house quick modes (**Low**, **Medium**, **High**, **Auto**,
-    **Intensive**), a coupled or split **Custom** airflow panel, quick-launch
-    **Cross-ventilation** favorites, and confirmed **All off**.
+    airflow and balance graphic using Meltem supply/extract icons and
+    direction-aligned balance bar, outdoor temperature (with optional external
+    outdoor sensor fallback) and filter status, unified whole-house **Mode**
+    dropdown (**Low**, **Medium**, **High**, **Auto**, plus operating modes),
+    distinct deep-orange **Intensive** indicator, desktop popouts for coupled or
+    split **Custom** airflow and **All off** confirmation, quick-launch
+    **Cross-ventilation** favorites, and interactive DIN 1946-6 stage cards
+    (highlighting all fulfilled stages with one-click balanced target
+    application and concise inline stage explanations).
   - **Room control (`custom:meltem-room-card`):** Adjust supply and extract
     airflow directly in `m³/h`, switch between **Linked** and **Split**
-    airflow, pick quick modes with live synced `m³/h` targets (and intensive
-    duration) or operating modes across all profiles (**Manual**, **Interval**,
-    **Night ventilation**, plus **Humidity**, **CO₂**, **Auto**, and
-    **Temperature program** on sensor-equipped units), toggle power or the
-    unit's weekly time program from the header, and see live room climate and
-    command confirmation (`full`, `compact`, and `tile` layouts).
+    airflow, inline one-tap balance equalization, unified **Mode / Quick mode /
+    Weekly schedule** dropdown (showing live synced `m³/h` targets, operating
+    modes across all profiles, and direct link to schedule setup when empty)
+    paired with a one-tap **Intensive** toggle, optimistic target-airflow
+    feedback immediately on quick-mode and intensive changes, top-right power
+    toggle, and live room climate and command confirmation (`full`, `compact`,
+    and `tile` layouts).
   - **Cross-ventilation studio (`custom:meltem-cross-ventilation-card`):**
     Assign rooms to supply or extract, preview house balance with smart
     suggestions and frost/offline protection, save browser favorites, and
@@ -37,39 +46,53 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     dehumidification status.
   - **Climate history & room overview (`custom:meltem-climate-chart-card`,
     `custom:meltem-climate-matrix-card`):** Interactive `6h` / `24h` / `7d` /
-    `30d` charts for airflow, temperatures (whole-house summary and room
-    comparison), humidity, CO₂, VOC, and heat recovery efficiency, plus a
-    compact room comparison table.
-  - **Unit settings (`custom:meltem-unit-settings-card`):** 6-section
-    collapsible editor available on all unit profiles covering persistent keypad
-    presets and keypad lock, intensive boost, local app programs (Interval,
+    `30d` / `1y` (`365d`) charts for airflow (whole-house totals + per-room
+    comparison, time-weighted mean, clickable/toggleable DIN 1946-6 `FL`/`NL`
+    reference lines with automatic Y-axis rescaling, and `6h`/`24h` Intensive /
+    Frost / Cross-vent status bands), temperatures / exhaust (whole-house
+    summary and room comparison, including plain-unit exhaust houses and
+    external outdoor temperature sensor fallback), humidity, CO₂, VOC, and heat
+    recovery efficiency, plus a compact room comparison table.
+  - **Settings workspace (`custom:meltem-integration-settings-card` & 4th
+    top-level `Settings` tab):** Dedicated split-pane Settings workspace
+    combining **Integration & dashboard** settings (Dashboard & room sorting,
+    DIN 1946-6 & building physics + external outdoor temperature sensor, Filter
+    maintenance, and Advanced Modbus request throttling) with **Devices &
+    schedules** (**Device overview** comparison table plus an auto-collapsing
+    per-room tree giving every device category — **Keypad & intensive**,
+    **App programs**, **Cross-ventilation**, **Standby & LEDs**, **Sensor
+    curves**, **External 230 V input**, and **Weekly schedule** — its own flat,
+    accordion-free page). Also available standalone in compact disclosure layout
+    via the Card Picker.
+  - **Unit settings (`custom:meltem-unit-settings-card`):** Available on all
+    unit profiles (both flat single-section mode inside the Settings workspace
+    and 6-section collapsible mode standalone/on room subviews), covering
+    persistent keypad presets ordered by physical Keys 1–5 (with Key 5
+    intensive on `M-WRG-II`) and keypad lock, local app programs (Interval,
     Temperature, Summer-Night), hardware cross-ventilation defaults, standby,
     acoustics & `M-WRG-II` LED on-times, visual humidity/CO₂/2-sensor VOC
     control curves, and optional 230 V external input settings, saving changes
-    together in native device units with room-to-room copy.
+    together in native device units with contextual room-to-room copy popout.
   - **Weekly schedule (`custom:meltem-schedule-card`):** Unified 7-day 24 h
-    weekly timeline with today pre-selected, overnight carry-over context, full
-    switchpoint add, edit, delete, and clear controls, weekly schedule toggle,
-    and room-to-room schedule copy.
-  - **Device config hub (`custom:meltem-device-config-hub-card`) & `System` →
-    `Device Settings & Schedules` subview:** Whole-house comparison matrix for
-    persistent device settings and weekly schedules highlighting cross-room
-    differences, `Sync all`, sequential reference-unit alignment, and
-    synchronized room selection across `meltem-unit-settings-card` and
-    `meltem-schedule-card` with unsaved-changes protection.
+    weekly timeline with today pre-selected, overnight carry-over context,
+    contextual desktop popouts for switchpoint add/edit/copy, delete and clear
+    controls, weekly schedule toggle, and room-to-room schedule copy.
+  - **Device overview (`custom:meltem-device-config-hub-card`):** Whole-house
+    comparison table for persistent device settings and weekly schedules with
+    sequential **Copy settings** popout (copying settings and/or schedules from
+    a chosen source room to selected rooms) and synchronized room selection with
+    unsaved-changes protection.
   - **Filter maintenance & system health (`custom:meltem-filter-maintenance-card`,
     `custom:meltem-system-health-card`):** Filter wear bars and remaining-day
     countdowns sorted by urgency (with clean empty-gateway onboarding), gateway
-    hardware identity
-    and clock/NTP status badge, gateway connection metrics, per-unit
-    communication health, collapsible admin **Gateway management & unit
-    pairing** controls (4-step Pairing Wizard, timezone sync, confirmed unbind
-    & soft-reboot), link to **Device Settings & Schedules**, and admin
-    shortcuts.
+    hardware identity and clock/NTP status badge, gateway connection metrics,
+    per-unit communication health, collapsible admin **Gateway management &
+    unit pairing** controls (4-step Pairing Wizard, timezone sync, confirmed
+    unbind & soft-reboot), and admin shortcuts.
   - **Dashboard export (`meltem_ventilation.export_dashboard_config`):** Export
     the generated dashboard or any individual view (`overview`,
-    `cross-ventilation`, `climate`, `maintenance`, `device-config`, or `room`)
-    as editable YAML or JSON.
+    `cross-ventilation`, `climate`, `maintenance`, `settings`, `device-config`,
+    or `room`) as editable YAML or JSON.
 - **100% offline commissioning, gateway management & extra comfort settings:**
   - **Day-1 empty gateway (`0` units) & local RF unit pairing / unbinding:**
     Set up a brand-new or empty `M-WRG-GW` gateway directly (via USB
@@ -136,12 +159,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **DIN 1946-6 ventilation concept check & air change rate:** Configure living
   area, thermal insulation level, optional specialist planner targets (with
   monotonic `FL ≤ RL ≤ NL ≤ IL` validation across formula and planner values),
-  and per-room volumes live under **Configure** → **Building physics &
-  ventilation concept** (without restarting the Modbus link) to show a
-  collapsible DIN 1946-6 orientation summary on the whole-house card (reached
-  level, 4-segment `FL | RL | NL | IL` stage progress bar, 4-stage targets,
-  automatic whole-house air change rate in `h⁻¹` when all room volumes are
-  configured, per-room air change rate readouts in `h⁻¹`, and a sustained
+  optional external outdoor temperature sensor fallback, and per-room volumes
+  live under **Meltem → Settings → DIN 1946-6 & building physics** (or
+  **Configure → Building physics & ventilation concept**, without restarting the
+  Modbus link) to show a collapsible DIN 1946-6 orientation summary on the
+  whole-house card (reached level, 4-segment `FL | RL | NL | IL` stage progress
+  bar, interactive 4-stage cards highlighting all fulfilled levels with concise
+  descriptions and one-click balanced target application, automatic whole-house
+  air change rate in `h⁻¹` when all room volumes are configured, per-room air
+  change rate chips with directional band indicators in `h⁻¹`, and a sustained
   under-ventilation hint) alongside optional disabled-by-default **DIN 1946-6
   nominal ventilation coverage** and per-room **Air change rate** sensors.
 - **Room dew point & mold-risk indicator:** Derived locally from existing

@@ -30,6 +30,7 @@ import {
   makeBrowserHass,
   makeBrowserHealthPayload,
   makeBrowserHousePayload,
+  makeBrowserIntegrationSettingsPayload,
   makeBrowserMatrixPayload,
   makeBrowserMultiRoomMeta,
   makeBrowserRoomPayload,
@@ -598,6 +599,26 @@ export function buildAllElevenCardSpecs(): readonly CardAuditSpec[] {
       makeHass: () => makeBrowserHass(makeBrowserDeviceConfigHubPayload()),
       waitForSelector: "table.dc-table",
     },
+    {
+      id: "integration_settings",
+      tag: "mv-browser-integration-settings-card",
+      config: {
+        show_header: true,
+      },
+      makeHass: () => makeBrowserHass(makeBrowserIntegrationSettingsPayload()),
+      waitForSelector: ".ig-disclosure-btn",
+      afterMount: async (card) => {
+        const root = requireShadowRoot(card, "integration_settings");
+        const expandAll = root.querySelector<HTMLButtonElement>(
+          ".ig-header-actions .ig-toolbar-btn",
+        );
+        if (expandAll && expandAll.getAttribute("aria-expanded") !== "true") {
+          expandAll.click();
+          await card.updateComplete;
+        }
+        expect(root.querySelectorAll(".ig-disclosure-body").length).toBe(4);
+      },
+    },
   ];
 }
 
@@ -1082,7 +1103,9 @@ export function buildSecondaryVariantSpecs(): readonly CardAuditSpec[] {
         expect(root.querySelector("ha-card.tone-grey")).not.toBeNull();
         expect(root.querySelector(".mv-room-icon-badge.is-off")).not.toBeNull();
         expect(root.querySelectorAll(".mv-alert-row")).toHaveLength(0);
-        expect(root.querySelector(".mv-mode-trigger")?.textContent).toContain("Gateway getrennt");
+        expect(root.querySelector(".mv-room-status-chip")?.textContent).toContain(
+          "Gateway getrennt",
+        );
       },
     },
     {
@@ -1105,7 +1128,7 @@ export function buildSecondaryVariantSpecs(): readonly CardAuditSpec[] {
       afterMount: async (card) => {
         const root = requireShadowRoot(card, "room_full_gateway_offline");
         expect(root.querySelector("ha-card.tone-red")).not.toBeNull();
-        expect(root.querySelector(".mv-mode-trigger.is-error")?.textContent).toContain(
+        expect(root.querySelector(".mv-room-status-chip.is-error")?.textContent).toContain(
           "Gateway getrennt",
         );
         expect(root.querySelectorAll(".mv-alert-row")).toHaveLength(0);
@@ -1285,8 +1308,8 @@ export function buildSecondaryVariantSpecs(): readonly CardAuditSpec[] {
       waitForSelector: "ha-card.tone-grey",
       afterMount: async (card) => {
         const root = requireShadowRoot(card, "room_full_initializing");
-        expect(root.querySelector(".mv-mode-trigger.is-error")).toBeNull();
-        expect(root.querySelector(".mv-mode-trigger")?.textContent).toContain("Initialisiert");
+        expect(root.querySelector(".mv-room-status-chip.is-error")).toBeNull();
+        expect(root.querySelector(".mv-room-status-chip")?.textContent).toContain("Initialisiert");
         expect(root.querySelector<HTMLButtonElement>(".mv-power-btn")?.disabled).toBe(true);
       },
     },
@@ -1525,6 +1548,27 @@ export function buildSecondaryVariantSpecs(): readonly CardAuditSpec[] {
         ).click();
         await card.updateComplete;
         expect(root.querySelector(".dc-align-panel")).not.toBeNull();
+      },
+    },
+    {
+      id: "integration_settings_workspace",
+      tag: "mv-browser-integration-settings-card",
+      config: {
+        show_header: true,
+        layout: "workspace",
+        room_navigation_enabled: true,
+      },
+      makeHass: () =>
+        makeBrowserHass((msg) => {
+          if (msg.type === "meltem_ventilation/device_config_hub") {
+            return makeBrowserDeviceConfigHubPayload();
+          }
+          return makeBrowserIntegrationSettingsPayload();
+        }),
+      waitForSelector: ".ig-ws-sidebar",
+      afterMount: async (card) => {
+        const root = requireShadowRoot(card, "integration_settings_workspace");
+        expect(root.querySelectorAll(".ig-ws-nav-btn").length).toBeGreaterThanOrEqual(5);
       },
     },
   ];

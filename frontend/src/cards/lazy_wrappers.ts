@@ -230,6 +230,9 @@ export function createLazyCardClass(spec: LazyCardSpec): LazyCardConstructor {
         const resolvedTag = await ensureImplRegistered();
         if (!this.isConnected || gen !== this._mountGen) return;
         const inner = document.createElement(resolvedTag) as LovelaceCardElement;
+        if (this.hasAttribute("data-mv-embedded")) {
+          inner.setAttribute("data-mv-embedded", "");
+        }
         if (this._hasConfig) {
           inner.setConfig(this._config as Record<string, unknown>);
         }
@@ -311,6 +314,9 @@ const _LOADERS: Readonly<Record<CardTagName, () => Promise<CustomElementConstruc
     (await import("./schedule/schedule-card.ts")).MeltemScheduleCard,
   "meltem-device-config-hub-card": async () =>
     (await import("./device_config_hub/device-config-hub-card.ts")).MeltemDeviceConfigHubCard,
+  "meltem-integration-settings-card": async () =>
+    (await import("./integration_settings/integration-settings-card.ts"))
+      .MeltemIntegrationSettingsCard,
   "meltem-filter-maintenance-card": async () =>
     (await import("./filters/filter-maintenance-card.ts")).MeltemFilterMaintenanceCard,
   "meltem-system-health-card": async () =>

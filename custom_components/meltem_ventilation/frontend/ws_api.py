@@ -17,6 +17,10 @@ from homeassistant.util import dt as dt_util
 
 from ..coercion import is_finite_number, is_strict_int, opt_str
 from ..const import (
+    CONF_MAX_REQUESTS_PER_SECOND,
+    CONF_ROOM_ORDER,
+    CONF_ROOM_SORT_MODE,
+    CONF_SHOW_SIDEBAR_DASHBOARD,
     CONF_SLAVE,
     CONF_UNIT_KEY,
     DOMAIN,
@@ -27,12 +31,29 @@ from ..const import (
 )
 from ..device_settings import DeviceSettingGroup, device_settings_for_profile
 from ..diagnostics import redact_error
+from ..filter_maintenance import (
+    CONF_FILTER_CHECK_DAYS,
+    CONF_FILTER_CHECK_MODE,
+    CONF_FILTER_HEATING_SEASON_HINT,
+)
 from ..gateway_pairing import PairingMode, PairingSeriesChoice
 from ..i18n import t
+from ..integration_settings import apply_integration_settings_patch
 from ..models import DeviceSettingValue, RoomConfig, ScheduleSwitchPoint
 from ..schedule import SCHEDULE_MODE_PROFILES
 from ..self_test import SelfTestRunner
 from ..units import loaded_coordinator, unit_subentries
+from ..ventilation_concept import (
+    CONF_DIN_INSULATION_LEVEL,
+    CONF_LIVING_AREA_M2,
+    CONF_OUTDOOR_TEMPERATURE_ENTITY,
+    CONF_PLANNER_INTENSIVE,
+    CONF_PLANNER_MOISTURE_PROTECTION,
+    CONF_PLANNER_NOMINAL,
+    CONF_PLANNER_REDUCED,
+    CONF_ROOM_VOLUMES,
+    CONF_SURFACE_TEMPERATURE_ENTITIES,
+)
 from ._widget_common import entry_secret, resolve_language, serialize_schedule_point
 from .const import (
     CLIMATE_VIEW_PATH,
@@ -40,6 +61,7 @@ from .const import (
     DEVICE_CONFIG_VIEW_PATH,
     MAINTENANCE_VIEW_PATH,
     OVERVIEW_VIEW_PATH,
+    SETTINGS_VIEW_PATH,
     WS_TYPE_ACKNOWLEDGE_FILTER_CHECK,
     WS_TYPE_CANCEL_SELF_TEST,
     WS_TYPE_CANCEL_UNIT_PAIRING,
@@ -55,10 +77,12 @@ from .const import (
     WS_TYPE_DEVICE_CONFIG_HUB,
     WS_TYPE_FILTER_MAINTENANCE,
     WS_TYPE_HOUSE_OVERVIEW,
+    WS_TYPE_INTEGRATION_SETTINGS,
     WS_TYPE_REBOOT_GATEWAY,
     WS_TYPE_REFRESH_SCHEDULE,
     WS_TYPE_ROOM_OVERVIEW,
     WS_TYPE_SAVE_SCHEDULE_POINT,
+    WS_TYPE_SET_INTEGRATION_SETTINGS,
     WS_TYPE_SET_UNIT_SETTINGS,
     WS_TYPE_START_SELF_TEST,
     WS_TYPE_START_UNIT_PAIRING,
@@ -68,6 +92,7 @@ from .const import (
     WS_TYPE_SUBSCRIBE_DEVICE_CONFIG_HUB,
     WS_TYPE_SUBSCRIBE_FILTER_MAINTENANCE,
     WS_TYPE_SUBSCRIBE_HOUSE_OVERVIEW,
+    WS_TYPE_SUBSCRIBE_INTEGRATION_SETTINGS,
     WS_TYPE_SUBSCRIBE_ROOM_OVERVIEW,
     WS_TYPE_SUBSCRIBE_SYSTEM_HEALTH,
     WS_TYPE_SUBSCRIBE_UNIT_SCHEDULE,
@@ -82,6 +107,7 @@ from .const import (
 from .dashboard import build_dashboard_config, build_section_config, build_view_config
 from .subscriptions import (
     ALL_SUBSCRIPTION_TOPICS,
+    FRONTEND_TOPIC_CONFIG,
     FrontendUpdateTopic,
     subscribe_widget_payload,
 )
@@ -92,6 +118,7 @@ from .widgets import (
     build_device_config_hub_response,
     build_filter_maintenance_response,
     build_house_overview_response,
+    build_integration_settings_response,
     build_room_overview_response,
     build_system_health_response,
     build_unit_schedule_response,
@@ -130,6 +157,7 @@ _TRANSLATED_WS_EXCEPTION_KEYS: Final[Mapping[str, str]] = MappingProxyType(
         "invalid_slave_address": "invalid_slave_address",
         "invalid_gateway_timezone": "invalid_gateway_timezone",
         "gateway_reboot_timeout": "gateway_reboot_timeout",
+        "invalid_planner_order": "invalid_planner_order",
     }
 )
 _PAIRING_MODES: Final[tuple[PairingMode, ...]] = ("p2p", "broadcast")
@@ -143,6 +171,7 @@ _DASHBOARD_VIEWS: Final[frozenset[str]] = frozenset(
         CROSS_VENTILATION_VIEW_PATH,
         CLIMATE_VIEW_PATH,
         MAINTENANCE_VIEW_PATH,
+        SETTINGS_VIEW_PATH,
         DEVICE_CONFIG_VIEW_PATH,
         "room",
     }
@@ -156,10 +185,31 @@ _DASHBOARD_SECTIONS: Final[frozenset[str]] = frozenset(
         "unit_settings",
         "schedule",
         "device_config_hub",
+        "integration_settings",
         "system_health",
         "cross_ventilation",
         "climate_matrix",
         "filters",
+    }
+)
+_ALLOWED_INTEGRATION_SETTINGS_KEYS: Final[frozenset[str]] = frozenset(
+    {
+        CONF_SHOW_SIDEBAR_DASHBOARD,
+        CONF_ROOM_SORT_MODE,
+        CONF_ROOM_ORDER,
+        CONF_LIVING_AREA_M2,
+        CONF_DIN_INSULATION_LEVEL,
+        CONF_PLANNER_MOISTURE_PROTECTION,
+        CONF_PLANNER_REDUCED,
+        CONF_PLANNER_NOMINAL,
+        CONF_PLANNER_INTENSIVE,
+        CONF_OUTDOOR_TEMPERATURE_ENTITY,
+        CONF_ROOM_VOLUMES,
+        CONF_SURFACE_TEMPERATURE_ENTITIES,
+        CONF_FILTER_CHECK_MODE,
+        CONF_FILTER_CHECK_DAYS,
+        CONF_FILTER_HEATING_SEASON_HINT,
+        CONF_MAX_REQUESTS_PER_SECOND,
     }
 )
 _DEVICE_SETTING_GROUPS: Final[frozenset[DeviceSettingGroup]] = frozenset(
@@ -288,6 +338,21 @@ def _non_empty_name_str(value: Any) -> str:
     return text
 
 
+def _integration_settings_patch(value: Any) -> dict[str, Any]:
+    """Validate top-level keys of a partial integration-settings patch."""
+
+    if not isinstance(value, dict) or not value:
+        raise vol.Invalid("Expected a non-empty settings mapping")
+    if len(value) > len(_ALLOWED_INTEGRATION_SETTINGS_KEYS):
+        raise vol.Invalid("Too many integration setting keys")
+    validated: dict[str, Any] = {}
+    for raw_key, raw_val in value.items():
+        if not isinstance(raw_key, str) or raw_key not in _ALLOWED_INTEGRATION_SETTINGS_KEYS:
+            raise vol.Invalid(f"Unsupported integration setting key: {raw_key!r}")
+        validated[raw_key] = raw_val
+    return validated
+
+
 _LANGUAGE_SCHEMA: Final = _bounded_str(_MAX_LANGUAGE_LENGTH)
 _IDENTIFIER_SCHEMA: Final = _bounded_str(_MAX_IDENTIFIER_LENGTH)
 _SLAVE_SCHEMA: Final = _strict_int_range(MIN_UNIT_SLAVE, MAX_UNIT_SLAVE)
@@ -405,6 +470,17 @@ _SET_UNIT_SETTINGS_SCHEMA: Final[vol.Schema] = websocket_api.BASE_COMMAND_MESSAG
         vol.Optional("language"): _LANGUAGE_SCHEMA,
         vol.Optional("entry_id"): _IDENTIFIER_SCHEMA,
     }
+)
+
+_SET_INTEGRATION_SETTINGS_SCHEMA: Final[vol.Schema] = (
+    websocket_api.BASE_COMMAND_MESSAGE_SCHEMA.extend(
+        {
+            vol.Required("type"): WS_TYPE_SET_INTEGRATION_SETTINGS,
+            vol.Required("settings"): _integration_settings_patch,
+            vol.Optional("language"): _LANGUAGE_SCHEMA,
+            vol.Optional("entry_id"): _IDENTIFIER_SCHEMA,
+        }
+    )
 )
 
 _SYNC_DEVICE_SETTINGS_SCHEMA: Final[vol.Schema] = websocket_api.BASE_COMMAND_MESSAGE_SCHEMA.extend(
@@ -573,6 +649,14 @@ WIDGET_COMMAND_SPECS: Final[tuple[WidgetCommandSpec, ...]] = (
         pass_is_admin=True,
         scope_to_room=False,
         topics=ALL_SUBSCRIPTION_TOPICS,
+    ),
+    WidgetCommandSpec(
+        ws_type=WS_TYPE_INTEGRATION_SETTINGS,
+        subscribe_type=WS_TYPE_SUBSCRIBE_INTEGRATION_SETTINGS,
+        builder=build_integration_settings_response,
+        pass_is_admin=True,
+        scope_to_room=False,
+        topics=frozenset({FRONTEND_TOPIC_CONFIG}),
     ),
     WidgetCommandSpec(
         ws_type=WS_TYPE_FILTER_MAINTENANCE,
@@ -1782,6 +1866,62 @@ async def _ws_handle_reboot_gateway(
     )
 
 
+@websocket_api.require_admin
+@websocket_api.async_response
+async def _ws_handle_set_integration_settings(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Validate and update runtime integration and dashboard options."""
+
+    resolved = _resolve_admin_target(
+        hass,
+        connection,
+        msg,
+        command=WS_TYPE_SET_INTEGRATION_SETTINGS,
+        unit_field=None,
+        require_room=False,
+    )
+    if resolved is None:
+        return
+    coordinator, _ = resolved
+
+    async def _action() -> Mapping[str, object]:
+        entry = hass.config_entries.async_get_entry(coordinator.entry_id)
+        if entry is None:
+            raise HomeAssistantError(t(_resolve_ws_language(hass, msg), "ws_errors.not_loaded"))
+        result = apply_integration_settings_patch(
+            entry.options,
+            msg["settings"],
+            rooms=coordinator.rooms,
+        )
+        if result.changed:
+            hass.config_entries.async_update_entry(entry, options=result.options)
+            if result.new_request_rate is not None:
+                coordinator.update_request_rate(result.new_request_rate)
+        payload = build_integration_settings_response(
+            hass,
+            entry_id=coordinator.entry_id,
+            language=opt_str(msg.get("language")),
+            is_admin=True,
+        )
+        return {
+            "settings": payload,
+            "changed": result.changed,
+            "dashboard_reload_recommended": result.dashboard_reload_recommended,
+        }
+
+    await _run_ws_mutation(
+        hass,
+        connection,
+        msg,
+        command=WS_TYPE_SET_INTEGRATION_SETTINGS,
+        action=_action,
+        entry_id=coordinator.entry_id,
+    )
+
+
 _STATIC_WS_COMMANDS: Final[
     tuple[tuple[str, websocket_api.WebSocketCommandHandler, vol.Schema], ...]
 ] = (
@@ -1806,6 +1946,11 @@ _STATIC_WS_COMMANDS: Final[
         WS_TYPE_ACKNOWLEDGE_FILTER_CHECK,
         _ws_handle_acknowledge_filter_check,
         _ACKNOWLEDGE_FILTER_CHECK_SCHEMA,
+    ),
+    (
+        WS_TYPE_SET_INTEGRATION_SETTINGS,
+        _ws_handle_set_integration_settings,
+        _SET_INTEGRATION_SETTINGS_SCHEMA,
     ),
     (WS_TYPE_SET_UNIT_SETTINGS, _ws_handle_set_unit_settings, _SET_UNIT_SETTINGS_SCHEMA),
     (WS_TYPE_SYNC_DEVICE_SETTINGS, _ws_handle_sync_device_settings, _SYNC_DEVICE_SETTINGS_SCHEMA),

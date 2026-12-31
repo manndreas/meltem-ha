@@ -691,4 +691,51 @@ describe("<meltem-room-card> tile layout & accessibility", () => {
       "Unavailable",
     );
   });
+
+  it("renders direct room-settings header button on room detail views and targets settings workspace on click", async () => {
+    window.localStorage.clear();
+    const { card } = await mountSubscribedRoomCard(
+      {
+        unit_key: "slave_2",
+        name: "Living Room",
+        time_program_entity_id: "switch.living_schedule",
+      },
+      { unit: "slave_2", layout: "full", settings_path: "settings" },
+    );
+
+    // Header shows settings shortcut button when on room detail view (no navigation_path).
+    const settingsLink = queryRequired(card, "a.mv-room-settings-btn") as HTMLAnchorElement;
+    expect(settingsLink.getAttribute("aria-label")).toBe("Open room settings: Living Room");
+    const navEvents = captureEvents(window, "location-changed");
+    settingsLink.click();
+    expect(navEvents.events).toHaveLength(1);
+    expect(window.localStorage.getItem("meltem_disclosure_v1:settings_workspace_nav")).toBe(
+      "room:slave_2",
+    );
+    expect(window.localStorage.getItem("meltem_disclosure_v1:settings_workspace_room_tab")).toBe(
+      "keypad",
+    );
+
+    // Mode menu's "Configure schedule" link pre-selects the schedule subpage in Settings.
+    queryButton(card, ".mv-mode-trigger").click();
+    await card.updateComplete;
+    const scheduleLink = queryRequired(card, ".mv-room-menu-footer-link") as HTMLElement;
+    scheduleLink.click();
+    expect(window.localStorage.getItem("meltem_disclosure_v1:settings_workspace_nav")).toBe(
+      "room:slave_2",
+    );
+    expect(window.localStorage.getItem("meltem_disclosure_v1:settings_workspace_room_tab")).toBe(
+      "schedule",
+    );
+
+    // On overview grid cards (with navigation_path), header omits the extra settings button.
+    card.setConfig({
+      unit: "slave_2",
+      layout: "compact",
+      navigation_path: "room-slave-2",
+      settings_path: "settings",
+    });
+    await card.updateComplete;
+    expect(shadowOf(card).querySelector("a.mv-room-settings-btn")).toBeNull();
+  });
 });

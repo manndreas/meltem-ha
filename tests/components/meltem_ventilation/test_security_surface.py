@@ -411,7 +411,7 @@ class TestWebSocketSecuritySurface:
         register_ws_commands(hass)
         ws_handlers = hass.data[WS_DOMAIN]
         meltem_cmds = {cmd for cmd in ws_handlers if cmd.startswith(f"{DOMAIN}/")}
-        assert len(meltem_cmds) == 38
+        assert len(meltem_cmds) == 41
 
         # Every command rejects oversized strings and ASCII control characters in all string fields.
         for cmd in meltem_cmds:
@@ -1968,13 +1968,21 @@ class TestDiagnosticsRedactionAndRegisterExclusion:
     async def test_diagnostics_redacts_surface_temperature_entity_ids(
         self, hass: HomeAssistant
     ) -> None:
+        from custom_components.meltem_ventilation.ventilation_concept import (
+            CONF_OUTDOOR_TEMPERATURE_ENTITY,
+        )
+
         secret_entity_id = "sensor.private_master_bedroom_north_wall_temp"
+        secret_outdoor_id = "sensor.private_garden_north_outdoor_temp"
         room = RoomConfig(key="unit_1", name="Living", profile="ii_fc", slave=2)
         entry, coord = attach_loaded_entry(
             hass,
             rooms=[room],
             states={"unit_1": RoomState()},
-            options={CONF_SURFACE_TEMPERATURE_ENTITIES: {"unit_1": secret_entity_id}},
+            options={
+                CONF_SURFACE_TEMPERATURE_ENTITIES: {"unit_1": secret_entity_id},
+                CONF_OUTDOOR_TEMPERATURE_ENTITY: secret_outdoor_id,
+            },
             entry_id="redaction-surface-entities",
         )
         try:
@@ -1984,8 +1992,21 @@ class TestDiagnosticsRedactionAndRegisterExclusion:
                 diag = await async_get_config_entry_diagnostics(hass, entry)
             dumped = json.dumps(diag, cls=ExtendedJSONEncoder)
             assert secret_entity_id not in dumped
+            assert secret_outdoor_id not in dumped
             assert diag["entry"]["options"][CONF_SURFACE_TEMPERATURE_ENTITIES] == REDACTED
+            assert diag["entry"]["options"][CONF_OUTDOOR_TEMPERATURE_ENTITY] == REDACTED
             assert diag["coordinator"]["building_physics"]["surface_sensor_count"] == 1
+            assert diag["coordinator"]["building_physics"]["outdoor_sensor_configured"] is True
+
+            hass.config_entries.async_update_entry(entry, options={})
+            with patch.object(
+                coord, "async_discover_gateway_units", new=AsyncMock(return_value=[2])
+            ):
+                diag_unconfigured = await async_get_config_entry_diagnostics(hass, entry)
+            assert (
+                diag_unconfigured["coordinator"]["building_physics"]["outdoor_sensor_configured"]
+                is False
+            )
         finally:
             await hass.config_entries.async_remove(entry.entry_id)
 

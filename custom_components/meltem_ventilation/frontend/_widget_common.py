@@ -242,7 +242,7 @@ _WRITE_STRING_VALUE_KEYS: Final[Mapping[str, str]] = MappingProxyType(
         "medium": "common_ui.preset_medium",
         "high": "common_ui.preset_high",
         PRESET_MODE_INTENSIVE: "common_ui.intensive",
-        PRESET_MODE_INACTIVE: "write_status.value_off",
+        PRESET_MODE_INACTIVE: "write_status.value_no_quick_mode",
     }
 )
 
@@ -307,6 +307,19 @@ class RoomClimateSnapshot:
     heat_recovery_status: HeatRecoveryStatusKind | None
 
 
+def coordinator_ordered_rooms(
+    coordinator: MeltemDataUpdateCoordinator,
+) -> list[RoomConfig]:
+    """Return rooms in the user's configured display order, falling back to ``coordinator.rooms``."""
+
+    ordered_fn = getattr(coordinator, "ordered_rooms", None)
+    if callable(ordered_fn):
+        result = ordered_fn()
+        if isinstance(result, list):
+            return result
+    return list(coordinator.rooms)
+
+
 def coordinator_room_volume(
     coordinator: MeltemDataUpdateCoordinator,
     room_key: str,
@@ -335,6 +348,21 @@ def coordinator_room_surface_temp(
     if not is_finite_number(raw):
         return None
     return float(raw) + 0.0
+
+
+def coordinator_external_outdoor_temperature(
+    coordinator: MeltemDataUpdateCoordinator,
+) -> tuple[float | None, str | None]:
+    """Safely return ``(temp_c_rounded, entity_id)`` for the optional external outdoor sensor."""
+
+    entity_fn = getattr(coordinator, "external_outdoor_temperature_entity", None)
+    entity_id = opt_str(entity_fn()) if callable(entity_fn) else None
+    if entity_id is None:
+        return None, None
+    temp_fn = getattr(coordinator, "external_outdoor_temperature", None)
+    raw = temp_fn() if callable(temp_fn) else None
+    temp = opt_finite_round(raw, 1) if is_finite_number(raw) else None
+    return temp, entity_id
 
 
 def coordinator_ventilation_concept_config(
@@ -833,17 +861,13 @@ def optional_room_value[T](
 def unit_sensor_mode_target(
     room: RoomConfig,
     room_entities: Mapping[str, str],
-) -> tuple[str | None, str | None]:
-    """Return ``(operation_mode_entity_id, default_sensor_mode)`` for sensor-capable units."""
+) -> str | None:
+    """Return the default sensor-control mode for sensor-capable units with an enabled select."""
 
     options = sensor_control_options(room)
-    if not options:
-        return None, None
-    entity_id = room_entities.get("operation_mode")
-    if not entity_id:
-        return None, None
-    default_mode = OPERATION_MODE_AUTOMATIC if OPERATION_MODE_AUTOMATIC in options else options[0]
-    return entity_id, default_mode
+    if not options or not room_entities.get("operation_mode"):
+        return None
+    return OPERATION_MODE_AUTOMATIC if OPERATION_MODE_AUTOMATIC in options else options[0]
 
 
 def unit_live_flows(

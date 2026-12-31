@@ -1717,4 +1717,79 @@ describe("MeltemFilterMaintenanceCard DOM & interactions", () => {
     expect(warmingStatus?.getAttribute("data-urgency")).toBe("initializing");
     expect(warmingStatus?.textContent).toContain("Initializing…");
   });
+
+  it("persists guide disclosure state in localStorage across remounts and resets selected guide series when removed", async () => {
+    window.localStorage.clear();
+    const { hass, push } = makeSubHass(
+      makePayload({
+        filters: [
+          makeFilter({ unit_key: "slave_2", name: "Living Room" }),
+          makeFilter({ unit_key: "slave_3", name: "Bath" }),
+        ],
+        reference_guides: [
+          makeGuide(),
+          makeGuide({
+            series: "m_wrg_s",
+            series_label: "M-WRG-S / -K",
+            shop_url: "https://shop.meltem.com/m-wrg-ersatzfilter",
+            recommended_kit_articles: "200095",
+          }),
+        ],
+      }),
+    );
+
+    const card1 = mountCard<MeltemFilterMaintenanceCard>(CARD_TAG, { show_header: true }, hass);
+    await vi.waitFor(() => {
+      expect(card1.shadowRoot?.querySelector("details.fm-guide-disclosure")).not.toBeNull();
+    });
+
+    const details1 = card1.shadowRoot!.querySelector<HTMLDetailsElement>(
+      "details.fm-guide-disclosure",
+    )!;
+    expect(details1.open).toBe(false);
+
+    // Toggling with the same state is a no-op; opening persists "1" in localStorage.
+    details1.dispatchEvent(new Event("toggle"));
+    expect(window.localStorage.getItem("meltem_disclosure_v1:filters:guide")).toBeNull();
+
+    details1.open = true;
+    details1.dispatchEvent(new Event("toggle"));
+    await card1.updateComplete;
+    expect(window.localStorage.getItem("meltem_disclosure_v1:filters:guide")).toBe("1");
+
+    // Select the second series tab, then push a payload without that series -> resets selection cleanly.
+    const tabs = Array.from(
+      card1.shadowRoot!.querySelectorAll<HTMLButtonElement>(".fm-guide-tabs [role='tab']"),
+    );
+    expect(tabs).toHaveLength(2);
+    tabs[1].click();
+    await card1.updateComplete;
+    expect(tabs[1].getAttribute("aria-selected")).toBe("true");
+
+    push(
+      makePayload({
+        filters: [makeFilter({ unit_key: "slave_2", name: "Living Room" })],
+        reference_guides: [makeGuide()],
+      }),
+    );
+    await card1.updateComplete;
+    expect(card1.shadowRoot!.querySelector(".fm-guide-tabs")).toBeNull();
+
+    // Fresh mount restores open=true from localStorage, and closing persists "0".
+    card1.remove();
+    const card2 = mountCard<MeltemFilterMaintenanceCard>(CARD_TAG, { show_header: true }, hass);
+    await vi.waitFor(() => {
+      expect(card2.shadowRoot?.querySelector("details.fm-guide-disclosure")).not.toBeNull();
+    });
+    const details2 = card2.shadowRoot!.querySelector<HTMLDetailsElement>(
+      "details.fm-guide-disclosure",
+    )!;
+    expect(details2.open).toBe(true);
+
+    details2.open = false;
+    details2.dispatchEvent(new Event("toggle"));
+    await card2.updateComplete;
+    expect(window.localStorage.getItem("meltem_disclosure_v1:filters:guide")).toBe("0");
+    card2.remove();
+  });
 });

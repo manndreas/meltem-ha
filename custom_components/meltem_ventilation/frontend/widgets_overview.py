@@ -34,6 +34,8 @@ from ._widget_common import (
     EntryEntityIndex,
     avg_outdoor_temp,
     cached_int_setting,
+    coordinator_external_outdoor_temperature,
+    coordinator_ordered_rooms,
     coordinator_room_volume,
     coordinator_ventilation_concept_config,
     coordinator_ventilation_concept_evaluation,
@@ -269,7 +271,8 @@ def _room_control_snapshot(
     write_status, write_status_detail, _write_at = latest_write_status(
         hass, coordinator, room.key, lang=lang, include_errors=is_admin, secret=secret
     )
-    operation_mode_entity_id, default_sensor_mode = unit_sensor_mode_target(room, room_entities)
+    default_sensor_mode = unit_sensor_mode_target(room, room_entities)
+    operation_mode_entity_id = room_entities.get("operation_mode")
     return _RoomControlSnapshot(
         available=available,
         level_source=level_source,
@@ -572,6 +575,11 @@ def _build_house_unit_contribution(
         "operation_mode": ctrl.operation_mode,
         "operation_mode_entity_id": ctrl.operation_mode_entity_id,
         "default_sensor_mode": ctrl.default_sensor_mode,
+        "operation_mode_options": (
+            operation_mode_options(room)
+            if ctrl.operation_mode_entity_id is not None and room_has_entity(room, "operation_mode")
+            else []
+        ),
         "preset_mode": ctrl.preset_mode,
         "preset_mode_entity_id": room_entities.get("preset_mode"),
         "intensive_active": ctrl.intensive_active,
@@ -611,7 +619,7 @@ def build_house_overview_response(
     if coordinator is None:
         return _empty_house_overview(lang, now_iso)
 
-    rooms = coordinator.rooms
+    rooms = coordinator_ordered_rooms(coordinator)
     gw_connected = gateway_connected(coordinator.client.transport_diagnostics())
     entity_index = resolve_entry_entity_index(
         hass, coordinator.entry_id, (room.key for room in rooms)
@@ -680,6 +688,11 @@ def build_house_overview_response(
     totals_complete = bool(units) and not unknown_units
     max_common = min((unit["max_airflow"] for unit in units), default=100)
     avg_outdoor = avg_outdoor_temp(outdoor_temps)
+    if avg_outdoor is None:
+        ext_outdoor, ext_outdoor_eid = coordinator_external_outdoor_temperature(coordinator)
+        if ext_outdoor is not None:
+            avg_outdoor = ext_outdoor
+            outdoor_temp_entity_id = ext_outdoor_eid
     energy_available = coordinator.last_update_success
     return {
         "found": True,
@@ -824,7 +837,11 @@ def _build_room_overview_payload(
         "write_status": write_status,
         "write_status_detail": write_status_detail,
         "write_status_at": write_status_at,
-        "operation_mode_options": operation_mode_options(room),
+        "operation_mode_options": (
+            operation_mode_options(room)
+            if "operation_mode" in entities and room_has_entity(room, "operation_mode")
+            else []
+        ),
         "sensor_control_options": sensor_control_options(room),
         "preset_options": (
             list(_ACTIVE_PRESET_OPTIONS) if room_has_entity(room, "preset_mode") else []
@@ -949,7 +966,7 @@ def build_cross_ventilation_response(
     if coordinator is None:
         return _empty_cross_ventilation_payload(lang, now_iso)
 
-    rooms = coordinator.rooms
+    rooms = coordinator_ordered_rooms(coordinator)
     entity_index = resolve_entry_entity_index(
         hass, coordinator.entry_id, (room.key for room in rooms)
     )
@@ -1005,6 +1022,9 @@ def build_cross_ventilation_response(
         )
 
     max_common = min((unit["max_airflow"] for unit in units), default=100)
+    cv_outdoor = avg_outdoor_temp(outdoor_temps)
+    if cv_outdoor is None:
+        cv_outdoor = coordinator_external_outdoor_temperature(coordinator)[0]
     return {
         "found": True,
         "language": lang,
@@ -1014,7 +1034,7 @@ def build_cross_ventilation_response(
         "gateway_connected": gateway_connected(coordinator.client.transport_diagnostics()),
         "initializing": coordinator.startup_in_progress,
         "max_common_airflow": max_common,
-        "outdoor_air_temperature": avg_outdoor_temp(outdoor_temps),
+        "outdoor_air_temperature": cv_outdoor,
         "active_cross_ventilation": detect_active_cross_ventilation(
             (unit["name"], unit["supply_air_flow"], unit["extract_air_flow"]) for unit in units
         ),

@@ -7,7 +7,8 @@ import functools
 import logging
 import operator
 from collections.abc import Awaitable, Callable, Mapping
-from typing import Any, NoReturn, Protocol, TypeGuard
+from dataclasses import dataclass
+from typing import Any, Final, NoReturn, Protocol, TypeGuard
 
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
@@ -36,10 +37,14 @@ from .const import (
     TARGET_OPTIMISTIC_SECONDS,
     TRANSPORT_READ_RECOVERY_SECONDS,
     WRITE_KEY_TIME_PROGRAM,
+    WRITE_MISMATCH_GRACE_SECONDS,
+    WRITE_RETRY_READBACK_DELAY_SECONDS,
     WRITE_SETTLE_SECONDS,
     Direction,
     LevelSource,
     LevelWriteFallback,
+    PresetMode,
+    profile_max_airflow,
 )
 from .device_settings import (
     DEVICE_SETTING_RANGE_PAIRS,
@@ -87,6 +92,8 @@ from .write_confirmation import (
     CONTROL_SETTING_WRITE_PREFIX,
     EXTERNAL_INPUT_WRITE_PREFIX,
     WriteConfirmations,
+    is_stale_pre_write_readback,
+    readback_value,
     write_group,
 )
 
@@ -111,6 +118,16 @@ class _RefreshAfterWrite(Protocol):
         refresh_plan: RefreshPlan = ...,
         connection_error: MeltemConnectionError | None = ...,
     ) -> bool: ...
+
+
+class _RescheduleReadback(Protocol):
+    def __call__(
+        self,
+        room_key: str,
+        refresh_plan: RefreshPlan,
+        *,
+        delay: float | None = ...,
+    ) -> None: ...
 
 
 def _normalize_expected(normalizer: Callable[[str, int], int], setting_key: str, value: int) -> int:
@@ -179,9 +196,47 @@ def _levels_reported_since(
     )
 
 
+def _measured_levels(state: RoomState | None) -> LevelPair | None:
+    """Return fresh measured supply/extract airflows for settling ``preset_levels_overlay``."""
+
+    if state is None or not read_health.group_fresh(state, "flow"):
+        return None
+    if state.supply_air_flow is None and state.extract_air_flow is None:
+        return None
+    return (state.supply_air_flow, state.extract_air_flow)
+
+
+_PRESET_SETTING_KEYS: dict[str, tuple[str, str]] = {
+    PresetMode.LOW: ("keypad_low_airflow", "keypad_low_airflow"),
+    PresetMode.MEDIUM: ("keypad_medium_airflow", "keypad_medium_airflow"),
+    PresetMode.HIGH: ("keypad_high_airflow", "keypad_high_airflow"),
+    PresetMode.INTENSIVE: ("intensive_airflow", "intensive_airflow"),
+    PresetMode.SUPPLY_ONLY: (
+        "cross_air_supply_mode_supply_airflow",
+        "cross_air_supply_mode_extract_airflow",
+    ),
+    PresetMode.EXTRACT_ONLY: (
+        "cross_air_extract_mode_supply_airflow",
+        "cross_air_extract_mode_extract_airflow",
+    ),
+}
+
 _DEFAULT_EXIT_PROGRAM_AIRFLOW = 30
 _VOC_ENABLED_KEY = "two_sensor_voc_enabled"
 _VOC_PREFIX = "two_sensor_voc_"
+_DEACTIVATE_INTENSIVE_PRESETS: Final[frozenset[str]] = frozenset(
+    {PresetMode.LOW, PresetMode.MEDIUM, PresetMode.HIGH}
+)
+
+
+@dataclass(frozen=True, slots=True)
+class _PresetLevelsExpectation:
+    """Expected mode condition and read baselines for ``preset_levels_overlay``."""
+
+    expected_intensive: bool
+    expected_preset: str | None
+    flow_control_baseline: ReadHealth
+    intensive_baseline: ReadHealth
 
 
 def _is_scalar_write_result(value: object) -> TypeGuard[str | int | float | bool]:
@@ -229,7 +284,7 @@ class WriteController:
         on_transport_success: Callable[[], None],
         wait_for_read_slot: Callable[[], Awaitable[None]],
         refresh_after_write: _RefreshAfterWrite,
-        reschedule_readback: Callable[[str, RefreshPlan], None],
+        reschedule_readback: _RescheduleReadback,
         on_issue: Callable[[str, str, WriteStatus], None] | None = None,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         device_setting_value: Callable[[str, str], DeviceSettingValue | None] | None = None,
@@ -295,6 +350,16 @@ class WriteController:
                 state, baselines[0], baselines[1]
             ),
         )
+        # Optimistic target airflow for preset/intensive writes until measured flow ramps up.
+        self._preset_levels_expectation: dict[str, _PresetLevelsExpectation] = {}
+        self.preset_levels_overlay = OptimisticOverlay[tuple[int, int], LevelPair](
+            hass,
+            TARGET_OPTIMISTIC_SECONDS,
+            self._on_preset_levels_overlay_change,
+            matches=levels_reached,
+            read_groups=("flow",),
+            state_fn=state_fn,
+        )
         # A write under one of these keys shows its value until the readback confirms it.
         self._overlays: dict[str, OptimisticOverlay[Any, Any]] = {
             "airflow_levels": self.levels_overlay,
@@ -308,6 +373,50 @@ class WriteController:
 
         for overlay in self._overlays.values():
             overlay.shutdown()
+        self.preset_levels_overlay.shutdown()
+        self._preset_levels_expectation.clear()
+
+    def _on_preset_levels_overlay_change(self, room_key: str) -> None:
+        if room_key not in self.preset_levels_overlay:
+            self._preset_levels_expectation.pop(room_key, None)
+        self._notify_room(room_key)
+
+    def _clear_preset_levels_overlay(self, room_key: str) -> bool:
+        """Drop any active preset airflow overlay and its expected mode condition."""
+
+        self._preset_levels_expectation.pop(room_key, None)
+        if room_key not in self.preset_levels_overlay:
+            return False
+        self.preset_levels_overlay.clear(room_key, notify=False)
+        return True
+
+    def _preset_levels_contradicted(self, room_key: str, state: RoomState | None) -> bool:
+        """Return whether a fresh post-write mode read contradicts ``preset_levels_overlay``."""
+
+        expectation = self._preset_levels_expectation.get(room_key)
+        if expectation is None or state is None or state.external_override_active:
+            return False
+        confirm_key = "intensive" if expectation.expected_intensive else "preset_mode"
+        confirmation = self.confirmations.get(room_key, confirm_key)
+        if confirmation is not None and is_stale_pre_write_readback(
+            state, confirm_key, confirmation
+        ):
+            return False
+        intensive_read = read_health.read_since(state, "intensive", expectation.intensive_baseline)
+        flow_control_read = read_health.read_since(
+            state, "flow_control", expectation.flow_control_baseline
+        )
+        if (
+            (intensive_read or flow_control_read)
+            and state.intensive_active is not None
+            and state.intensive_active is not expectation.expected_intensive
+        ):
+            return True
+        return (
+            not expectation.expected_intensive
+            and flow_control_read
+            and state.preset_mode != expectation.expected_preset
+        )
 
     def optimistic_preset_mode(self, room_key: str) -> str | None:
         """Return the pending preset selection while the gateway confirms it."""
@@ -331,6 +440,30 @@ class WriteController:
             room_key, state, None if state is None else state.time_program_active
         )
 
+    def _synced_state_preset_levels(
+        self, room_key: str, state: RoomState | None
+    ) -> tuple[int, int] | None:
+        """Return synced NVM target levels for a confirmed quick preset or intensive state."""
+
+        if (
+            state is None
+            or state.external_override_active
+            or (room := self._rooms_by_key.get(room_key)) is None
+        ):
+            return None
+        if state.intensive_active and (
+            read_health.group_fresh(state, "intensive")
+            or read_health.group_fresh(state, "flow_control")
+        ):
+            return self._cached_preset_levels(room, PRESET_MODE_INTENSIVE)
+        if (
+            read_health.group_fresh(state, "flow_control")
+            and state.operation_mode == OPERATION_MODE_MANUAL
+            and state.preset_mode in _DEACTIVATE_INTENSIVE_PRESETS
+        ):
+            return self._cached_preset_levels(room, state.preset_mode)
+        return None
+
     def resolve_levels(self, room_key: str) -> tuple[LevelPair, LevelSource | None]:
         """Return the effective supply/extract pair and where it comes from."""
 
@@ -341,6 +474,17 @@ class WriteController:
         confirmed = _confirmed_levels(state, reported, source)
         if (pending := self.levels_overlay.active(room_key, state, confirmed)) is not None:
             return pending, LEVEL_SOURCE_PENDING
+        if state is None or not state.external_override_active:
+            if self._preset_levels_contradicted(room_key, state):
+                self._clear_preset_levels_overlay(room_key)
+            elif (
+                preset_levels := self.preset_levels_overlay.active(
+                    room_key, state, _measured_levels(state)
+                )
+            ) is not None:
+                return preset_levels, LEVEL_SOURCE_TARGET
+        if (synced_levels := self._synced_state_preset_levels(room_key, state)) is not None:
+            return synced_levels, LEVEL_SOURCE_TARGET
         return (reported if reported is not None else (None, None)), source
 
     def flow_write_uncertain(self, room_key: str) -> bool:
@@ -407,6 +551,11 @@ class WriteController:
             changed |= self.levels_overlay.settle(
                 room_key, state, _confirmed_levels(state, reported, source)
             )
+            if self._preset_levels_contradicted(room_key, state):
+                changed |= self._clear_preset_levels_overlay(room_key)
+            elif self.preset_levels_overlay.settle(room_key, state, _measured_levels(state)):
+                self._preset_levels_expectation.pop(room_key, None)
+                changed = True
             changed |= self.presets_overlay.settle(room_key, state, _confirmed_preset_mode(state))
             changed |= self.intensive_overlay.settle(room_key, state, state.intensive_active)
             changed |= self.time_program_overlay.settle(room_key, state, state.time_program_active)
@@ -426,6 +575,18 @@ class WriteController:
             ):
                 runtime.level_fallback = None
                 changed = True
+            for write_key, confirmation in self.confirmations.for_room(room_key).items():
+                if (
+                    write_key in self._overlays or write_key == "operation_mode"
+                ) and is_stale_pre_write_readback(state, write_key, confirmation):
+                    fc_health = state.read_health_for("flow_control")
+                    if fc_health.last_attempt is not None and fc_health != confirmation.baseline:
+                        self._reschedule_readback(
+                            room_key,
+                            AIRFLOW_REFRESH_PLAN,
+                            delay=WRITE_RETRY_READBACK_DELAY_SECONDS,
+                        )
+                        break
         return changed
 
     async def async_set_airflow(self, room_key: str, supply_level: int, extract_level: int) -> None:
@@ -1104,12 +1265,88 @@ class WriteController:
             clears_scheduler=clear_scheduler,
         )
 
+    def _cached_preset_levels(self, room: RoomConfig, preset_mode: str) -> tuple[int, int] | None:
+        """Return synced (supply, extract) target levels for a preset or intensive mode."""
+
+        if self._device_setting_value is None:
+            return None
+        keys = _PRESET_SETTING_KEYS.get(preset_mode)
+        if keys is None:
+            return None
+        raw_supply = self._device_setting_value(room.key, keys[0])
+        raw_extract = self._device_setting_value(room.key, keys[1])
+        if not (is_strict_int(raw_supply) and is_strict_int(raw_extract)):
+            return None
+        max_airflow = profile_max_airflow(room.profile)
+        return (
+            max(0, min(raw_supply, max_airflow)),
+            max(0, min(raw_extract, max_airflow)),
+        )
+
+    def _update_preset_levels_overlay(
+        self, room: RoomConfig, write_key: str, confirmed_expected: WriteValue
+    ) -> None:
+        """Set or clear the optimistic target airflow overlay for preset/intensive writes."""
+
+        expected_intensive: bool
+        expected_preset: str | None
+        if write_key == "preset_mode" and isinstance(confirmed_expected, str):
+            target_mode: str | None = confirmed_expected
+            expected_intensive = confirmed_expected == PRESET_MODE_INTENSIVE
+            expected_preset = None if expected_intensive else confirmed_expected
+        elif write_key == "intensive":
+            if confirmed_expected is True:
+                target_mode = PRESET_MODE_INTENSIVE
+                expected_intensive = True
+                expected_preset = None
+            else:
+                state = self._state_fn(room.key)
+                target_mode = (
+                    state.preset_mode
+                    if state is not None
+                    and read_health.group_fresh(state, "flow_control")
+                    and state.preset_mode in _DEACTIVATE_INTENSIVE_PRESETS
+                    else None
+                )
+                expected_intensive = False
+                expected_preset = target_mode
+        else:
+            return
+
+        if (
+            target_mode is not None
+            and (expected_levels := self._cached_preset_levels(room, target_mode)) is not None
+        ):
+            baseline_state = self._state_fn(room.key) or EMPTY_ROOM_STATE
+            self.preset_levels_overlay.set(room.key, expected_levels, notify=False)
+            self._preset_levels_expectation[room.key] = _PresetLevelsExpectation(
+                expected_intensive=expected_intensive,
+                expected_preset=expected_preset,
+                flow_control_baseline=baseline_state.read_health_for("flow_control"),
+                intensive_baseline=baseline_state.read_health_for("intensive"),
+            )
+        else:
+            self._clear_preset_levels_overlay(room.key)
+
     def _exit_program_fallback_airflow(self, room_key: str) -> int:
         if self._device_setting_value is not None:
             cached = self._device_setting_value(room_key, "keypad_medium_airflow")
             if is_strict_int(cached) and cached > 0:
                 return cached
         return _DEFAULT_EXIT_PROGRAM_AIRFLOW
+
+    def _pre_write_grace(self, room_key: str, write_key: str) -> tuple[WriteValue | None, float]:
+        """Return pre-write readback value and mismatch grace window for ``flow_control`` writes."""
+
+        if write_key not in self._overlays and write_key != "operation_mode":
+            return None, 0.0
+        pre_state = self._state_fn(room_key)
+        if pre_state is None or not read_health.group_fresh(pre_state, "flow_control"):
+            return None, 0.0
+        pre_value = readback_value(pre_state, write_key)
+        if pre_value is None:
+            return None, 0.0
+        return pre_value, WRITE_MISMATCH_GRACE_SECONDS
 
     async def _async_send_write_locked(
         self,
@@ -1128,6 +1365,7 @@ class WriteController:
         """Send one write under the gateway lock and record its pending or error outcome."""
 
         overlay = self._overlays.get(write_key)
+        pre_write_value, mismatch_grace_seconds = self._pre_write_grace(room.key, write_key)
         extra_supersede: tuple[str, ...] = (
             *(("intensive",) if clears_intensive else ()),
             *(tuple(BASE_MODE_WRITES) if supersede_base_modes else ()),
@@ -1139,6 +1377,8 @@ class WriteController:
         except asyncio.CancelledError:
             if overlay is not None:
                 overlay.clear(room.key, notify=False)
+            if write_key in {"preset_mode", "intensive"}:
+                self._clear_preset_levels_overlay(room.key)
             self.confirmations.supersede(room.key, write_key, extra_keys=extra_supersede)
             self.confirmations.record_pending(
                 room.key, write_key, expected_value, baseline=baseline
@@ -1149,6 +1389,8 @@ class WriteController:
             # A failed write makes any earlier pending value doubtful.
             if overlay is not None:
                 overlay.clear(room.key, notify=False)
+            if write_key in {"preset_mode", "intensive"}:
+                self._clear_preset_levels_overlay(room.key)
             self.confirmations.record_pending(
                 room.key, write_key, expected_value, baseline=baseline
             )
@@ -1168,7 +1410,12 @@ class WriteController:
         )
         self.confirmations.supersede(room.key, write_key, extra_keys=extra_supersede)
         self.confirmations.record_pending(
-            room.key, write_key, confirmed_expected, baseline=baseline
+            room.key,
+            write_key,
+            confirmed_expected,
+            baseline=baseline,
+            pre_write_value=pre_write_value,
+            mismatch_grace_seconds=mismatch_grace_seconds,
         )
         clear_overlays = (
             BASE_MODE_WRITES if write_key in BASE_MODE_WRITES else frozenset[str]()
@@ -1178,6 +1425,8 @@ class WriteController:
                 (previous_overlay := self._overlays.get(previous_key)) is not None
             ):
                 previous_overlay.clear(room.key, notify=False)
+        if write_key in BASE_MODE_WRITES or write_key in {"intensive", WRITE_KEY_TIME_PROGRAM}:
+            self._clear_preset_levels_overlay(room.key)
         return confirmed_expected
 
     async def _async_write_with_confirmation_locked(
@@ -1248,9 +1497,9 @@ class WriteController:
         if level_fallback is not None:
             self._apply_level_fallback(room, *level_fallback, baseline)
         if overlay is not None:
-            overlay.set(room.key, confirmed_expected)
-        else:
-            self._notify_room(room.key)
+            overlay.set(room.key, confirmed_expected, notify=False)
+            self._update_preset_levels_overlay(room, write_key, confirmed_expected)
+        self._notify_room(room.key)
 
         if not read_back:
             return
@@ -1267,6 +1516,14 @@ class WriteController:
             raise
         if not attempted:
             self._reschedule_readback(room.key, readback_plan)
+            return
+        confirmation = self.confirmations.get(room.key, write_key)
+        if confirmation is not None and is_stale_pre_write_readback(
+            self._state_fn(room.key), write_key, confirmation
+        ):
+            self._reschedule_readback(
+                room.key, readback_plan, delay=WRITE_RETRY_READBACK_DELAY_SECONDS
+            )
             return
         if self.confirmations.mark_unconfirmed(
             room.key, write_key, "No matching device readback was received"
@@ -1325,6 +1582,7 @@ class WriteController:
         # All optimistic overlays represent flow_control/intensive state.
         for flow_overlay in self._overlays.values():
             flow_overlay.clear(room_key, notify=False)
+        self._clear_preset_levels_overlay(room_key)
 
     def _raise_write_failed(
         self, room: RoomConfig, err: MeltemModbusError | HomeAssistantError

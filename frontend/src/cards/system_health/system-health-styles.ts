@@ -9,6 +9,61 @@
 import { css } from "lit";
 
 export const SYSTEM_HEALTH_CARD_STYLES = css`
+  ha-card {
+    container-name: sh-health-card;
+  }
+
+  :host(:has(.sh-reset-confirm-popout)) {
+    position: relative;
+    z-index: 30;
+  }
+
+  .sh-confirm-anchor {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .sh-reset-confirm-popout {
+    box-sizing: border-box;
+    width: 100%;
+  }
+
+  @container sh-health-card (min-width: 560px) {
+    .sh-confirm-anchor {
+      display: inline-flex;
+      position: relative;
+      flex-direction: row;
+      align-items: center;
+    }
+
+    .sh-reset-confirm-popout {
+      position: absolute;
+      bottom: calc(100% + 8px);
+      inset-inline-start: 0;
+      z-index: 40;
+      flex-direction: column;
+      align-items: stretch;
+      gap: 10px;
+      width: min(360px, calc(100cqi - 32px));
+      max-width: min(360px, calc(100vw - 24px));
+      padding: 12px 14px;
+      border-radius: var(--mv-radius-l);
+      box-shadow: var(--mv-shadow-popover);
+    }
+
+    .sh-reset-confirm-popout[data-popout-shifted] {
+      translate: var(--mv-popout-shift-x, 0px) 0;
+    }
+
+    .sh-reset-confirm-popout[data-popout-placement="below"] {
+      top: calc(100% + 8px);
+      bottom: auto;
+    }
+  }
+
   .sh-wrap {
     display: flex;
     flex-direction: column;
@@ -588,7 +643,15 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
   .sh-gw-mgmt-actions {
     display: flex;
     flex-wrap: wrap;
+    align-items: center;
     gap: 8px;
+  }
+
+  .sh-gw-mgmt-actions .mv-btn-secondary {
+    min-height: 36px;
+    padding: 7px 14px;
+    font-size: var(--mv-font-s);
+    --mdc-icon-size: 17px;
   }
 
   .sh-empty-onboarding {

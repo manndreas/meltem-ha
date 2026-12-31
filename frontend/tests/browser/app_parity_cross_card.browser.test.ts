@@ -1046,7 +1046,9 @@ describe("All-profile Room Detail composition (Room + Unit Settings + Schedule)"
         const menuItems = Array.from(
           roomRoot.querySelectorAll<HTMLElement>('.mv-mode-menu [role="menuitemradio"]'),
         );
-        expect(menuItems.length).toBe(roomPayload.operation_mode_options.length);
+        expect(menuItems.length).toBe(
+          roomPayload.preset_options.length + roomPayload.operation_mode_options.length,
+        );
 
         // Sensor curves section only appears on climate/sensor profiles.
         const sensorsBtn = settingsRoot.querySelector<HTMLButtonElement>(

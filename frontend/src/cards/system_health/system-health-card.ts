@@ -9,6 +9,7 @@ import { html, nothing, type TemplateResult } from "lit";
 import type { PairingCompletedEventDetail } from "../../components/pairing_dialog.ts";
 import { ConfirmActionController } from "../../controllers/confirm_action.ts";
 import { IntervalController } from "../../controllers/interval.ts";
+import { OutsidePointerController } from "../../controllers/outside_pointer.ts";
 import { extractHaErrorMessage } from "../../errors.ts";
 import { COMMON_UI_I18N, type CommonUiI18nKey } from "../../generated/i18n/common.ts";
 import {
@@ -20,6 +21,7 @@ import type {
   SystemHealthGatewayPayload,
   SystemHealthPayload,
 } from "../../generated/ws_types.ts";
+import { loadDisclosureOpen, saveDisclosureOpen } from "../../shared/disclosure_state.ts";
 import { cleanEntityId, formatDashSep, formatInteger, ownGet } from "../../shared/format.ts";
 import { WS_COMMANDS } from "../../shared/ws_commands.ts";
 import { MV_DIALOG_STYLES } from "../../styles/card_patterns.ts";
@@ -49,6 +51,7 @@ import {
   renderPostLoadErrorBanner,
 } from "../chrome.ts";
 import { cardMeta } from "../meta.ts";
+import { PopoutPositionController } from "../popout_position.ts";
 import {
   buildEntityWatchKey,
   type ChipTone,
@@ -106,6 +109,9 @@ export interface SystemHealthCardConfig {
 }
 
 const _CLOCK_TICK_MS = 10_000;
+const _CUMULATIVE_DISCLOSURE_ID = "system_health:cumulative";
+const _GATEWAY_MGMT_DISCLOSURE_ID = "system_health:gateway_mgmt";
+const _SELFTEST_DISCLOSURE_ID = "system_health:selftest";
 const _RELOAD_HOLDOVER_MS = 10_000;
 const _SUPPORT_SPONSORS_URL = "https://github.com/sponsors/manndreas";
 const _SUPPORT_KOFI_URL = "https://ko-fi.com/manndreas";
@@ -250,6 +256,8 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
 
   private readonly _clock: IntervalController;
   private readonly _resetConfirm: ConfirmActionController<"reset_counters">;
+  private readonly _outsidePointer: OutsidePointerController;
+  private readonly _popoutPosition: PopoutPositionController;
   private readonly _toggledUnits = new Set<string>();
   private _cumulativeUserToggled = false;
   private _lastDefaultExpandDiag: boolean | undefined;
@@ -304,10 +312,25 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
         this._resetError = null;
       },
     });
+    this._outsidePointer = new OutsidePointerController(this);
+    this._popoutPosition = new PopoutPositionController(this);
   }
 
   public override connectedCallback(): void {
     super.connectedCallback();
+    const savedCumulative = loadDisclosureOpen(_CUMULATIVE_DISCLOSURE_ID, this);
+    if (savedCumulative !== null) {
+      this._cumulativeUserToggled = true;
+      this._cumulativeExpanded = savedCumulative;
+    }
+    const savedGatewayMgmt = loadDisclosureOpen(_GATEWAY_MGMT_DISCLOSURE_ID, this);
+    if (savedGatewayMgmt !== null) {
+      this._gatewayMgmtExpanded = savedGatewayMgmt;
+    }
+    const savedSelfTest = loadDisclosureOpen(_SELFTEST_DISCLOSURE_ID, this);
+    if (savedSelfTest !== null) {
+      this._selfTestExpanded = savedSelfTest;
+    }
     this._clock.ensure(this._refreshClock, _CLOCK_TICK_MS, {
       pauseWhenHidden: true,
       onVisible: this._refreshClock,
@@ -316,6 +339,8 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
   }
 
   public override disconnectedCallback(): void {
+    this._outsidePointer.stop();
+    this._popoutPosition.stop();
     super.disconnectedCallback();
     this._resetTransientResetState();
     this._resetTransientSelfTestState(false);
@@ -326,6 +351,20 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
 
   protected override updated(changed: Map<PropertyKey, unknown>): void {
     super.updated(changed);
+    this._outsidePointer.sync(
+      this._resetConfirm.isOpen && !this._resetting,
+      () => this._resetConfirm.close(false),
+      (path) => {
+        const anchor = this.shadowRoot?.querySelector('.sh-confirm-anchor[data-menu="reset"]');
+        return Boolean(anchor && path.includes(anchor));
+      },
+    );
+    this._popoutPosition.sync(this._resetConfirm.isOpen, () => [
+      {
+        panel: this.shadowRoot?.querySelector<HTMLElement>(".sh-reset-confirm-popout"),
+        preferredPlacement: "above",
+      },
+    ]);
     if (changed.has("_gatewayConfirmModal")) {
       const dialog = this.shadowRoot?.querySelector<HTMLDialogElement>("dialog.sh-confirm-dialog");
       if (dialog) {
@@ -738,6 +777,7 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
   private _toggleGatewayMgmt(): void {
     const next = !this._gatewayMgmtExpanded;
     this._gatewayMgmtExpanded = next;
+    saveDisclosureOpen(_GATEWAY_MGMT_DISCLOSURE_ID, next, this);
     if (isPairingResumable(this._widget.data?.pairing)) {
       this._pairingUserCollapsedWhileRunning = !next;
     }
@@ -913,6 +953,7 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
   private _toggleSelfTest(): void {
     const next = !this._selfTestExpanded;
     this._selfTestExpanded = next;
+    saveDisclosureOpen(_SELFTEST_DISCLOSURE_ID, next, this);
     if (this._widget.data?.self_test?.status === "running") {
       this._selfTestUserCollapsedWhileRunning = !next;
     }
@@ -1066,51 +1107,56 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
 
   private _renderResetControl(resetEntity: string | null): TemplateResult | typeof nothing {
     if (!resetEntity) return nothing;
-    if (this._resetConfirm.is("reset_counters")) {
-      return html`
-        <div
-          id="sh-reset-confirm-bar"
-          class="mv-confirm-bar is-warn"
-          role="region"
-          aria-label=${this._t("reset_counters_btn")}
-          aria-describedby="sh-reset-confirm-prompt"
-          @keydown=${this._resetConfirm.handleKeydown}
-        >
-          <span id="sh-reset-confirm-prompt">${this._t("reset_confirm_prompt")}</span>
-          <div class="mv-confirm-actions">
-            <button
-              type="button"
-              class="mv-btn-secondary sh-confirm-cancel"
-              ?disabled=${this._resetting}
-              @click=${() => this._cancelResetConfirm()}
-            >
-              ${this._common("cancel")}
-            </button>
-            <button
-              type="button"
-              class="mv-btn-secondary is-danger sh-confirm-submit"
-              ?disabled=${this._resetting}
-              aria-busy=${this._resetting ? "true" : nothing}
-              @click=${() => void this._confirmResetCounters(resetEntity)}
-            >
-              ${this._t("reset_confirm_btn")}
-            </button>
-          </div>
-        </div>
-      `;
-    }
+    const isConfirming = this._resetConfirm.is("reset_counters");
     return html`
-      <div>
+      <div class="sh-confirm-anchor" data-menu="reset">
         <button
           type="button"
-          class="mv-btn-secondary sh-reset-trigger"
+          class="mv-btn-secondary sh-reset-trigger ${isConfirming ? "is-active" : ""}"
+          aria-expanded=${isConfirming ? "true" : "false"}
+          aria-controls=${isConfirming ? "sh-reset-confirm-bar" : nothing}
           ?disabled=${this._resetting}
           aria-busy=${this._resetting ? "true" : nothing}
-          @click=${() => this._openResetConfirm()}
+          @click=${() => (isConfirming ? this._cancelResetConfirm() : this._openResetConfirm())}
         >
           <ha-icon icon="mdi:restart" aria-hidden="true"></ha-icon>
           <span>${this._t("reset_counters_btn")}</span>
         </button>
+        ${
+          isConfirming
+            ? html`
+                <div
+                  id="sh-reset-confirm-bar"
+                  class="mv-confirm-bar is-warn sh-reset-confirm-popout"
+                  role="region"
+                  aria-label=${this._t("reset_counters_btn")}
+                  aria-describedby="sh-reset-confirm-prompt"
+                  @keydown=${this._resetConfirm.handleKeydown}
+                >
+                  <span id="sh-reset-confirm-prompt">${this._t("reset_confirm_prompt")}</span>
+                  <div class="mv-confirm-actions">
+                    <button
+                      type="button"
+                      class="mv-btn-secondary sh-confirm-cancel"
+                      ?disabled=${this._resetting}
+                      @click=${() => this._cancelResetConfirm()}
+                    >
+                      ${this._common("cancel")}
+                    </button>
+                    <button
+                      type="button"
+                      class="mv-btn-secondary is-danger sh-confirm-submit"
+                      ?disabled=${this._resetting}
+                      aria-busy=${this._resetting ? "true" : nothing}
+                      @click=${() => void this._confirmResetCounters(resetEntity)}
+                    >
+                      ${this._t("reset_confirm_btn")}
+                    </button>
+                  </div>
+                </div>
+              `
+            : nothing
+        }
       </div>
     `;
   }
@@ -1145,6 +1191,7 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
           @click=${() => {
             this._cumulativeUserToggled = true;
             this._cumulativeExpanded = !this._cumulativeExpanded;
+            saveDisclosureOpen(_CUMULATIVE_DISCLOSURE_ID, this._cumulativeExpanded, this);
             if (!this._cumulativeExpanded) {
               this._resetConfirm.close(false);
               this._resetError = null;

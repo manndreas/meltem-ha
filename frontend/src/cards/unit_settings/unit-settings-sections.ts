@@ -77,13 +77,13 @@ interface StepperRenderOptions {
 
 const _SUPPLY_SLIDER_OPTS: SliderRenderOptions = {
   tone: "supply",
-  icon: "mdi:arrow-right-circle-outline",
+  icon: "mdi:home-import-outline",
   iconToneClass: "us-tone-supply",
 };
 
 const _EXTRACT_SLIDER_OPTS: SliderRenderOptions = {
   tone: "extract",
-  icon: "mdi:arrow-left-circle-outline",
+  icon: "mdi:home-export-outline",
   iconToneClass: "us-tone-extract",
 };
 
@@ -590,24 +590,6 @@ function _renderKeypadBody(
         : nothing
     }
     ${
-      hasIntensive
-        ? html`
-            <div class="us-block">
-              <div class="us-block-head">
-                <span class="us-block-title">
-                  <ha-icon class="us-tone-intensive" icon="mdi:lightning-bolt" aria-hidden="true"></ha-icon>
-                  <span>${view.t("subgroup_intensive")}</span>
-                </span>
-              </div>
-              <div class="us-grid-2">
-                ${_optSlider(view, ctx, "intensive_airflow", { tone: "intensive" })}
-                ${_optStepper(view, ctx, "intensive_duration", { quickChips: [15, 30, 60] })}
-              </div>
-            </div>
-          `
-        : nothing
-    }
-    ${
       hasKey4
         ? html`
             <div class="us-block">
@@ -617,6 +599,24 @@ function _renderKeypadBody(
               <div class="us-grid-2">
                 ${_optSlider(view, ctx, "keypad_key4_supply_airflow", _SUPPLY_SLIDER_OPTS)}
                 ${_optSlider(view, ctx, "keypad_key4_extract_airflow", _EXTRACT_SLIDER_OPTS)}
+              </div>
+            </div>
+          `
+        : nothing
+    }
+    ${
+      hasIntensive
+        ? html`
+            <div class="us-block">
+              <div class="us-block-head">
+                <span class="us-block-title">
+                  <ha-icon class="us-tone-intensive" icon="mdi:lightning-bolt" aria-hidden="true"></ha-icon>
+                  <span>${view.t(hasKey4 ? "subgroup_intensive_key5" : "subgroup_intensive")}</span>
+                </span>
+              </div>
+              <div class="us-grid-2">
+                ${_optSlider(view, ctx, "intensive_airflow", { tone: "intensive" })}
+                ${_optStepper(view, ctx, "intensive_duration", { quickChips: [15, 30, 60] })}
               </div>
             </div>
           `
@@ -753,7 +753,7 @@ function _renderCrossAirBody(
       <div class="us-split-cols">
         <div class="us-split-col">
           <span class="us-block-title">
-            <ha-icon class="us-tone-supply" icon="mdi:arrow-right-circle-outline" aria-hidden="true"></ha-icon>
+            <ha-icon class="us-tone-supply" icon="mdi:home-import-outline" aria-hidden="true"></ha-icon>
             <span>${view.t("subgroup_cross_air_supply")}</span>
           </span>
           ${_optSlider(view, ctx, "cross_air_supply_mode_supply_airflow", _SUPPLY_SLIDER_OPTS)}
@@ -761,7 +761,7 @@ function _renderCrossAirBody(
         </div>
         <div class="us-split-col">
           <span class="us-block-title">
-            <ha-icon class="us-tone-extract" icon="mdi:arrow-left-circle-outline" aria-hidden="true"></ha-icon>
+            <ha-icon class="us-tone-extract" icon="mdi:home-export-outline" aria-hidden="true"></ha-icon>
             <span>${view.t("subgroup_cross_air_extract")}</span>
           </span>
           ${_optSlider(view, ctx, "cross_air_extract_mode_supply_airflow", _SUPPLY_SLIDER_OPTS)}
@@ -1019,11 +1019,21 @@ function _renderExternalInputBody(
 ): TemplateResult {
   const { data, applied } = ctx;
   const enabledFields = data.external_input_settings.filter((f) => f.enabled);
+  const deviceUrl = canNavigateRoom(data.device_url, false) ? data.device_url.trim() : null;
+  if (!data.external_input_enabled || enabledFields.length === 0) {
+    return html`
+      <div class="us-block">
+        <div class="us-optin-box">
+          <span class="us-optin-text">${view.t("external_input_disabled_hint")}</span>
+          ${deviceUrl ? _renderDeviceLink(deviceUrl, view.t) : nothing}
+        </div>
+      </div>
+    `;
+  }
   const hasDisabledSome = enabledFields.length < data.external_input_settings.length;
   const allWaiting =
     view.effectiveAvailable &&
     enabledFields.every((f) => effectiveSettingValue(f, {}, applied) === null);
-  const deviceUrl = canNavigateRoom(data.device_url, false) ? data.device_url.trim() : null;
   const enabledKeys = new Set(enabledFields.map((f) => f.key));
 
   return html`
@@ -1161,6 +1171,14 @@ export function renderUnitSettingsSection(
       }
     </div>
   `;
+}
+
+export function renderUnitSettingsSectionBody(
+  sectionId: UnitSettingsSectionId,
+  ctx: UnitSettingsRenderCtx,
+  view: UnitSettingsSectionsView,
+): TemplateResult {
+  return _renderSectionBody(view, sectionId, ctx);
 }
 
 export function renderDisabledExternalFootnote(

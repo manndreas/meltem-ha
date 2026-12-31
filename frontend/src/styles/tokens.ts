@@ -137,7 +137,7 @@ export const MV_TOKENS = css`
     --mv-outdoor-color: #26a69a;
     --mv-exhaust-color: #78909c;
     --mv-recovery-color: var(--success-color, #10b981);
-    --mv-intensive-color: #ef6c00;
+    --mv-intensive-color: #e64a19;
     --mv-co2-color: #8b5cf6;
     --mv-voc-color: #db2777;
 
@@ -148,7 +148,7 @@ export const MV_TOKENS = css`
     --mv-tint-error: color-mix(in srgb, var(--error-color, #e53935) 14%, var(--mv-surface-card));
     --mv-tint-intensive: color-mix(
       in srgb,
-      var(--mv-intensive-color, #ef6c00) 14%,
+      var(--mv-intensive-color, #e64a19) 14%,
       var(--mv-surface-card)
     );
 
@@ -165,7 +165,7 @@ export const MV_TOKENS = css`
     );
     --mv-intensive-accent: color-mix(
       in srgb,
-      var(--mv-intensive-color, #ef6c00) 76%,
+      var(--mv-intensive-color, #e64a19) 76%,
       var(--primary-text-color, #212121)
     );
     --mv-outdoor-accent: color-mix(
@@ -198,7 +198,7 @@ export const MV_TOKENS = css`
     --mv-slider-fill-balanced: color-mix(in srgb, var(--primary-color, #03a9f4) 81%, #000);
     --mv-slider-fill-supply: color-mix(in srgb, var(--mv-supply-color, #0288d1) 84%, #000);
     --mv-slider-fill-extract: color-mix(in srgb, var(--mv-extract-color, #f57c00) 82%, #000);
-    --mv-slider-fill-intensive: color-mix(in srgb, var(--mv-intensive-color, #ef6c00) 84%, #000);
+    --mv-slider-fill-intensive: var(--mv-intensive-color, #e64a19);
 
     /* Shared motion durations & easing curves */
     --mv-dur-fast: 120ms;
@@ -401,6 +401,15 @@ export const MV_CARD_CHROME_STYLES = css`
     padding: var(--mv-card-pad, 16px);
     color: var(--primary-text-color, #212121);
     background: var(--mv-surface-card);
+  }
+
+  :host([data-mv-embedded]) ha-card {
+    padding: 0;
+    background: transparent;
+    border: none;
+    box-shadow: none;
+    --ha-card-border-width: 0px;
+    --ha-card-box-shadow: none;
   }
 
   .mv-live-region.is-empty {
@@ -1588,7 +1597,7 @@ export const MV_CHIP_STYLES = css`
   }
 
   .mv-chip.has-tip.is-interactive.is-intensive:hover:not(:has(.mv-chip-main:disabled)) {
-    background: color-mix(in srgb, var(--mv-intensive-color, #ef6c00) 22%, var(--mv-surface-card));
+    background: color-mix(in srgb, var(--mv-intensive-color, #e64a19) 22%, var(--mv-surface-card));
   }
 
   @supports (text-box: trim-both cap alphabetic) {

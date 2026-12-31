@@ -41,6 +41,8 @@ from homeassistant.helpers.event import (
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
 from ..const import (
+    CONF_ROOM_ORDER,
+    CONF_ROOM_SORT_MODE,
     DEFAULT_SCAN_SLAVE_END,
     DEFAULT_SCAN_SLAVE_START,
     DOMAIN,
@@ -92,7 +94,7 @@ from ..models import (
 from ..new_units import NewUnitIssue
 from ..polling import AIRFLOW_REFRESH_PLAN, PollJob, PollScheduler
 from ..self_test import SelfTestRunner
-from ..units import resolve_unit_display_name
+from ..units import parse_room_order, resolve_unit_display_name, sort_rooms
 from ..ventilation_concept import (
     UnderVentilationTracker,
     VentilationConceptConfig,
@@ -513,6 +515,14 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
         """Return the bound external surface temperature in °C for ``room_key``, if valid."""
         return _building_physics.room_surface_temperature(self, room_key)
 
+    def external_outdoor_temperature_entity(self) -> str | None:
+        """Return the optional configured external outdoor temperature sensor entity ID."""
+        return _building_physics.external_outdoor_temperature_entity(self)
+
+    def external_outdoor_temperature(self) -> float | None:
+        """Return the live external outdoor temperature in °C when configured and valid."""
+        return _building_physics.external_outdoor_temperature(self)
+
     def _whole_home_airflow_totals(self) -> tuple[int | None, int | None, bool]:
         return _building_physics.whole_home_airflow_totals(self)
 
@@ -647,6 +657,17 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
     def unit_display_name(self, room: RoomConfig) -> str:
         """Return the name the user sees for a unit's device, disambiguated by HA area."""
         return resolve_unit_display_name(self.hass, self._entry_id, self.rooms, room)
+
+    def ordered_rooms(self) -> list[RoomConfig]:
+        """Return configured rooms in the user's configured UI display order."""
+        options = self._entry.options
+        return sort_rooms(
+            self.hass,
+            self._entry_id,
+            self.rooms,
+            sort_mode=options.get(CONF_ROOM_SORT_MODE),
+            custom_order=parse_room_order(options.get(CONF_ROOM_ORDER)),
+        )
 
     def airflow_linked(self, room_key: str) -> bool:
         """Return whether directional fan controls write balanced airflow."""
@@ -1171,9 +1192,20 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
         """Copy weekly schedule from one room to target rooms safely."""
         return await self._device_config.async_copy_schedule(source_room_key, target_room_keys)
 
-    def _reschedule_readback_job(self, room_key: str, refresh_plan: RefreshPlan) -> None:
-        """Run a skipped readback's poll job once the unit's read pause ends."""
-        if self._scheduler.reschedule_readback_job(room_key, refresh_plan):
+    def _reschedule_readback_job(
+        self,
+        room_key: str,
+        refresh_plan: RefreshPlan,
+        *,
+        delay: float | None = None,
+    ) -> None:
+        """Run a skipped or grace-deferred readback's poll job earlier."""
+        moved = (
+            self._scheduler.reschedule_readback_job(room_key, refresh_plan)
+            if delay is None
+            else self._scheduler.reschedule_readback_job(room_key, refresh_plan, delay=delay)
+        )
+        if moved:
             self._schedule_next_tick()
 
     def update_request_rate(self, max_requests_per_second: float) -> None:

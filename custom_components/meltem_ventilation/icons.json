@@ -388,7 +388,7 @@
       "service": "mdi:sync"
     },
     "sync_gateway_time_settings": {
-      "service": "mdi:clock-sync-outline"
+      "service": "mdi:update"
     }
   },
   "triggers": {

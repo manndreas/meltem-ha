@@ -17,6 +17,7 @@
                 }),
                 'kpi_mode': 'air_quality',
                 'layout': 'full',
+                'settings_path': 'settings',
                 'show_header': True,
                 'type': 'custom:meltem-room-card',
                 'unit': 'slave_2',
@@ -59,37 +60,6 @@
             'column_span': 2,
             'type': 'grid',
           }),
-          dict({
-            'cards': list([
-              dict({
-                'grid_options': dict({
-                  'columns': 'full',
-                  'rows': 'auto',
-                }),
-                'show_header': True,
-                'show_profile_badge': False,
-                'show_unit_badge': False,
-                'type': 'custom:meltem-unit-settings-card',
-                'unit': 'slave_2',
-              }),
-            ]),
-            'type': 'grid',
-          }),
-          dict({
-            'cards': list([
-              dict({
-                'grid_options': dict({
-                  'columns': 'full',
-                  'rows': 'auto',
-                }),
-                'show_header': True,
-                'show_unit_badge': False,
-                'type': 'custom:meltem-schedule-card',
-                'unit': 'slave_2',
-              }),
-            ]),
-            'type': 'grid',
-          }),
         ]),
         'show_icon_and_title': True,
         'title': 'Overview',
@@ -116,7 +86,6 @@
           dict({
             'cards': list([
               dict({
-                'device_config_path': 'device-config',
                 'grid_options': dict({
                   'columns': 'full',
                   'rows': 'auto',
@@ -155,10 +124,9 @@
         'type': 'sections',
       }),
       dict({
-        'back_path': 'maintenance',
-        'icon': 'mdi:tune-variant',
+        'icon': 'mdi:cog-outline',
         'max_columns': 2,
-        'path': 'device-config',
+        'path': 'settings',
         'sections': list([
           dict({
             'cards': list([
@@ -167,46 +135,17 @@
                   'columns': 'full',
                   'rows': 'auto',
                 }),
+                'layout': 'workspace',
                 'show_header': True,
-                'type': 'custom:meltem-device-config-hub-card',
+                'type': 'custom:meltem-integration-settings-card',
               }),
             ]),
             'column_span': 2,
             'type': 'grid',
           }),
-          dict({
-            'cards': list([
-              dict({
-                'grid_options': dict({
-                  'columns': 'full',
-                  'rows': 'auto',
-                }),
-                'show_header': True,
-                'sync_selected_unit': True,
-                'type': 'custom:meltem-unit-settings-card',
-                'unit': 'slave_2',
-              }),
-            ]),
-            'type': 'grid',
-          }),
-          dict({
-            'cards': list([
-              dict({
-                'grid_options': dict({
-                  'columns': 'full',
-                  'rows': 'auto',
-                }),
-                'show_header': True,
-                'sync_selected_unit': True,
-                'type': 'custom:meltem-schedule-card',
-                'unit': 'slave_2',
-              }),
-            ]),
-            'type': 'grid',
-          }),
         ]),
-        'subview': True,
-        'title': 'Device settings & schedules',
+        'show_icon_and_title': True,
+        'title': 'Settings',
         'type': 'sections',
       }),
     ]),
@@ -219,6 +158,7 @@
         'configured': False,
         'insulation_level': 'high',
         'living_area_m2': None,
+        'outdoor_sensor_configured': False,
         'planner_targets_m3h': dict({
           'intensive': None,
           'moisture_protection': None,
@@ -633,6 +573,7 @@
       }),
     }),
     'entry': dict({
+      'custom_room_order_count': 0,
       'data': dict({
         'port': '**REDACTED**',
       }),
@@ -640,6 +581,7 @@
       'minor_version': 2,
       'options': dict({
       }),
+      'room_sort_mode': 'floor_and_name',
       'state': 'ConfigEntryState.LOADED',
       'title': 'Meltem Gateway M-WRG-GW',
       'units': list([

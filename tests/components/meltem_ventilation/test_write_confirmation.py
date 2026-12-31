@@ -34,10 +34,12 @@ from custom_components.meltem_ventilation.write_confirmation import (
     EXTERNAL_INPUT_WRITE_PREFIX,
     WriteConfirmations,
     _checked_confirmation,
-    _readback_value,
     confirmation_status,
     is_recent,
     write_group,
+)
+from custom_components.meltem_ventilation.write_confirmation import (
+    readback_value as _readback_value,
 )
 
 _ROOM = RoomConfig(key="unit_1", name="Unit 1", profile="ii_fc", slave=2)

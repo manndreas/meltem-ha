@@ -300,7 +300,8 @@ export const CLIMATE_CHART_STYLES = css`
 
   .mc-ranges .mv-seg-btn,
   .mc-hum-mode .mv-seg-btn,
-  .mc-temp-mode .mv-seg-btn {
+  .mc-temp-mode .mv-seg-btn,
+  .mc-airflow-mode .mv-seg-btn {
     min-width: 40px;
     padding-inline: 10px;
   }
@@ -855,6 +856,57 @@ export const CLIMATE_CHART_STYLES = css`
     flex-shrink: 0;
   }
 
+  .mc-status-band {
+    pointer-events: none;
+    shape-rendering: crispEdges;
+  }
+
+  .mc-swatch-status {
+    box-sizing: border-box;
+    width: 14px;
+    height: 5px;
+    border-radius: 2px;
+    flex-shrink: 0;
+  }
+
+  .mc-swatch-status.is-intensive {
+    background: var(--mv-intensive-accent, #e64a19);
+  }
+
+  .mc-swatch-status.is-frost {
+    background: var(--mv-supply-accent, #0288d1);
+  }
+
+  .mc-swatch-status.is-cross-vent {
+    background: var(--mv-outdoor-accent, #26a69a);
+  }
+
+  .mc-din-badge {
+    position: absolute;
+    inset-inline-end: 6px;
+    transform: translateY(-50%);
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: color-mix(in srgb, var(--card-background-color, #fff) 92%, transparent);
+    border: 1px solid var(--mv-warn-accent);
+    font-size: var(--mv-font-xs);
+    font-weight: 600;
+    line-height: 1.15;
+    color: var(--primary-text-color, #212121);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    pointer-events: none;
+    z-index: 2;
+  }
+
+  .mc-din-badge.is-fl {
+    border-color: var(--mv-warn-accent);
+  }
+
+  .mc-din-badge.is-nl {
+    border-color: var(--mv-recovery-accent);
+  }
+
   .mc-empty-plot {
     min-height: calc(var(--mc-plot-height) + 46px);
     display: flex;
@@ -987,6 +1039,23 @@ export const CLIMATE_CHART_STYLES = css`
     }
   }
 
+  @container (max-width: 480px) {
+    .mc-meta-summary {
+      justify-content: flex-start;
+    }
+    .mc-summary-row {
+      min-height: 46px;
+      align-content: flex-start;
+    }
+  }
+
+  @container (max-width: 420px) {
+    .mc-ranges .mv-seg-btn {
+      min-width: 30px;
+      padding-inline: 6px;
+    }
+  }
+
   @container (max-width: 1120px) {
     .mc-legend.is-dense-legend {
       min-height: 67px;
@@ -1048,6 +1117,8 @@ export const CLIMATE_CHART_STYLES = css`
     .mc-tooltip,
     .mc-midnight-lbl,
     .mc-threshold-badge,
+    .mc-din-badge,
+    .mc-swatch-status,
     .mc-empty-plot {
       border: 1px solid CanvasText;
     }

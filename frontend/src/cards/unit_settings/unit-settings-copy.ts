@@ -27,6 +27,7 @@ function _copyGroupTitleKey(groupId: string, data: UnitSettingsPayload): UnitSet
 }
 
 export interface UnitSettingsCopyPanelOptions {
+  readonly panelId: string;
   readonly data: UnitSettingsPayload;
   readonly copyOpen: boolean;
   readonly copying: boolean;
@@ -74,16 +75,18 @@ export function renderUnitSettingsCopyPanel(
     (groupOpts.length === 0 || groupOpts.some((opt) => copyGroupIds.has(opt.id)));
 
   return html`
-    <div class="us-copy-panel" role="region" aria-label=${t("copy_panel_title")}>
+    <div id=${opts.panelId} class="us-copy-panel" role="region" aria-label=${t("copy_panel_title")}>
       <div class="us-copy-head">
         <span class="us-copy-title">${t("copy_panel_title")}</span>
         <button
           type="button"
-          class="mv-chip us-copy-chip"
+          class="mv-icon-btn us-copy-close"
+          aria-label=${common("close")}
+          title=${common("close")}
           ?disabled=${copying}
           @click=${opts.onClose}
         >
-          ${common("close")}
+          <ha-icon icon="mdi:close" aria-hidden="true"></ha-icon>
         </button>
       </div>
 

@@ -237,47 +237,67 @@ describe("<meltem-room-card> modes, power, KPIs & drill-down", () => {
   it("supports equal-width quick modes, intensive override, header mode dropdown with keyboard/outside-click, and plain neutral mode chip", async () => {
     const { card, push, callService } = await mountSubscribedRoomCard();
 
-    // Quick mode grid includes Low, Medium, High, and Intensive with synced two-line sub-labels.
+    // Unified toolbar renders the combined Mode/Preset dropdown + single-line Intensive button.
     expect(shadowOf(card).querySelector(".mv-sensor-row")).toBeNull();
-    const controlButtons = Array.from(
-      shadowOf(card).querySelectorAll<HTMLButtonElement>(".mv-controls-row .mv-preset-btn"),
+    expect(shadowOf(card).querySelector(".mv-room-header-end .mv-mode-trigger")).toBeNull();
+    expect(shadowOf(card).querySelector(".mv-room-header-end .mv-schedule-chip")).toBeNull();
+
+    const modeTrigger = queryButton(card, ".mv-room-toolbar .mv-mode-trigger");
+    expect(modeTrigger.getAttribute("aria-haspopup")).toBe("menu");
+    expect(modeTrigger.getAttribute("aria-expanded")).toBe("false");
+    expect(modeTrigger.hasAttribute("aria-label")).toBe(false);
+    expect(modeTrigger.classList.contains("is-active")).toBe(true);
+    expect(modeTrigger.textContent).toContain("Medium");
+    expect(modeTrigger.querySelector(".mv-mode-trigger-meta")?.textContent?.trim()).toBe(
+      "· 30\u00a0m³/h",
     );
-    expect(
-      controlButtons.map((b) => b.querySelector(".mv-preset-label")?.textContent?.trim()),
-    ).toEqual(["Low", "Medium", "High", "Intensive"]);
-    expect(
-      controlButtons.map((b) => b.querySelector(".mv-preset-sub")?.textContent?.trim()),
-    ).toEqual(["10\u00a0m³/h", "30\u00a0m³/h", "60\u00a0m³/h", "100 · 15m"]);
-    expect(controlButtons.map((b) => b.textContent?.replace(/\s+/g, " ").trim())).toEqual([
+
+    const intensiveBtn = queryButton(card, ".mv-room-toolbar .mv-intensive-btn");
+    expect(intensiveBtn.textContent?.trim()).toBe("Intensive");
+    expect(intensiveBtn.getAttribute("title")).toContain("100 · 15m");
+
+    // Open unified dropdown: Quick modes section + divider + Operating mode section + divider + Weekly schedule.
+    modeTrigger.click();
+    await card.updateComplete;
+    expect(modeTrigger.getAttribute("aria-expanded")).toBe("true");
+    expect(shadowOf(card).querySelectorAll(".mv-mode-menu .mv-room-menu-heading")).toHaveLength(2);
+    expect(shadowOf(card).querySelectorAll(".mv-mode-menu hr.mv-menu-divider")).toHaveLength(2);
+    const openItems = Array.from(
+      shadowOf(card).querySelectorAll<HTMLButtonElement>(".mv-mode-menu .mv-menu-item"),
+    );
+    expect(openItems.map((el) => el.textContent?.replace(/\s+/g, " ").trim())).toEqual([
       "Low 10 m³/h",
       "Medium 30 m³/h",
       "High 60 m³/h",
-      "Intensive 100 · 15m",
+      "Manual",
+      "Humidity",
+      "CO₂",
+      "Auto",
+      "Interval",
+      "Temp. program",
+      "Night ventilation",
+      "Weekly schedule Off",
     ]);
-    expect(controlButtons.every((b) => b.classList.contains("is-two-line"))).toBe(true);
-    expect(queryRequired(card, ".mv-controls-row").classList.contains("has-grid-wrap")).toBe(true);
+    expect(openItems[1].getAttribute("aria-checked")).toBe("true");
+    expect(openItems[3].getAttribute("aria-checked")).toBe("false");
 
-    const findPresetButton = (label: string): HTMLButtonElement => {
-      const btn = Array.from(
-        shadowOf(card).querySelectorAll<HTMLButtonElement>(".mv-controls-row .mv-preset-btn"),
-      ).find((b) => b.querySelector(".mv-preset-label")?.textContent?.trim() === label);
-      if (!btn) throw new Error(`Expected preset button "${label}"`);
-      return btn;
-    };
+    // Clicking already-active manual preset is a no-op (zero extra Modbus writes) and closes menu.
+    const beforeNoOpCalls = callService.mock.calls.length;
+    openItems[1].click();
+    await settle(card);
+    expect(callService.mock.calls.length).toBe(beforeNoOpCalls);
+    expect(shadowOf(card).querySelector(".mv-mode-menu")).toBeNull();
 
-    findPresetButton("High").click();
+    // Selecting High quick mode triggers select.select_option and closes menu.
+    modeTrigger.click();
+    await card.updateComplete;
+    queryButtonByText(card, ".mv-mode-menu .mv-menu-item", "High").click();
     await settle(card);
     expect(callService).toHaveBeenCalledWith("select", "select_option", {
       entity_id: "select.living_preset",
       option: "high",
     });
     expect(document.getElementById("mv-fallback-toast")?.textContent).toBe("Quick mode sent");
-
-    // Clicking already-active manual preset is a no-op (zero extra Modbus writes).
-    const beforeNoOpCalls = callService.mock.calls.length;
-    findPresetButton("Medium").click();
-    await settle(card);
-    expect(callService.mock.calls.length).toBe(beforeNoOpCalls);
 
     // Intensive ON, active suppression of preset highlight, and Intensive OFF.
     queryButton(card, ".mv-intensive-btn").click();
@@ -297,15 +317,17 @@ describe("<meltem-room-card> modes, power, KPIs & drill-down", () => {
       }),
     );
     await card.updateComplete;
-    expect(
-      shadowOf(card).querySelectorAll(
-        ".mv-controls-row .mv-preset-btn:not(.mv-intensive-btn).is-active",
-      ),
-    ).toHaveLength(0);
-    expect(findPresetButton("Medium").getAttribute("title")).toBe("Applies after override");
     expect(queryRequired(card, ".mv-room-icon-badge").classList.contains("is-intensive")).toBe(
       true,
     );
+    expect(queryRequired(card, ".mv-hero-label").textContent?.trim()).toBe("Airflow · Intensive");
+    modeTrigger.click();
+    await card.updateComplete;
+    const queuedMedium = queryButtonByText(card, ".mv-mode-menu .mv-menu-item", "Medium");
+    expect(queuedMedium.getAttribute("aria-checked")).toBe("false");
+    expect(queuedMedium.getAttribute("title")).toBe("Applies after override");
+    modeTrigger.click();
+    await card.updateComplete;
 
     queryButton(card, ".mv-intensive-btn").click();
     await settle(card);
@@ -314,7 +336,7 @@ describe("<meltem-room-card> modes, power, KPIs & drill-down", () => {
     });
     expect(document.getElementById("mv-fallback-toast")?.textContent).toBe("Intensive stop sent");
 
-    // Non-intensive external override disables intensive button and annotates preserved base preset.
+    // Non-intensive external override disables intensive button, shows warn trigger, and annotates queued preset.
     push(
       makeRoomPayload({
         operation_mode: "manual",
@@ -327,40 +349,26 @@ describe("<meltem-room-card> modes, power, KPIs & drill-down", () => {
     const extIntensiveBtn = queryButton(card, ".mv-intensive-btn");
     expect(extIntensiveBtn.disabled).toBe(true);
     expect(extIntensiveBtn.getAttribute("title")).toContain("external override");
-    expect(findPresetButton("Low").getAttribute("title")).toBe("Applies after override");
     expect(queryButton(card, ".mv-mode-trigger").textContent).toContain("External override");
-
-    // Header mode dropdown on sensor-capable unit: opens on click, lists Manual + sensor modes
-    // + divider + app programs, selects CO₂, ignores clicking already-active CO₂, and returns to Manual.
-    push(makeRoomPayload({ operation_mode: "manual", intensive_active: false }));
+    expect(queryButton(card, ".mv-mode-trigger").classList.contains("is-warn")).toBe(true);
+    queryButton(card, ".mv-mode-trigger").click();
     await card.updateComplete;
-    const modeTrigger = queryButton(card, ".mv-mode-trigger");
-    expect(modeTrigger.getAttribute("aria-haspopup")).toBe("menu");
-    expect(modeTrigger.getAttribute("aria-expanded")).toBe("false");
-    expect(modeTrigger.hasAttribute("aria-label")).toBe(false);
-    expect(modeTrigger.textContent).toContain("Manual");
+    expect(
+      queryButtonByText(card, ".mv-mode-menu .mv-menu-item", "Low").getAttribute("title"),
+    ).toBe("Applies after override");
+    queryButton(card, ".mv-mode-trigger").click();
+    await card.updateComplete;
 
+    // Selecting Manual (when custom airflow), CO₂, ignoring already-active CO₂, and returning to Manual.
+    push(makeRoomPayload({ operation_mode: "manual", preset_mode: null, intensive_active: false }));
+    await card.updateComplete;
+    expect(modeTrigger.textContent).toContain("Manual");
     modeTrigger.click();
     await card.updateComplete;
-    expect(modeTrigger.getAttribute("aria-expanded")).toBe("true");
-    expect(shadowOf(card).querySelectorAll(".mv-mode-menu hr.mv-menu-divider")).toHaveLength(1);
-    const menuItems = Array.from(
-      shadowOf(card).querySelectorAll<HTMLButtonElement>(".mv-mode-menu .mv-menu-item"),
-    );
-    expect(menuItems.map((el) => el.textContent?.trim())).toEqual([
-      "Manual",
-      "Humidity",
-      "CO₂",
-      "Auto",
-      "Interval",
-      "Temp. program",
-      "Night ventilation",
-    ]);
-    expect(menuItems[0].getAttribute("aria-checked")).toBe("true");
-
-    // Clicking already-active Manual is a no-op and closes the menu.
+    const manualItem = queryButtonByText(card, ".mv-mode-menu .mv-menu-item", "Manual");
+    expect(manualItem.getAttribute("aria-checked")).toBe("true");
     const callsBeforeManualNoOp = callService.mock.calls.length;
-    menuItems[0].click();
+    manualItem.click();
     await settle(card);
     expect(callService.mock.calls.length).toBe(callsBeforeManualNoOp);
     expect(shadowOf(card).querySelector(".mv-mode-menu")).toBeNull();
@@ -419,7 +427,7 @@ describe("<meltem-room-card> modes, power, KPIs & drill-down", () => {
     expect(modeTrigger.getAttribute("aria-expanded")).toBe("false");
 
     // Escape directly on trigger while open also closes menu; clicking open trigger toggles closed;
-    // ArrowDown while open focuses first item and Tab closes without trapping focus.
+    // ArrowDown while open focuses first item.
     modeTrigger.click();
     await card.updateComplete;
     modeTrigger.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
@@ -437,23 +445,27 @@ describe("<meltem-room-card> modes, power, KPIs & drill-down", () => {
     await card.updateComplete;
     expect(modeTrigger.getAttribute("aria-expanded")).toBe("false");
 
-    // Unit without any selectable modes falls back to a clean neutral status chip (no dropdown trigger or chevron).
+    // Unit with presets only (no mode options or schedule) keeps quick-mode dropdown cleanly without empty sections.
     push(
       makeRoomPayload({
         operation_mode_options: [],
         sensor_control_options: [],
         operation_mode: "manual",
+        preset_mode: null,
         time_program_entity_id: null,
       }),
     );
     await card.updateComplete;
-    expect(shadowOf(card).querySelector(".mv-mode-trigger")).toBeNull();
-    expect(shadowOf(card).querySelector(".mv-mode-chevron")).toBeNull();
-    expect(shadowOf(card).querySelector(".mv-schedule-chip")).toBeNull();
-    expect(queryRequired(card, ".mv-room-header-end .mv-chip").textContent?.trim()).toBe("Manual");
+    expect(shadowOf(card).querySelector(".mv-room-header-end .mv-chip")).toBeNull();
+    const presetsOnlyTrigger = queryButton(card, ".mv-mode-trigger");
+    expect(presetsOnlyTrigger.textContent).toContain("Manual");
+    presetsOnlyTrigger.click();
+    await card.updateComplete;
+    expect(shadowOf(card).querySelectorAll(".mv-mode-menu hr.mv-menu-divider")).toHaveLength(0);
+    expect(shadowOf(card).querySelectorAll(".mv-mode-menu .mv-menu-item")).toHaveLength(3);
   });
 
-  it("supports app-program mode menu on plain units, exits active programs cleanly, renders unsynced single-line presets, and toggles the header weekly schedule chip", async () => {
+  it("supports app-program mode menu on plain units, exits active programs cleanly, renders unsynced presets, and toggles weekly schedule inside the unified dropdown", async () => {
     const { card, push, callService } = await mountSubscribedRoomCard({
       profile_label: "M-WRG-II",
       operation_mode: "manual",
@@ -470,31 +482,35 @@ describe("<meltem-room-card> modes, power, KPIs & drill-down", () => {
       time_program_write_status: null,
     });
 
-    // Unsynced preset airflows fall back cleanly to single-line pills.
-    const singleLineBtns = Array.from(
-      shadowOf(card).querySelectorAll<HTMLButtonElement>(".mv-controls-row .mv-preset-btn"),
-    );
-    expect(singleLineBtns.every((b) => !b.classList.contains("is-two-line"))).toBe(true);
-    expect(shadowOf(card).querySelectorAll(".mv-preset-sub")).toHaveLength(0);
-
-    // Plain unit exposes interactive Mode dropdown with Manual + Interval + Night ventilation (no divider).
+    // Unsynced preset airflows omit inline airflow meta cleanly, and inactive schedule shows no header/trigger indicator.
     const modeTrigger = queryButton(card, ".mv-mode-trigger");
+    expect(modeTrigger.querySelector(".mv-mode-trigger-meta")).toBeNull();
+    expect(modeTrigger.querySelector(".mv-mode-schedule-badge")).toBeNull();
+    expect(shadowOf(card).querySelector(".mv-schedule-chip")).toBeNull();
+
+    // Open unified menu: Quick modes + Operating modes + Weekly schedule checkbox separated by 2 dividers.
     modeTrigger.click();
     await card.updateComplete;
-    expect(shadowOf(card).querySelectorAll(".mv-mode-menu hr.mv-menu-divider")).toHaveLength(0);
+    expect(shadowOf(card).querySelectorAll(".mv-mode-menu hr.mv-menu-divider")).toHaveLength(2);
     const plainItems = Array.from(
       shadowOf(card).querySelectorAll<HTMLButtonElement>(".mv-mode-menu .mv-menu-item"),
     );
-    expect(plainItems.map((el) => el.textContent?.trim())).toEqual([
+    expect(plainItems.map((el) => el.textContent?.replace(/\s+/g, " ").trim())).toEqual([
+      "Low",
+      "Medium",
+      "High",
       "Manual",
       "Interval",
       "Night ventilation",
+      "Weekly schedule Off",
     ]);
-    expect(plainItems[0].getAttribute("aria-checked")).toBe("true");
-    expect(plainItems[1].getAttribute("aria-checked")).toBe("false");
+    expect(plainItems[1].getAttribute("aria-checked")).toBe("true");
+    expect(plainItems[4].getAttribute("aria-checked")).toBe("false");
+    expect(plainItems[6].getAttribute("role")).toBe("menuitemcheckbox");
+    expect(plainItems[6].getAttribute("aria-checked")).toBe("false");
 
     // Starting Interval sends select.select_option and displays the operating-mode toast.
-    plainItems[1].click();
+    plainItems[4].click();
     await settle(card);
     expect(callService).toHaveBeenCalledWith("select", "select_option", {
       entity_id: "select.living_mode",
@@ -503,9 +519,9 @@ describe("<meltem-room-card> modes, power, KPIs & drill-down", () => {
     expect(document.getElementById("mv-fallback-toast")?.textContent).toBe("Operating mode sent");
 
     // Active Interval during a 0/0 pause phase:
-    // - Only Interval has aria-checked="true" (Manual is "false", zero duplicates)
+    // - Only Interval has aria-checked="true" (Manual & presets are "false", zero duplicates)
     // - Selecting Manual sends option: "inactive" instead of returning early
-    // - Preset pills are inactive and clicking Medium sends select_option to exit the app program
+    // - Selecting Medium sends select_option to exit the app program
     // - Power button stays active and turns unit off (0, 0) even at 0/0 or null targets
     callService.mockClear();
     push(
@@ -518,13 +534,12 @@ describe("<meltem-room-card> modes, power, KPIs & drill-down", () => {
         extract_level: 0,
         supply_measured: 0,
         extract_measured: 0,
+        time_program_active: false,
+        time_program_entity_id: "switch.living_time_program",
       }),
     );
     await card.updateComplete;
     expect(queryButton(card, ".mv-mode-trigger").textContent).toContain("Interval");
-    expect(
-      shadowOf(card).querySelectorAll(".mv-controls-row .mv-preset-btn.is-active"),
-    ).toHaveLength(0);
     expect(queryButton(card, ".mv-power-btn").classList.contains("is-on")).toBe(true);
 
     queryButton(card, ".mv-mode-trigger").click();
@@ -545,13 +560,11 @@ describe("<meltem-room-card> modes, power, KPIs & drill-down", () => {
     });
     expect(document.getElementById("mv-fallback-toast")?.textContent).toBe("Manual mode sent");
 
-    // Clicking Medium while Interval is active sends select_option on preset_mode.
+    // Selecting Medium while Interval is active sends select_option on preset_mode.
     callService.mockClear();
-    const medBtn = Array.from(
-      shadowOf(card).querySelectorAll<HTMLButtonElement>(".mv-controls-row .mv-preset-btn"),
-    ).find((b) => b.querySelector(".mv-preset-label")?.textContent?.trim() === "Medium");
-    expect(medBtn).toBeDefined();
-    medBtn!.click();
+    queryButton(card, ".mv-mode-trigger").click();
+    await card.updateComplete;
+    queryButtonByText(card, ".mv-mode-menu .mv-menu-item", "Medium").click();
     await settle(card);
     expect(callService).toHaveBeenCalledWith("select", "select_option", {
       entity_id: "select.living_preset",
@@ -569,17 +582,17 @@ describe("<meltem-room-card> modes, power, KPIs & drill-down", () => {
       { device_id: "dev_living" },
     );
 
-    // Header Weekly-Schedule chip: toggles switch.turn_on / switch.turn_off, shows pending pulse, and retries failures.
+    // Weekly-Schedule menu checkbox: toggles switch.turn_on / switch.turn_off, shows passive trigger badge & pending pulse, and retries failures.
     callService.mockClear();
-    const schedBtn = queryButton(card, ".mv-schedule-chip");
-    expect(schedBtn.getAttribute("aria-pressed")).toBe("false");
-    expect(schedBtn.getAttribute("aria-label")).toBe("Weekly schedule");
-    expect(schedBtn.querySelector(".mv-schedule-label")?.textContent).toBe("Schedule off");
-    expect(schedBtn.querySelector(".mv-schedule-label")?.getAttribute("aria-hidden")).toBe("true");
-    expect(schedBtn.querySelector("ha-icon")?.getAttribute("icon")).toBe("mdi:calendar-clock");
-    expect(schedBtn.classList.contains("is-muted")).toBe(true);
+    queryButton(card, ".mv-mode-trigger").click();
+    await card.updateComplete;
+    const schedItem = queryButton(card, ".mv-schedule-menu-item");
+    expect(schedItem.getAttribute("role")).toBe("menuitemcheckbox");
+    expect(schedItem.getAttribute("aria-checked")).toBe("false");
+    expect(schedItem.querySelector("ha-icon")?.getAttribute("icon")).toBe("mdi:calendar-clock");
+    expect(schedItem.querySelector(".mv-menu-item-meta")?.textContent?.trim()).toBe("Off");
 
-    schedBtn.click();
+    schedItem.click();
     await settle(card);
     expect(callService).toHaveBeenCalledWith("switch", "turn_on", {
       entity_id: "switch.living_time_program",
@@ -588,7 +601,7 @@ describe("<meltem-room-card> modes, power, KPIs & drill-down", () => {
       "Weekly schedule enabled",
     );
 
-    // Pending schedule write switches icon to mdi:progress-clock and adds .mv-pending-pulse.
+    // Pending schedule write shows pulsing progress-clock badge on closed trigger and menu item.
     push(
       makeRoomPayload({
         time_program_active: false,
@@ -597,9 +610,9 @@ describe("<meltem-room-card> modes, power, KPIs & drill-down", () => {
       }),
     );
     await card.updateComplete;
-    const pendingSched = queryButton(card, ".mv-schedule-chip");
-    expect(pendingSched.classList.contains("mv-pending-pulse")).toBe(true);
-    expect(pendingSched.querySelector("ha-icon")?.getAttribute("icon")).toBe("mdi:progress-clock");
+    const pendingBadge = queryRequired(card, ".mv-mode-schedule-badge");
+    expect(pendingBadge.classList.contains("mv-pending-pulse")).toBe(true);
+    expect(pendingBadge.querySelector("ha-icon")?.getAttribute("icon")).toBe("mdi:progress-clock");
 
     // Failed write can be retried cleanly via the inline Retry button.
     callService.mockClear();
@@ -618,7 +631,7 @@ describe("<meltem-room-card> modes, power, KPIs & drill-down", () => {
       entity_id: "switch.living_time_program",
     });
 
-    // Active schedule chip shows active styling and calls switch.turn_off when toggled off.
+    // Active schedule displays passive calendar badge inside closed trigger and calls switch.turn_off when toggled off.
     callService.mockClear();
     push(
       makeRoomPayload({
@@ -629,13 +642,17 @@ describe("<meltem-room-card> modes, power, KPIs & drill-down", () => {
       }),
     );
     await card.updateComplete;
-    const activeSched = queryButton(card, ".mv-schedule-chip");
-    expect(activeSched.getAttribute("aria-pressed")).toBe("true");
-    expect(activeSched.classList.contains("is-active")).toBe(true);
-    expect(activeSched.getAttribute("aria-label")).toBe("Weekly schedule");
-    expect(activeSched.querySelector(".mv-schedule-label")?.textContent).toBe("Schedule on");
+    const activeBadge = queryRequired(card, ".mv-mode-schedule-badge");
+    expect(activeBadge.querySelector("ha-icon")?.getAttribute("icon")).toBe("mdi:calendar-clock");
+    expect(queryButton(card, ".mv-mode-trigger").textContent).toContain("Schedule on");
 
-    activeSched.click();
+    queryButton(card, ".mv-mode-trigger").click();
+    await card.updateComplete;
+    const activeSchedItem = queryButton(card, ".mv-schedule-menu-item");
+    expect(activeSchedItem.getAttribute("aria-checked")).toBe("true");
+    expect(activeSchedItem.querySelector(".mv-menu-item-meta")?.textContent?.trim()).toBe("On");
+
+    activeSchedItem.click();
     await settle(card);
     expect(callService).toHaveBeenCalledWith("switch", "turn_off", {
       entity_id: "switch.living_time_program",
@@ -643,6 +660,35 @@ describe("<meltem-room-card> modes, power, KPIs & drill-down", () => {
     expect(document.getElementById("mv-fallback-toast")?.textContent).toBe(
       "Weekly schedule disabled",
     );
+
+    // Dropdown footer shows "Configure schedule" link when navigation_path points to room view,
+    // closes menu + navigates on click, and hides automatically once already on the room view.
+    card.setConfig({ unit: "slave_2", layout: "full", navigation_path: "room-slave-2" });
+    await card.updateComplete;
+    queryButton(card, ".mv-mode-trigger").click();
+    await card.updateComplete;
+    const footerLink = queryRequired<HTMLAnchorElement>(
+      card,
+      ".mv-mode-menu .mv-room-menu-footer-link",
+    );
+    expect(footerLink.textContent).toContain("Configure schedule");
+    const navEvents = captureEvents(window, "location-changed");
+    footerLink.click();
+    await card.updateComplete;
+    expect(navEvents.events).toHaveLength(1);
+    expect(shadowOf(card).querySelector(".mv-mode-menu")).toBeNull();
+
+    const prevPath = window.location.pathname;
+    try {
+      window.history.replaceState(null, "", "/room-slave-2");
+      card.setConfig({ unit: "slave_2", layout: "full", navigation_path: "room-slave-2" });
+      await card.updateComplete;
+      queryButton(card, ".mv-mode-trigger").click();
+      await card.updateComplete;
+      expect(shadowOf(card).querySelector(".mv-room-menu-footer-link")).toBeNull();
+    } finally {
+      window.history.replaceState(null, "", prevPath || "/");
+    }
   });
 
   it("handles power off/restore, sensor-0 and intensive-null power off, and localStorage airflow persistence", async () => {
@@ -1081,6 +1127,8 @@ describe("<meltem-room-card> modes, power, KPIs & drill-down", () => {
         available: false,
         preset_options: [],
         sensor_control_options: [],
+        operation_mode_options: [],
+        time_program_entity_id: null,
         supports_intensive: false,
         supports_humidity: false,
         supports_co2: false,
@@ -1111,16 +1159,19 @@ describe("<meltem-room-card> modes, power, KPIs & drill-down", () => {
     expect(shadowOf(card).querySelector(".mv-room-title-btn")).toBeNull();
     expect(shadowOf(card).querySelector(".mv-hero-value.is-muted")).not.toBeNull();
 
-    // Partial toolbar combinations: presets-only and intensive-only.
+    // Partial toolbar combinations: presets-only (menu-only) and intensive-only.
     push(
       makeRoomPayload({
         preset_options: ["low", "medium", "high"],
         supports_intensive: false,
         sensor_control_options: [],
+        operation_mode_options: [],
+        time_program_entity_id: null,
       }),
     );
     await card.updateComplete;
-    expect(shadowOf(card).querySelectorAll(".mv-controls-row .mv-preset-btn")).toHaveLength(3);
+    expect(queryRequired(card, ".mv-controls-row").classList.contains("is-menu-only")).toBe(true);
+    expect(shadowOf(card).querySelector(".mv-mode-trigger")).not.toBeNull();
     expect(shadowOf(card).querySelector(".mv-intensive-btn")).toBeNull();
 
     push(
@@ -1128,12 +1179,15 @@ describe("<meltem-room-card> modes, power, KPIs & drill-down", () => {
         preset_options: [],
         supports_intensive: true,
         sensor_control_options: [],
+        operation_mode_options: [],
+        time_program_entity_id: null,
       }),
     );
     await card.updateComplete;
     expect(queryRequired(card, ".mv-controls-row").classList.contains("is-single-control")).toBe(
       true,
     );
+    expect(shadowOf(card).querySelector(".mv-mode-trigger")).toBeNull();
     expect(shadowOf(card).querySelector(".mv-intensive-btn")).not.toBeNull();
 
     // pending_balanced renders pulsing arrow transition inside <bdi dir="ltr">;
@@ -1195,17 +1249,18 @@ describe("<meltem-room-card> modes, power, KPIs & drill-down", () => {
       { unit: "slave_2", layout: "compact", show_header: true },
     );
 
-    // Compact layout during gateway outage stays calm (grey tone, off badge, neutral header chip, calm "— m³/h" hero).
+    // Compact layout during gateway outage stays calm (grey tone, off badge, neutral header status chip, disabled toolbar trigger, calm "— m³/h" hero).
     expect(shadowOf(card).querySelector("ha-card.tone-grey")).not.toBeNull();
     expect(shadowOf(card).querySelector(".mv-room-icon-badge.is-off")).not.toBeNull();
     expect(queryRequired(card, ".mv-room-icon-badge ha-icon").getAttribute("icon")).toBe(
       "mdi:lan-disconnect",
     );
-    const compactModeTrigger = queryRequired(card, ".mv-mode-trigger");
-    expect(compactModeTrigger.tagName).toBe("SPAN");
-    expect(shadowOf(card).querySelector(".mv-mode-chevron")).toBeNull();
-    expect(compactModeTrigger.classList.contains("is-error")).toBe(false);
-    expect(compactModeTrigger.textContent).toContain("Gateway offline");
+    const compactStatusChip = queryRequired(card, ".mv-room-status-chip");
+    expect(compactStatusChip.tagName).toBe("SPAN");
+    expect(compactStatusChip.classList.contains("is-error")).toBe(false);
+    expect(compactStatusChip.textContent).toContain("Gateway offline");
+    expect(queryButton(card, ".mv-mode-trigger").disabled).toBe(true);
+    expect(queryButton(card, ".mv-mode-trigger").textContent).not.toContain("Gateway offline");
     expect(queryRequired(card, ".mv-hero-value [aria-hidden='true']").textContent).toBe("—");
     expect(queryRequired(card, ".mv-hero-value .mv-sr-only").textContent?.trim()).toBe(
       "Gateway offline",
@@ -1220,7 +1275,7 @@ describe("<meltem-room-card> modes, power, KPIs & drill-down", () => {
     await card.updateComplete;
     expect(shadowOf(card).querySelector("ha-card.tone-red")).not.toBeNull();
     expect(shadowOf(card).querySelector(".mv-room-icon-badge.is-error")).not.toBeNull();
-    const fullOfflineChip = queryRequired(card, ".mv-mode-trigger.is-error");
+    const fullOfflineChip = queryRequired(card, ".mv-room-status-chip.is-error");
     expect(fullOfflineChip.tagName).toBe("SPAN");
     expect(fullOfflineChip.textContent).toContain("Gateway offline");
     expect(shadowOf(card).querySelectorAll(".mv-alert-row")).toHaveLength(0);
@@ -1240,10 +1295,9 @@ describe("<meltem-room-card> modes, power, KPIs & drill-down", () => {
       }),
     );
     await card.updateComplete;
-    const singleOfflineChip = queryRequired(card, ".mv-mode-trigger.is-error");
+    const singleOfflineChip = queryRequired(card, ".mv-room-status-chip.is-error");
     expect(singleOfflineChip.tagName).toBe("SPAN");
     expect(singleOfflineChip.textContent).toContain("Unavailable");
-    expect(shadowOf(card).querySelector(".mv-mode-chevron")).toBeNull();
     expect(shadowOf(card).querySelectorAll(".mv-alert-row")).toHaveLength(0);
 
     // Headerless single-unit offline keeps unit_offline alert row.
@@ -1259,7 +1313,7 @@ describe("<meltem-room-card> modes, power, KPIs & drill-down", () => {
     expect(queryRequired(card, ".mv-alert-row").textContent).toContain("Gateway offline");
 
     // Split-brain payload (gateway_connected=false while room still reports available=true):
-    // closes open mode menu, renders static status chip, disables all controls, hides unit from SR, and shows headerless fallback.
+    // closes open mode menu, renders static header status chip, disables all controls, hides unit from SR, and shows headerless fallback.
     card.setConfig({ unit: "slave_2", layout: "full", show_header: true });
     push(
       makeRoomPayload({
@@ -1291,8 +1345,8 @@ describe("<meltem-room-card> modes, power, KPIs & drill-down", () => {
     );
     await card.updateComplete;
     expect(shadowOf(card).querySelector(".mv-mode-menu")).toBeNull();
-    expect(shadowOf(card).querySelector("button.mv-mode-trigger")).toBeNull();
-    expect(queryRequired(card, "span.mv-mode-trigger.is-error").textContent).toContain(
+    expect(queryButton(card, "button.mv-mode-trigger").disabled).toBe(true);
+    expect(queryRequired(card, "span.mv-room-status-chip.is-error").textContent).toContain(
       "Gateway offline",
     );
     expect(queryRequired<HTMLButtonElement>(card, ".mv-power-btn").disabled).toBe(true);
@@ -1334,7 +1388,7 @@ describe("<meltem-room-card> modes, power, KPIs & drill-down", () => {
     await card.updateComplete;
     expect(queryRequired(card, ".mv-hero-label").textContent?.trim()).toBe("Airflow");
 
-    // Linked-but-unbalanced unit shows plain "Airflow" (never "Balanced") alongside split readout.
+    // Linked-but-unbalanced unit renders one-tap Balance (55) inline in the hero row (zero extra status-strip row).
     push(
       makeRoomPayload({
         airflow_linked: true,
@@ -1346,7 +1400,11 @@ describe("<meltem-room-card> modes, power, KPIs & drill-down", () => {
       }),
     );
     await card.updateComplete;
-    expect(queryRequired(card, ".mv-hero-label").textContent?.trim()).toBe("Airflow");
+    expect(shadowOf(card).querySelector(".mv-hero-label")).toBeNull();
+    expect(shadowOf(card).querySelector(".mv-status-strip")).toBeNull();
+    expect(queryRequired(card, ".mv-hero-status-slot .mv-balance-apply-btn").textContent).toContain(
+      "Balance (55)",
+    );
 
     // True split unbalanced mode replaces the quiet label with the balance chip.
     push(
@@ -1468,14 +1526,10 @@ describe("<meltem-room-card> modes, power, KPIs & drill-down", () => {
 
     // All interactive controls remain cleanly disabled.
     expect(queryButton(card, ".mv-power-btn").disabled).toBe(true);
-    expect(queryButton(card, ".mv-schedule-chip").disabled).toBe(true);
+    expect(queryButton(card, ".mv-mode-trigger").disabled).toBe(true);
+    expect(queryButton(card, ".mv-intensive-btn").disabled).toBe(true);
     for (const slider of querySliders(card)) {
       expect(slider.disabled).toBe(true);
-    }
-    for (const btn of Array.from(
-      shadowOf(card).querySelectorAll<HTMLButtonElement>(".mv-preset-btn"),
-    )) {
-      expect(btn.disabled).toBe(true);
     }
 
     // 2. Headerless fallback (`show_header: false`): calm info alert row with progress-clock icon.
@@ -1574,5 +1628,116 @@ describe("<meltem-room-card> modes, power, KPIs & drill-down", () => {
     await (
       card as unknown as { _sendAirflow: (d: unknown, s: number, e: number) => Promise<void> }
     )._sendAirflow(makeRoomPayload(), 50, 50);
+  });
+
+  it("exposes Configure schedule as keyboard-reachable menuitem, re-selects presets under unbalanced/external-override, and unchecks Manual during external override or unknown targets", async () => {
+    const { card, push, callService } = await mountSubscribedRoomCard(
+      {
+        preset_mode: "medium",
+        supply_level: 30,
+        extract_level: 30,
+        operation_mode: "manual",
+        time_program_entity_id: "switch.living_time_program",
+        time_program_active: true,
+      },
+      { unit: "slave_2", layout: "full", navigation_path: "room-slave-2" },
+    );
+
+    // 1) "Configure schedule" is a proper role="menuitem" reachable via End/ArrowDown and activatable with Enter.
+    const trigger = queryButton(card, ".mv-mode-trigger");
+    trigger.click();
+    await card.updateComplete;
+
+    const menu = queryRequired(card, '.mv-mode-menu[role="menu"]');
+    const configLink = queryRequired<HTMLAnchorElement>(
+      card,
+      ".mv-mode-menu .mv-room-menu-footer-link",
+    );
+    expect(configLink.getAttribute("role")).toBe("menuitem");
+    expect(configLink.classList.contains("mv-menu-item")).toBe(true);
+    expect(menu.querySelector(".mv-menu-footer")).toBeNull();
+
+    menu.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "End", bubbles: true, cancelable: true }),
+    );
+    expect(shadowOf(card).activeElement).toBe(configLink);
+
+    const navEvents = captureEvents(window, "location-changed");
+    menu.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+    );
+    await card.updateComplete;
+    expect(navEvents.events).toHaveLength(1);
+    expect(shadowOf(card).querySelector(".mv-mode-menu")).toBeNull();
+
+    // 2) While unbalanced (supply != extract), clicking the unchecked preset_mode still calls select.select_option.
+    callService.mockReset();
+    push(
+      makeRoomPayload({
+        preset_mode: "medium",
+        operation_mode: "unbalanced",
+        airflow_linked: false,
+        supply_level: 60,
+        extract_level: 30,
+        supply_measured: 60,
+        extract_measured: 30,
+      }),
+    );
+    await card.updateComplete;
+    trigger.click();
+    await card.updateComplete;
+    const unbalancedMed = queryButtonByText(card, ".mv-mode-menu .mv-menu-item", "Medium");
+    expect(unbalancedMed.getAttribute("aria-checked")).toBe("false");
+    unbalancedMed.click();
+    await settle(card);
+    expect(callService).toHaveBeenCalledWith("select", "select_option", {
+      entity_id: "select.living_preset",
+      option: "medium",
+    });
+
+    // 3) Under external_override_active, Manual is unchecked AND clicking the unchecked preset re-sends select.select_option.
+    callService.mockReset();
+    push(
+      makeRoomPayload({
+        preset_mode: "medium",
+        operation_mode: "manual",
+        external_override_active: true,
+        supply_level: 80,
+        extract_level: 80,
+      }),
+    );
+    await card.updateComplete;
+    trigger.click();
+    await card.updateComplete;
+    expect(
+      queryButtonByText(card, ".mv-mode-menu .mv-menu-item", "Manual").getAttribute("aria-checked"),
+    ).toBe("false");
+    const overrideMed = queryButtonByText(card, ".mv-mode-menu .mv-menu-item", "Medium");
+    expect(overrideMed.getAttribute("aria-checked")).toBe("false");
+    overrideMed.click();
+    await settle(card);
+    expect(callService).toHaveBeenCalledWith("select", "select_option", {
+      entity_id: "select.living_preset",
+      option: "medium",
+    });
+
+    // 4) With unknown supply/extract targets (both null), Manual is unchecked.
+    push(
+      makeRoomPayload({
+        preset_mode: null,
+        operation_mode: "manual",
+        external_override_active: false,
+        supply_level: null,
+        extract_level: null,
+        supply_measured: null,
+        extract_measured: null,
+      }),
+    );
+    await card.updateComplete;
+    trigger.click();
+    await card.updateComplete;
+    expect(
+      queryButtonByText(card, ".mv-mode-menu .mv-menu-item", "Manual").getAttribute("aria-checked"),
+    ).toBe("false");
   });
 });

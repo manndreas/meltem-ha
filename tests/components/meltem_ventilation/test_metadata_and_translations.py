@@ -1045,6 +1045,7 @@ class TestReleaseAndTestHarnessMetadata:
             frontend_const.WS_TYPE_SYNC_GATEWAY_TIME_SETTINGS,
             frontend_const.WS_TYPE_REBOOT_GATEWAY,
             frontend_const.WS_TYPE_ACKNOWLEDGE_FILTER_CHECK,
+            frontend_const.WS_TYPE_SET_INTEGRATION_SETTINGS,
             frontend_const.WS_TYPE_SET_UNIT_SETTINGS,
             frontend_const.WS_TYPE_SYNC_DEVICE_SETTINGS,
             frontend_const.WS_TYPE_COPY_DEVICE_SETTINGS,

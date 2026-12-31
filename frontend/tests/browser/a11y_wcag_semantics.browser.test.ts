@@ -556,11 +556,27 @@ describe("WCAG 2.2 AA — Accessible Names, Headings, Label in Name & ARIA Seman
             WCAG_MIN_TARGET_PX - TARGET_TOLERANCE_PX,
           );
 
-          // Target airflow levels use role="list" / role="listitem" with exactly one aria-current="step".
-          const list = queryRequired(details, '.hc-din-stages[role="list"]', `${mode} house DIN`);
-          const items = Array.from(list.querySelectorAll<HTMLElement>('[role="listitem"]'));
-          expect(items).toHaveLength(4);
-          expect(items.filter((el) => el.getAttribute("aria-current") === "step")).toHaveLength(1);
+          // Target airflow levels use role="group" with interactive stage buttons and exactly one aria-current="step".
+          const stageGroup = queryRequired(
+            details,
+            '.hc-din-stages[role="group"]',
+            `${mode} house DIN`,
+          );
+          expect(stageGroup.getAttribute("aria-label")?.trim()).not.toBe("");
+          const stageButtons = Array.from(
+            stageGroup.querySelectorAll<HTMLButtonElement>("button.hc-din-stage"),
+          );
+          expect(stageButtons).toHaveLength(4);
+          expect(
+            stageButtons.filter((el) => el.getAttribute("aria-current") === "step"),
+          ).toHaveLength(1);
+          for (const btn of stageButtons) {
+            expect(btn.getAttribute("type")).toBe("button");
+            expect(computeAccessibleName(btn)).not.toBe("");
+            const box = measureRawTargetBox(btn);
+            expect(box.width).toBeGreaterThanOrEqual(WCAG_MIN_TARGET_PX - TARGET_TOLERANCE_PX);
+            expect(box.height).toBeGreaterThanOrEqual(WCAG_MIN_TARGET_PX - TARGET_TOLERANCE_PX);
+          }
 
           // Under-ventilation warning banner & room ACH chips expose valid decorative icons and accessible names.
           const warning = queryRequired(

@@ -1372,4 +1372,222 @@ describe("climate-chart-plot helpers", () => {
     );
     expect(isolatedRoomHost.querySelector(".mc-legend")?.textContent).toContain("Hourly min–max");
   });
+
+  it("handles house airflow direct room series live tail, status band tooltips, exhaust-only room spread, and DIN badge top/bottom clamping", () => {
+    const en = createChartTextHelper("en");
+    const endMs = TEST_NOW_MS;
+    const startMs = endMs - 24 * 3_600_000;
+
+    // 1) House airflow rooms view with pre-combined `room_<key>` series (no `room_supply_`/`room_extract_`) appends live tail.
+    const houseFlowMeta = makeHouseClimateHistoryMeta({
+      compare_units: [
+        makeClimateCompareUnit({
+          key: "u1",
+          name: "Living",
+          entities: { supply_air_flow: "sensor.u1_sup" },
+          live: { supply_air_flow: 42 },
+        }),
+        makeClimateCompareUnit({
+          key: "u2",
+          name: "Bath",
+          entities: { extract_air_flow: "sensor.u2_ext" },
+          live: { extract_air_flow: 30 },
+        }),
+      ],
+    });
+    const flowRoomsSeries = seriesForMetric("airflow", houseFlowMeta, "rh", "summary", "rooms");
+    const directFlowGeom = computePlotGeometry(
+      makeGeomInput({
+        meta: houseFlowMeta,
+        renderMetric: "airflow",
+        seriesMetric: "airflow",
+        renderHouseAirflowMode: "rooms",
+        seriesHouseAirflowMode: "rooms",
+        activeSeries: flowRoomsSeries,
+        seriesMap: {
+          room_u1: [
+            { t: startMs + 3_600_000, v: 35 },
+            { t: endMs - 1_800_000, v: 40 },
+          ],
+          room_u2: [
+            { t: startMs + 3_600_000, v: 25 },
+            { t: endMs - 1_800_000, v: 28 },
+          ],
+        },
+        states: {
+          "sensor.u1_sup": { state: "55" },
+          "sensor.u2_ext": { state: "32" },
+        },
+        seriesWindowStartMs: startMs,
+        seriesWindowEndMs: endMs,
+        windowEndMs: endMs,
+        serverNowMs: endMs,
+      }),
+    );
+    expect(directFlowGeom.effectiveMap.room_u1.at(-1)?.v).toBe(55);
+    expect(directFlowGeom.effectiveMap.room_u2.at(-1)?.v).toBe(32);
+
+    // 2) Active status bands in tooltip combine with airflow balance and also render standalone when only one series is visible.
+    const unitFlowMeta = sampleMeta();
+    const unitFlowSeries = seriesForMetric("airflow", unitFlowMeta);
+    const statusBands = [
+      { kind: "intensive" as const, startMs, endMs },
+      { kind: "cross_vent" as const, startMs, endMs },
+    ];
+    const unitFlowGeom = computePlotGeometry(
+      makeGeomInput({
+        meta: unitFlowMeta,
+        renderMetric: "airflow",
+        seriesMetric: "airflow",
+        activeSeries: unitFlowSeries,
+        statusBands,
+        seriesWindowStartMs: startMs,
+        seriesWindowEndMs: endMs,
+      }),
+    );
+    const bandWithBalanceHost = mountTemplate(
+      renderChartPlot(
+        makeRenderOptions({
+          meta: unitFlowMeta,
+          renderMetric: "airflow",
+          activeSeries: unitFlowSeries,
+          geom: unitFlowGeom,
+          scrub: makeScrubDouble({ hoverIdx: 1 }),
+          text: en,
+        }),
+      ),
+    );
+    expect(bandWithBalanceHost.querySelector(".mc-tt-meta")?.textContent).toContain("Balance:");
+    expect(bandWithBalanceHost.querySelector(".mc-tt-meta")?.textContent).toContain("Intensive");
+
+    const singleSeriesOnly = unitFlowSeries.slice(0, 1);
+    const singleSeriesGeom = computePlotGeometry(
+      makeGeomInput({
+        meta: unitFlowMeta,
+        renderMetric: "airflow",
+        seriesMetric: "airflow",
+        activeSeries: singleSeriesOnly,
+        statusBands,
+        seriesWindowStartMs: startMs,
+        seriesWindowEndMs: endMs,
+      }),
+    );
+    const bandStandaloneHost = mountTemplate(
+      renderChartPlot(
+        makeRenderOptions({
+          meta: unitFlowMeta,
+          renderMetric: "airflow",
+          activeSeries: singleSeriesOnly,
+          geom: singleSeriesGeom,
+          scrub: makeScrubDouble({ hoverIdx: 1 }),
+          text: en,
+        }),
+      ),
+    );
+    expect(bandStandaloneHost.querySelector(".mc-tt-meta")?.textContent).toContain("Intensive");
+    expect(bandStandaloneHost.querySelector(".mc-tt-meta")?.textContent).not.toContain("Balance:");
+
+    // 3) Exhaust-only house temperature view: summary avg shows named room range; hiding avg falls back to visible room spread.
+    const exhaustHouseMeta = makeHouseClimateHistoryMeta({
+      entities: {},
+      live: {},
+      compare_units: [
+        makeClimateCompareUnit({
+          key: "e1",
+          name: "Room A",
+          entities: { exhaust_temperature: "sensor.e1_exh" },
+          live: { exhaust_temperature: 21.5 },
+        }),
+        makeClimateCompareUnit({
+          key: "e2",
+          name: "Room B",
+          entities: { exhaust_temperature: "sensor.e2_exh" },
+          live: { exhaust_temperature: 18.5 },
+        }),
+      ],
+    });
+    const exhSummarySeries = seriesForMetric("temp", exhaustHouseMeta, "rh", "summary");
+    const exhMap = {
+      room_e1: [
+        { t: startMs, v: 21.0 },
+        { t: endMs, v: 21.5 },
+      ],
+      room_e2: [
+        { t: startMs, v: 18.0 },
+        { t: endMs, v: 18.5 },
+      ],
+    };
+    const exhSummaryGeom = computePlotGeometry(
+      makeGeomInput({
+        meta: exhaustHouseMeta,
+        renderMetric: "temp",
+        seriesMetric: "temp",
+        displayUnit: "°C",
+        activeSeries: exhSummarySeries,
+        seriesMap: exhMap,
+        seriesWindowStartMs: startMs,
+        seriesWindowEndMs: endMs,
+      }),
+    );
+    const exhSummaryHost = mountTemplate(
+      renderChartPlot(
+        makeRenderOptions({
+          meta: exhaustHouseMeta,
+          renderMetric: "temp",
+          displayUnit: "°C",
+          activeSeries: exhSummarySeries,
+          geom: exhSummaryGeom,
+          scrub: makeScrubDouble({ hoverIdx: 1 }),
+          text: en,
+        }),
+      ),
+    );
+    expect(exhSummaryHost.querySelector(".mc-tt-meta")?.textContent).toContain("Room B");
+    expect(exhSummaryHost.querySelector(".mc-tt-meta")?.textContent).toContain("Room A");
+
+    // 4) DIN reference badges close together near the top and near the bottom clamp within [8%, 84%] with >= 14% gap.
+    const topClampHost = mountTemplate(
+      renderChartPlot(
+        makeRenderOptions({
+          meta: unitFlowMeta,
+          renderMetric: "airflow",
+          activeSeries: unitFlowSeries,
+          geom: {
+            ...unitFlowGeom,
+            dinRefLines: [
+              { key: "fl", value: 98, y: 12 },
+              { key: "nl", value: 99, y: 14 },
+            ],
+          },
+          text: en,
+        }),
+      ),
+    );
+    const topBadges = queryAll<HTMLElement>(topClampHost, ".mc-din-badge");
+    expect(topBadges).toHaveLength(2);
+    expect(topBadges[0].getAttribute("style")).toContain("top:8.00%");
+    expect(topBadges[1].getAttribute("style")).toContain("top:22.00%");
+
+    const bottomClampHost = mountTemplate(
+      renderChartPlot(
+        makeRenderOptions({
+          meta: unitFlowMeta,
+          renderMetric: "airflow",
+          activeSeries: unitFlowSeries,
+          geom: {
+            ...unitFlowGeom,
+            dinRefLines: [
+              { key: "fl", value: 2, y: 195 },
+              { key: "nl", value: 4, y: 193 },
+            ],
+          },
+          text: en,
+        }),
+      ),
+    );
+    const bottomBadges = queryAll<HTMLElement>(bottomClampHost, ".mc-din-badge");
+    expect(bottomBadges).toHaveLength(2);
+    expect(bottomBadges[0].getAttribute("style")).toContain("top:70.00%");
+    expect(bottomBadges[1].getAttribute("style")).toContain("top:84.00%");
+  });
 });

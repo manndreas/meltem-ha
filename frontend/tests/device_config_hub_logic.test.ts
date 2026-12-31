@@ -3,14 +3,12 @@ import { describe, expect, it } from "vitest";
 import {
   buildAlignSchedulePayload,
   buildAlignSettingsPayload,
-  buildSyncAllPayload,
   countDifferingUnits,
   findHubUnit,
   formatIntensiveCell,
   formatPresetsCell,
   formatScheduleCell,
   formatStandbyCell,
-  formatSyncAllSummary,
   formatSyncStatusCell,
   hasScheduleProfileCompatibilityWarning,
   isDifferingColumn,
@@ -242,19 +240,7 @@ describe("device-config-hub-logic pure helpers", () => {
     expect(resolveAlignTargets(units, "missing")).toEqual([]);
   });
 
-  it("builds sync-all and per-target align WS payloads and formats sync summaries", () => {
-    expect(buildSyncAllPayload("e1", "en")).toEqual({
-      type: WS_COMMANDS.syncDeviceSettings,
-      include_schedule: true,
-      entry_id: "e1",
-      language: "en",
-    });
-    expect(buildSyncAllPayload(null, "de")).toEqual({
-      type: WS_COMMANDS.syncDeviceSettings,
-      include_schedule: true,
-      language: "de",
-    });
-
+  it("builds per-target align WS payloads and handles NaN schedule counts", () => {
     expect(buildAlignSettingsPayload("slave_2", "slave_3", "e1", "en")).toEqual({
       type: WS_COMMANDS.copyDeviceSettings,
       source_unit: "slave_2",
@@ -283,16 +269,6 @@ describe("device-config-hub-logic pure helpers", () => {
       language: "de",
     });
 
-    expect(
-      formatSyncAllSummary({ synced_tags: 52, synced_rooms: ["slave_2", "slave_3"] }, 1, "en"),
-    ).toBe("Synced 52 settings across 2 rooms");
-    expect(
-      formatSyncAllSummary({ synced_tags: 52, synced_rooms: ["slave_2", "slave_3"] }, 1, "de"),
-    ).toBe("52 Einstellungen in 2 Räumen synchronisiert");
-    expect(formatSyncAllSummary(null, 3, "en")).toBe("Synced 0 settings across 3 rooms");
-    expect(formatSyncAllSummary({ synced_tags: Number.NaN, synced_rooms: "bad" }, 2, "en")).toBe(
-      "Synced 0 settings across 2 rooms",
-    );
     expect(
       formatScheduleCell(
         { schedule_synced: true, time_program_active: false, schedule_count: Number.NaN },

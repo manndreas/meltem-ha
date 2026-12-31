@@ -132,13 +132,13 @@ export function hrvFlowModeBadge(
       return {
         label: labels.state_supply_only,
         tone: "info",
-        icon: "mdi:arrow-right-circle-outline",
+        icon: "mdi:home-import-outline",
       };
     case "extract_only":
       return {
         label: labels.state_extract_only,
         tone: "warn",
-        icon: "mdi:arrow-left-circle-outline",
+        icon: "mdi:home-export-outline",
       };
     case "stopped":
       return { label: labels.state_stopped, tone: "neutral", icon: "mdi:fan-off" };

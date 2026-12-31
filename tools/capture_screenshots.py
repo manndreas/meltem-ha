@@ -123,7 +123,7 @@ VIEWPORT_ROOM: Final = {"width": 1280, "height": 2000}
 VIEWPORT_CROSS_VENT: Final = {"width": 1280, "height": 1200}
 VIEWPORT_CLIMATE: Final = {"width": 1320, "height": 1600}
 VIEWPORT_MAINTENANCE: Final = {"width": 1280, "height": 1400}
-VIEWPORT_DEVICE_CONFIG: Final = {"width": 1280, "height": 2000}
+VIEWPORT_SETTINGS: Final = {"width": 1320, "height": 1800}
 VIEWPORT_DEVICE: Final = {"width": 1200, "height": 2800}
 VIEWPORT_INTEGRATION: Final = {"width": 1200, "height": 1800}
 VIEWPORT_DIALOG: Final = {"width": 1000, "height": 740}
@@ -149,7 +149,7 @@ ALL_SHOT_NAMES: Final[tuple[str, ...]] = (
     "dashboard-cross-vent",
     "dashboard-climate",
     "dashboard-maintenance",
-    "dashboard-device-config",
+    "dashboard-settings",
     "integration-overview",
     "device-unit",
     "device-gateway",
@@ -399,13 +399,7 @@ def _room_detail_required_tags(unit: FixtureUnitSpec) -> tuple[str, ...]:
     tags: list[str] = ["meltem-room-card"]
     if unit.is_climate_unit:
         tags.append("meltem-heat-recovery-card")
-    tags.extend(
-        (
-            "meltem-climate-chart-card",
-            "meltem-unit-settings-card",
-            "meltem-schedule-card",
-        )
-    )
+    tags.append("meltem-climate-chart-card")
     return tuple(tags)
 
 
@@ -473,13 +467,9 @@ def _responsive_views_for_preset(
     )
     views.append(
         ResponsiveViewSpec(
-            "device-config",
-            "/meltem-ventilation/device-config",
-            (
-                "meltem-device-config-hub-card",
-                "meltem-unit-settings-card",
-                "meltem-schedule-card",
-            ),
+            "settings",
+            "/meltem-ventilation/settings",
+            ("meltem-integration-settings-card",),
         )
     )
     return tuple(views)
@@ -851,21 +841,18 @@ async def _prepare_maintenance_view(page: Page, *, logbook_timeout_ms: int = 400
         await _blur_and_reset_pointer(page)
 
 
-async def _prepare_device_config_view(
-    page: Page,
-    *,
-    expand_sections: tuple[str, ...] = ("keypad",),
-) -> None:
-    """Expand representative settings section(s) so device-config captures show live controls."""
-    toggled = False
-    for section_id in expand_sections:
-        toggle = page.locator(
-            f"meltem-unit-settings-card button.us-disclosure-btn[data-section='{section_id}']"
-        ).first
-        if await toggle.count() > 0 and await toggle.get_attribute("aria-expanded") != "true":
-            await toggle.click()
-            toggled = True
-    if toggled:
+async def _prepare_settings_view(page: Page) -> None:
+    """Expand the first room in the Settings Workspace tree so live device controls render."""
+    first_room = page.locator("meltem-integration-settings-card .ig-ws-room-btn").first
+    if (
+        await first_room.count() > 0
+        and await first_room.is_visible()
+        and await first_room.get_attribute("aria-expanded") != "true"
+    ):
+        await first_room.click()
+        await page.locator(
+            "meltem-integration-settings-card meltem-unit-settings-card .us-single-section"
+        ).first.wait_for(state="visible", timeout=15000)
         await _blur_and_reset_pointer(page)
 
 
@@ -1065,21 +1052,15 @@ async def _capture_desktop_dashboard_views(
             ("meltem-filter-maintenance-card", "meltem-system-health-card", "hui-logbook-card"),
         )
 
-    if cap.wants("dashboard-device-config"):
-        dc_tags = (
-            "meltem-device-config-hub-card",
-            "meltem-unit-settings-card",
-            "meltem-schedule-card",
-        )
+    if cap.wants("dashboard-settings"):
+        settings_tags = ("meltem-integration-settings-card",)
         await cap.navigate(
-            "/meltem-ventilation/device-config",
-            width=VIEWPORT_DEVICE_CONFIG["width"],
-            required_tags=dc_tags,
+            "/meltem-ventilation/settings",
+            width=VIEWPORT_SETTINGS["width"],
+            required_tags=settings_tags,
         )
-        await _prepare_device_config_view(cap.page)
-        await cap.capture_selectors(
-            "dashboard-device-config", VIEWPORT_DEVICE_CONFIG["width"], dc_tags
-        )
+        await _prepare_settings_view(cap.page)
+        await cap.capture_selectors("dashboard-settings", VIEWPORT_SETTINGS["width"], settings_tags)
 
 
 async def _capture_desktop_views(
@@ -1158,6 +1139,7 @@ async def _capture_responsive_views(
         "meltem-unit-settings-card",
         "meltem-schedule-card",
         "meltem-device-config-hub-card",
+        "meltem-integration-settings-card",
         "meltem-filter-maintenance-card",
         "meltem-system-health-card",
         "hui-logbook-card",
@@ -1180,8 +1162,8 @@ async def _capture_responsive_views(
                 await _prepare_cross_vent_view(cap.page)
             elif view.slug == "maintenance":
                 await _prepare_maintenance_view(cap.page, logbook_timeout_ms=3000)
-            elif view.slug == "device-config":
-                await _prepare_device_config_view(cap.page)
+            elif view.slug == "settings":
+                await _prepare_settings_view(cap.page)
 
             bottom = await _wait_for_stable(
                 cap.page,

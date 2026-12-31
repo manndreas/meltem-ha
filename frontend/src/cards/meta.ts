@@ -708,6 +708,26 @@ export const CARD_METAS = Object.freeze([
     cardSize: 5,
   }),
   _defineCardMeta({
+    tagName: "meltem-integration-settings-card",
+    name: {
+      en: "Meltem Integration & Dashboard Settings",
+      de: "Meltem Integrations- & Dashboard-Einstellungen",
+    },
+    description: {
+      en: "Centralized runtime settings for room ordering, sidebar dashboard, DIN 1946-6 ventilation concept, room volumes, external temperature sensors, filter reminders, and Modbus request rate.",
+      de: "Zentrale Einstellungen für Raumreihenfolge, Seitenleisten-Dashboard, DIN-1946-6-Lüftungskonzept, Raumvolumina, externe Temperatursensoren, Filtererinnerungen und Modbus-Abfragerate.",
+    },
+    stubDefaults: {
+      show_header: true,
+    },
+    schema: () => [_boolField("show_header"), _boolField("room_navigation_enabled")],
+    cardSize: (config) => (config?.layout === "workspace" ? 9 : 4),
+    gridOptions: (config) =>
+      config?.layout === "workspace"
+        ? { columns: "full", rows: "auto" }
+        : { columns: "full", min_columns: 6, rows: "auto" },
+  }),
+  _defineCardMeta({
     tagName: "meltem-filter-maintenance-card",
     name: {
       en: "Meltem Filter Maintenance",

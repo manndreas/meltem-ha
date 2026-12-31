@@ -91,6 +91,7 @@ describe("MeltemSystemHealthCard report-a-problem link and unit self-test", () =
       expect(query(card, ".sh-report-issue-link")).toBeNull();
       expect(query(card, ".sh-links-footer")).toBeNull();
       card.remove();
+      localStorage.clear();
     }
   });
 
@@ -442,6 +443,7 @@ describe("MeltemSystemHealthCard report-a-problem link and unit self-test", () =
     await card.updateComplete;
     expect(callWS).toHaveBeenCalledWith({ type: WS_CANCEL_SELF_TEST, language: "en" });
     card.remove();
+    localStorage.clear();
     pendingCancel.reject(new Error("late cancel error"));
     await settle(card);
     expect(toasts.events).toEqual([]);
@@ -638,6 +640,7 @@ describe("MeltemSystemHealthCard report-a-problem link and unit self-test", () =
       "Report a problem",
     );
     card.remove();
+    localStorage.clear();
 
     // All-passing self-test omits issue hint and hides last-run hint when dates are missing.
     const passingCard = mountHealthCard(
@@ -719,5 +722,6 @@ describe("MeltemSystemHealthCard report-a-problem link and unit self-test", () =
     expect(query(card, "#sh-selftest-panel .mv-alert-row.sev-info")).toBeNull();
     expect(mustQuery<HTMLButtonElement>(card, ".sh-selftest-start").disabled).toBe(false);
     card.remove();
+    localStorage.clear();
   });
 });

@@ -12,6 +12,7 @@ import {
 } from "../src/cards/climate_chart/climate-chart-chrome.ts";
 import {
   type ChartSeriesDescriptor,
+  HOUSE_EXHAUST_AVG_KEY,
   HOUSE_OUTDOOR_TEMP_KEY,
   HOUSE_SUPPLY_AVG_KEY,
   HOUSE_TEMP_AVG_KEY,
@@ -55,6 +56,9 @@ describe("climate-chart-chrome helpers", () => {
       xTicks: [],
       midnightMarkers: [],
       bounds: { min: 20, max: 40 },
+      allDinRefLines: [],
+      dinRefLines: [],
+      statusBands: [],
       ...overrides,
     };
   }
@@ -947,8 +951,9 @@ describe("climate-chart-chrome helpers", () => {
         text: en,
       }),
     );
+    expect(realPeakHost.textContent).toContain("Avg 850\u00a0ppm");
     expect(realPeakHost.textContent).toContain("Peak 1050\u00a0ppm");
-    expect(realPeakHost.querySelectorAll('.mc-span-text[aria-hidden="true"]')).toHaveLength(1);
+    expect(realPeakHost.querySelectorAll('.mc-span-text[aria-hidden="true"]')).toHaveLength(2);
 
     // Non-finite peak timestamp and empty effectiveMap entry are guarded cleanly without showing "(—)".
     const badPeakTsHost = mountTemplate(
@@ -1274,5 +1279,170 @@ describe("climate-chart-chrome helpers", () => {
     expect(supplyOnlyHost.textContent).toContain("24h range: 18.0\u00a0°C – 19.6\u00a0°C");
     expect(supplyOnlyHost.textContent).not.toContain("1 room");
     expect(supplyOnlyHost.querySelector(".mc-summary-row mv-tooltip")).not.toBeNull();
+  });
+
+  it("uses exhaust-specific excluded tooltip, renders Avg for single-room temp without dir=ltr on localized mean, and keeps airflow-only house title", () => {
+    const en = createChartTextHelper("en");
+    const de = createChartTextHelper("de");
+
+    // Plain-unit exhaust house with one unit lacking exhaust_temperature uses no_exhaust_sensor_hint.
+    const plainExhaustHouse = makeHouseClimateHistoryMeta({
+      available_units: [
+        { key: "slave_2", name: "Living", available: true },
+        { key: "slave_3", name: "Bath", available: true },
+        { key: "slave_4", name: "Hallway", available: true },
+      ],
+      compare_units: [
+        makeClimateCompareUnit({
+          key: "slave_2",
+          name: "Living",
+          entities: { exhaust_temperature: "sensor.living_exh" },
+        }),
+        makeClimateCompareUnit({
+          key: "slave_3",
+          name: "Bath",
+          entities: { exhaust_temperature: "sensor.bath_exh" },
+        }),
+      ],
+    });
+    const exhaustSummaryEn = mountTemplate(
+      renderSummaryText({
+        meta: plainExhaustHouse,
+        states: undefined,
+        metric: "temp",
+        seriesRange: "24h",
+        geom: makePlotGeometry({
+          meta: plainExhaustHouse,
+          visibleSeries: [
+            { key: HOUSE_EXHAUST_AVG_KEY, color: "#f57c00", aggregateKind: "house_exhaust_avg" },
+          ],
+          effectiveMap: {
+            [HOUSE_EXHAUST_AVG_KEY]: [
+              { t: 1000, v: 9.0, min: 8.5, max: 9.5 },
+              { t: 2000, v: 11.0, min: 10.5, max: 11.5 },
+            ],
+          },
+          bounds: { min: 8.5, max: 11.5 },
+        }),
+        seriesMatches: true,
+        renderHumidityMode: "rh",
+        displayUnit: "°C",
+        text: en,
+      }),
+    );
+    const tipEn = exhaustSummaryEn.querySelector(".mc-room-count-wrap mv-tooltip");
+    expect(tipEn?.getAttribute("text")).toBe("Without exhaust air temperature sensor: Hallway");
+    expect(tipEn?.getAttribute("label")).toBe("Units without exhaust temperature sensor");
+    // Localized summary_avg uses bare <bdi> without dir="ltr".
+    const meanBdi = Array.from(exhaustSummaryEn.querySelectorAll("bdi")).find((b) =>
+      b.textContent?.includes("Avg"),
+    );
+    expect(meanBdi).toBeDefined();
+    expect(meanBdi?.getAttribute("dir")).toBeNull();
+
+    const exhaustSummaryDe = mountTemplate(
+      renderSummaryText({
+        meta: plainExhaustHouse,
+        states: undefined,
+        metric: "temp",
+        seriesRange: "24h",
+        geom: makePlotGeometry({
+          meta: plainExhaustHouse,
+          visibleSeries: [
+            { key: HOUSE_EXHAUST_AVG_KEY, color: "#f57c00", aggregateKind: "house_exhaust_avg" },
+          ],
+          effectiveMap: {
+            [HOUSE_EXHAUST_AVG_KEY]: [{ t: 1000, v: 10.0 }],
+          },
+          bounds: { min: 10.0, max: 10.0 },
+        }),
+        seriesMatches: true,
+        renderHumidityMode: "rh",
+        displayUnit: "°C",
+        text: de,
+      }),
+    );
+    const tipDe = exhaustSummaryDe.querySelector(".mc-room-count-wrap mv-tooltip");
+    expect(tipDe?.getAttribute("text")).toBe("Ohne Fortlufttemperatursensor: Hallway");
+    expect(tipDe?.getAttribute("label")).toBe("Geräte ohne Fortluftsensor");
+
+    // Single-room extract temperature renders Avg mean alongside Room span.
+    const singleRoomTemp = mountTemplate(
+      renderSummaryText({
+        meta: sampleMeta(),
+        states: undefined,
+        metric: "temp",
+        seriesRange: "24h",
+        geom: makePlotGeometry({
+          visibleSeries: [{ key: "extract_air_temperature", color: "#f57c00" }],
+          effectiveMap: {
+            extract_air_temperature: [
+              { t: 1000, v: 20.0 },
+              { t: 2000, v: 22.0 },
+            ],
+          },
+          bounds: { min: 20.0, max: 22.0 },
+        }),
+        seriesMatches: true,
+        renderHumidityMode: "rh",
+        displayUnit: "°C",
+        text: en,
+      }),
+    );
+    expect(singleRoomTemp.textContent).toContain("Avg 21.0\u00a0°C");
+    expect(singleRoomTemp.textContent).toContain("Room 20.0\u00a0°C – 22.0\u00a0°C");
+
+    // Single visible room in house temperature view also renders Avg mean.
+    const singleHouseRoom = mountTemplate(
+      renderSummaryText({
+        meta: plainExhaustHouse,
+        states: undefined,
+        metric: "temp",
+        seriesRange: "24h",
+        geom: makePlotGeometry({
+          meta: plainExhaustHouse,
+          visibleSeries: [{ key: "room_slave_2", color: "#0288d1" }],
+          effectiveMap: {
+            room_slave_2: [
+              { t: 1000, v: 9.0 },
+              { t: 2000, v: 11.0 },
+            ],
+          },
+          bounds: { min: 9.0, max: 11.0 },
+        }),
+        seriesMatches: true,
+        renderHumidityMode: "rh",
+        displayUnit: "°C",
+        text: en,
+      }),
+    );
+    expect(singleHouseRoom.textContent).toContain("Avg 10.0\u00a0°C");
+
+    // Airflow-only house compare_units use Whole-house airflow history title instead of Room climate comparison.
+    const airflowOnlyHouse = makeHouseClimateHistoryMeta({
+      compare_units: [
+        makeClimateCompareUnit({
+          key: "slave_2",
+          name: "Living",
+          entities: {
+            supply_air_flow: "sensor.living_sup",
+            extract_air_flow: "sensor.living_ext",
+          },
+        }),
+      ],
+    });
+    const headerHost = mountTemplate(
+      renderChartHeader({
+        meta: airflowOnlyHouse,
+        config: { scope: "house", show_header: true },
+        selectedTarget: null,
+        isWideHeader: false,
+        text: en,
+        onSelectTarget: vi.fn(),
+      }),
+    );
+    expect(headerHost.querySelector(".mv-card-title")?.textContent?.trim()).toBe(
+      "Whole-house airflow history",
+    );
   });
 });

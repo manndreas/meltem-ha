@@ -591,7 +591,7 @@ export function renderGatewayManagementSection(
                     aria-busy=${actionKind === "sync_tz" ? "true" : nothing}
                     @click=${() => opts.onSyncGatewayTime(data.entry_id)}
                   >
-                    <ha-icon icon="mdi:clock-sync-outline" aria-hidden="true"></ha-icon>
+                    <ha-icon icon="mdi:update" aria-hidden="true"></ha-icon>
                     <span>
                       ${text.t(
                         actionKind === "sync_tz"

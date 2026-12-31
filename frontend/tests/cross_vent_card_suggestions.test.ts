@@ -242,6 +242,15 @@ describe("MeltemCrossVentilationCard suggestions & local favorites", () => {
     await card.updateComplete;
     expect(card.shadowRoot?.querySelector(".mv-cv-fav-confirm")).toBeNull();
 
+    // Outside pointerdown dismisses favorite delete confirm popout cleanly.
+    clickButton(card, ".mv-cv-fav-delete");
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelector(".mv-cv-fav-confirm")).not.toBeNull();
+    const outsidePtr = new Event("pointerdown", { bubbles: true, composed: true });
+    document.body.dispatchEvent(outsidePtr);
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelector(".mv-cv-fav-confirm")).toBeNull();
+
     await deleteFavoriteViaUi(card);
     expect(card.shadowRoot?.querySelectorAll(".mv-cv-fav-pill")).toHaveLength(0);
     expect(card.shadowRoot?.querySelectorAll(".mv-cv-preset-btn")).toHaveLength(1);

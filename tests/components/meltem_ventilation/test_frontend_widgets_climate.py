@@ -308,14 +308,15 @@ class TestClimateChartAndMatrixWidgets:
     ) -> None:
         entry, _ = self._setup_multi_room_climate_entry(hass)
 
-        # House compare_units includes only climate rooms (skips s_plain) and hides opt-in thermal power.
+        # House compare_units includes only climate rooms (skips s_plain) in default alphabetical order.
         house_meta = build_climate_history_meta_response(hass, scope="house", language="en")
         assert [u["key"] for u in house_meta["compare_units"]] == [
-            "slave_2",
             "slave_3",
-            "slave_4",
             "slave_5",
+            "slave_2",
+            "slave_4",
         ]
+        compare_by_key = {u["key"]: u for u in house_meta["compare_units"]}
         compare_keys = {key for u in house_meta["compare_units"] for key in u["entities"]}
         assert {
             "extract_air_temperature",
@@ -328,11 +329,11 @@ class TestClimateChartAndMatrixWidgets:
         } <= compare_keys
         assert "heat_recovery_power" not in house_meta["entities"]
         assert "heat_loss_power" not in house_meta["entities"]
-        assert house_meta["compare_units"][0]["live"]["extract_air_temperature"] == 21.6
-        assert house_meta["compare_units"][0]["live"]["supply_air_temperature"] == 19.4
-        assert house_meta["compare_units"][0]["live"]["outdoor_air_temperature"] == 4.0
-        assert house_meta["compare_units"][0]["live"]["co2_extract_air"] == 840.0
-        assert house_meta["compare_units"][2]["live"]["voc_extract_air"] == 390.0
+        assert compare_by_key["slave_2"]["live"]["extract_air_temperature"] == 21.6
+        assert compare_by_key["slave_2"]["live"]["supply_air_temperature"] == 19.4
+        assert compare_by_key["slave_2"]["live"]["outdoor_air_temperature"] == 4.0
+        assert compare_by_key["slave_2"]["live"]["co2_extract_air"] == 840.0
+        assert compare_by_key["slave_4"]["live"]["voc_extract_air"] == 390.0
 
         # Disabling all compare entities on kids omits kids from compare_units.
         ent_reg = er.async_get(hass)
@@ -345,7 +346,7 @@ class TestClimateChartAndMatrixWidgets:
         assert [
             u["key"]
             for u in build_climate_history_meta_response(hass, scope="house")["compare_units"]
-        ] == ["slave_2", "slave_3", "slave_4"]
+        ] == ["slave_3", "slave_2", "slave_4"]
 
     async def test_room_and_house_history_meta_surface_opt_in_thermal_power(
         self, hass: HomeAssistant
@@ -401,13 +402,13 @@ class TestClimateChartAndMatrixWidgets:
         assert matrix["outdoor_air_temperature"] == 4.1
         assert matrix["outdoor_temperature_entity_id"] == living_outdoor
         assert [u["key"] for u in matrix["units"]] == [
-            "slave_2",
-            "slave_3",
-            "slave_4",
-            "slave_5",
             "slave_6",
+            "slave_3",
+            "slave_5",
+            "slave_2",
+            "slave_4",
         ]
-        m_living, _, m_office, _, m_bath = matrix["units"]
+        m_bath, _, _, m_living, m_office = matrix["units"]
         assert m_living["extract_air_temperature"] == 21.6
         assert m_living["humidity_extract_air"] == 55
         assert m_living["dehumidification_possible"] is True
@@ -817,3 +818,345 @@ class TestVentilationConceptAndMoldRiskWidgets:
         assert coordinator_ventilation_concept_evaluation(bad) is None  # type: ignore[arg-type]
 
         assert coordinator_room_volume(zero, "slave_2") is None  # type: ignore[arg-type]
+
+    async def test_plain_house_compare_exhaust_airflow_din_status_and_external_outdoor(
+        self, hass: HomeAssistant
+    ) -> None:
+        from custom_components.meltem_ventilation.frontend._widget_common import (
+            coordinator_external_outdoor_temperature,
+        )
+        from custom_components.meltem_ventilation.frontend.widgets_overview import (
+            build_cross_ventilation_response,
+        )
+        from custom_components.meltem_ventilation.ventilation_concept import (
+            CONF_LIVING_AREA_M2,
+            CONF_OUTDOOR_TEMPERATURE_ENTITY,
+        )
+
+        rooms = [
+            RoomConfig(key="slave_2", name="Living", profile="ii_plain", slave=2),
+            RoomConfig(key="slave_3", name="Bedroom", profile="ii_plain", slave=3),
+        ]
+        state_by_key = {
+            "slave_2": with_fresh_read_groups(
+                RoomState(supply_air_flow=30, extract_air_flow=30, exhaust_temperature=14.2),
+                "flow",
+                "temperature",
+            ),
+            "slave_3": with_fresh_read_groups(
+                RoomState(supply_air_flow=20, extract_air_flow=20, exhaust_temperature=13.6),
+                "flow",
+                "temperature",
+            ),
+        }
+        entry, coord = attach_loaded_entry(
+            hass,
+            rooms=rooms,
+            states=state_by_key,
+            transport_diag={"seconds_since_any_answer": 2.0},
+        )
+        for room in rooms:
+            register_unit_entities(
+                hass,
+                entry,
+                room.key,
+                [
+                    ("sensor", "supply_air_flow"),
+                    ("sensor", "extract_air_flow"),
+                    ("sensor", "exhaust_temperature"),
+                ],
+            )
+        hass.config_entries.async_update_entry(
+            entry,
+            options={
+                CONF_LIVING_AREA_M2: 120.0,
+                CONF_OUTDOOR_TEMPERATURE_ENTITY: "sensor.outdoor_station",
+            },
+        )
+        hass.states.async_set(
+            "sensor.outdoor_station",
+            "6.44",
+            {"unit_of_measurement": "°C", "device_class": "temperature"},
+        )
+        coord.refresh_building_physics_options()
+
+        assert coordinator_external_outdoor_temperature(coord) == (6.4, "sensor.outdoor_station")
+
+        # Non-temperature external outdoor sensor is never injected into plain-only house chart.
+        hass.states.async_set(
+            "sensor.outdoor_station",
+            "55",
+            {"unit_of_measurement": "%", "device_class": "humidity"},
+        )
+        invalid_house_meta = build_climate_history_meta_response(
+            hass, scope="house", entry_id=entry.entry_id
+        )
+        assert "outdoor_air_temperature" not in invalid_house_meta["entities"]
+        hass.states.async_set(
+            "sensor.outdoor_station",
+            "6.44",
+            {"unit_of_measurement": "°C", "device_class": "temperature"},
+        )
+
+        house_overview = build_house_overview_response(hass, entry_id=entry.entry_id)
+        assert house_overview["outdoor_air_temperature"] == 6.4
+        assert house_overview["outdoor_temperature_entity_id"] == "sensor.outdoor_station"
+
+        cv = build_cross_ventilation_response(hass, entry_id=entry.entry_id)
+        assert cv["outdoor_air_temperature"] == 6.4
+
+        matrix = build_climate_matrix_response(hass, entry_id=entry.entry_id)
+        assert matrix["outdoor_air_temperature"] == 6.4
+        assert matrix["outdoor_temperature_entity_id"] == "sensor.outdoor_station"
+
+        house_meta = build_climate_history_meta_response(
+            hass, scope="house", entry_id=entry.entry_id
+        )
+        assert house_meta["entities"]["outdoor_air_temperature"] == "sensor.outdoor_station"
+        assert house_meta["live"]["outdoor_air_temperature"] == 6.4
+        assert house_meta["din_moisture_protection_m3h"] is not None
+        assert house_meta["din_nominal_m3h"] is not None
+        assert len(house_meta["status_entities"]["intensive"]) == 2
+        assert len(house_meta["status_entities"]["frost_protection_active"]) == 2
+        assert len(house_meta["compare_units"]) == 2
+        by_key = {u["key"]: u for u in house_meta["compare_units"]}
+        assert "exhaust_temperature" in by_key["slave_2"]["entities"]
+        assert "supply_air_flow" in by_key["slave_2"]["entities"]
+        assert by_key["slave_2"]["live"]["exhaust_temperature"] == 14.2
+        assert by_key["slave_2"]["live"]["supply_air_flow"] == 30.0
+
+        room_meta = build_climate_history_meta_response(
+            hass, scope="room", unit="slave_2", entry_id=entry.entry_id
+        )
+        assert room_meta["entities"]["outdoor_air_temperature"] == "sensor.outdoor_station"
+        assert room_meta["live"]["outdoor_air_temperature"] == 6.4
+        assert room_meta["din_moisture_protection_m3h"] is None
+        assert len(room_meta["status_entities"]["intensive"]) == 1
+        assert len(room_meta["status_entities"]["frost_protection_active"]) == 1
+
+        # Updating external outdoor temperature triggers frontend update without errors.
+        hass.states.async_set(
+            "sensor.outdoor_station",
+            "5.8",
+            {"unit_of_measurement": "°C", "device_class": "temperature"},
+        )
+        await hass.async_block_till_done()
+        assert coord.external_outdoor_temperature() == 5.8
+        coord._unloading = True
+        coord.refresh_building_physics_options()
+
+    async def test_external_outdoor_validation_precedence_notifications_and_gating(
+        self, hass: HomeAssistant
+    ) -> None:
+        from custom_components.meltem_ventilation.frontend._widget_common import (
+            coordinator_external_outdoor_temperature,
+        )
+        from custom_components.meltem_ventilation.frontend.subscriptions import (
+            FRONTEND_TOPIC_ALL,
+            FRONTEND_TOPIC_ROOM,
+        )
+        from custom_components.meltem_ventilation.ventilation_concept import (
+            CONF_OUTDOOR_TEMPERATURE_ENTITY,
+            CONF_SURFACE_TEMPERATURE_ENTITIES,
+        )
+
+        # Room 1 has humidity/outdoor sensor; Room 2 is plain with restricted supported_entity_keys.
+        room_fc = RoomConfig(key="slave_2", name="Living", profile="ii_fc", slave=2)
+        room_limited = RoomConfig(
+            key="slave_3",
+            name="Utility",
+            profile="ii_plain",
+            slave=3,
+            supported_entity_keys=frozenset({"supply_air_flow", "extract_air_flow"}),
+        )
+        entry, coord = attach_loaded_entry(
+            hass,
+            rooms=[room_fc, room_limited],
+            states={
+                "slave_2": with_fresh_read_groups(
+                    RoomState(
+                        supply_air_flow=35,
+                        extract_air_flow=35,
+                        outdoor_air_temperature=7.2,
+                        extract_air_temperature=21.0,
+                        humidity_extract_air=50,
+                    ),
+                    "flow",
+                    "temperature",
+                    "air_quality",
+                ),
+                # Stale flow group on room_limited tests compare_units flow_ok=False branch.
+                "slave_3": RoomState(supply_air_flow=25, extract_air_flow=25),
+            },
+            transport_diag={"seconds_since_any_answer": 2.0},
+        )
+        register_unit_entities(
+            hass,
+            entry,
+            "slave_2",
+            [("sensor", "supply_air_flow"), ("sensor", "outdoor_air_temperature")],
+        )
+        register_unit_entities(
+            hass,
+            entry,
+            "slave_3",
+            [("sensor", "supply_air_flow"), ("sensor", "extract_air_flow")],
+        )
+
+        # 1) Non-temperature unit and non-temperature device_class return (None, None)
+        #    and are never injected into chart_entities["outdoor_air_temperature"].
+        hass.config_entries.async_update_entry(
+            entry,
+            options={CONF_OUTDOOR_TEMPERATURE_ENTITY: "sensor.wrong_sensor"},
+        )
+        hass.states.async_set(
+            "sensor.wrong_sensor",
+            "55",
+            {"unit_of_measurement": "%", "device_class": "humidity"},
+        )
+        assert coordinator_external_outdoor_temperature(coord) == (None, None)
+
+        hass.states.async_set(
+            "sensor.wrong_sensor",
+            "55",
+            {"device_class": "humidity"},
+        )
+        assert coordinator_external_outdoor_temperature(coord) == (None, None)
+
+        # Temporarily unavailable valid temperature sensor still returns (None, entity_id).
+        hass.states.async_set(
+            "sensor.wrong_sensor",
+            "unavailable",
+            {"unit_of_measurement": "°C", "device_class": "temperature"},
+        )
+        assert coordinator_external_outdoor_temperature(coord) == (None, "sensor.wrong_sensor")
+
+        # Valid temperature sensor on room_limited (which has no Meltem outdoor sensor):
+        # house chart keeps Meltem sensor precedence while room_limited uses external fallback.
+        hass.states.async_set(
+            "sensor.wrong_sensor",
+            "3.5",
+            {"unit_of_measurement": "°C", "device_class": "temperature"},
+        )
+        house_meta = build_climate_history_meta_response(
+            hass, scope="house", entry_id=entry.entry_id
+        )
+        assert "outdoor_air_temperature" not in house_meta["entities"]
+        # room_limited has intensive/frost_protection_active excluded by supported_entity_keys!
+        assert len(house_meta["status_entities"]["intensive"]) == 1
+        assert len(house_meta["status_entities"]["frost_protection_active"]) == 1
+        # Stale flow group on room_limited produces None live airflow in compare_units.
+        compare_by_key = {u["key"]: u for u in house_meta["compare_units"]}
+        assert compare_by_key["slave_3"]["live"]["supply_air_flow"] is None
+        assert compare_by_key["slave_3"]["live"]["extract_air_flow"] is None
+
+        # Room meta for room_limited omits unsupported status_entities and injects external outdoor.
+        limited_meta = build_climate_history_meta_response(
+            hass, scope="room", unit="slave_3", entry_id=entry.entry_id
+        )
+        assert limited_meta["status_entities"] == {}
+        assert limited_meta["entities"]["outdoor_air_temperature"] == "sensor.wrong_sensor"
+        assert limited_meta["live"]["outdoor_air_temperature"] == 3.5
+
+        # Meltem outdoor sensor takes precedence in house overview & matrix when online,
+        # and falls back to external sensor when Meltem temperature group is stale/offline.
+        house_online = build_house_overview_response(hass, entry_id=entry.entry_id)
+        assert house_online["outdoor_air_temperature"] == 7.2
+        matrix_online = build_climate_matrix_response(hass, entry_id=entry.entry_id)
+        assert matrix_online["outdoor_air_temperature"] == 7.2
+
+        coord.data["slave_2"] = with_fresh_read_groups(
+            RoomState(supply_air_flow=35, extract_air_flow=35, outdoor_air_temperature=7.2),
+            "flow",
+        )
+        house_fallback = build_house_overview_response(hass, entry_id=entry.entry_id)
+        assert house_fallback["outdoor_air_temperature"] == 3.5
+        assert house_fallback["outdoor_temperature_entity_id"] == "sensor.wrong_sensor"
+        matrix_fallback = build_climate_matrix_response(hass, entry_id=entry.entry_id)
+        assert matrix_fallback["outdoor_air_temperature"] == 3.5
+        assert matrix_fallback["outdoor_temperature_entity_id"] == "sensor.wrong_sensor"
+
+        # Disabled status entities on room_fc are excluded from status_entities too.
+        ent_reg = er.async_get(hass)
+        for status_domain, status_key in (
+            ("switch", "intensive"),
+            ("binary_sensor", "frost_protection_active"),
+        ):
+            eid = ent_reg.async_get_entity_id(
+                status_domain, DOMAIN, room_entity_unique_id(entry.entry_id, "slave_2", status_key)
+            )
+            assert eid is not None
+            ent_reg.async_update_entity(eid, disabled_by=er.RegistryEntryDisabler.USER)
+        fc_meta = build_climate_history_meta_response(
+            hass, scope="room", unit="slave_2", entry_id=entry.entry_id
+        )
+        assert fc_meta["status_entities"] == {}
+
+        # 2) Notification gating in coordinator/building_physics.py:
+        #    - Outdoor-only sensor change notifies FRONTEND_TOPIC_ALL and skips building_physics listeners.
+        #    - Same entity as BOTH surface & outdoor notifies building_physics listeners AND
+        #      dispatches FRONTEND_TOPIC_ALL once without redundant FRONTEND_TOPIC_ROOM.
+        bp_listener_calls = 0
+
+        def _on_bp() -> None:
+            nonlocal bp_listener_calls
+            bp_listener_calls += 1
+
+        unsub_bp = coord.async_add_building_physics_listener(_on_bp)
+        try:
+            hass.config_entries.async_update_entry(
+                entry,
+                options={
+                    CONF_OUTDOOR_TEMPERATURE_ENTITY: "sensor.outdoor_only",
+                    CONF_SURFACE_TEMPERATURE_ENTITIES: {"slave_2": "sensor.wall_only"},
+                },
+            )
+            hass.states.async_set("sensor.outdoor_only", "4.0", {"unit_of_measurement": "°C"})
+            hass.states.async_set("sensor.wall_only", "15.0", {"unit_of_measurement": "°C"})
+            coord.refresh_building_physics_options()
+            bp_listener_calls = 0
+
+            with patch(
+                "custom_components.meltem_ventilation.coordinator.async_notify_frontend_update"
+            ) as notify_mock:
+                hass.states.async_set("sensor.outdoor_only", "4.5", {"unit_of_measurement": "°C"})
+                await hass.async_block_till_done()
+                assert bp_listener_calls == 0
+                assert [c.kwargs["topic"] for c in notify_mock.call_args_list] == [
+                    FRONTEND_TOPIC_ALL
+                ]
+
+                notify_mock.reset_mock()
+                hass.states.async_set("sensor.wall_only", "14.2", {"unit_of_measurement": "°C"})
+                await hass.async_block_till_done()
+                assert bp_listener_calls == 1
+                assert [
+                    (c.kwargs["topic"], c.kwargs.get("room_key"))
+                    for c in notify_mock.call_args_list
+                ] == [(FRONTEND_TOPIC_ROOM, "slave_2")]
+
+            # Now configure the SAME entity as both surface and outdoor sensor.
+            hass.config_entries.async_update_entry(
+                entry,
+                options={
+                    CONF_OUTDOOR_TEMPERATURE_ENTITY: "sensor.shared_temp",
+                    CONF_SURFACE_TEMPERATURE_ENTITIES: {"slave_2": "sensor.shared_temp"},
+                },
+            )
+            hass.states.async_set("sensor.shared_temp", "10.0", {"unit_of_measurement": "°C"})
+            coord.refresh_building_physics_options()
+            bp_listener_calls = 0
+
+            with patch(
+                "custom_components.meltem_ventilation.coordinator.async_notify_frontend_update"
+            ) as notify_mock:
+                hass.states.async_set("sensor.shared_temp", "9.5", {"unit_of_measurement": "°C"})
+                await hass.async_block_till_done()
+                assert bp_listener_calls == 1
+                assert [c.kwargs["topic"] for c in notify_mock.call_args_list] == [
+                    FRONTEND_TOPIC_ALL
+                ]
+        finally:
+            unsub_bp()
+            coord._unloading = True
+            coord.refresh_building_physics_options()

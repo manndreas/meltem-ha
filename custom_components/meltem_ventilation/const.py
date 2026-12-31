@@ -109,6 +109,8 @@ class WriteStatus(StrEnum):
 
 CONF_MAX_REQUESTS_PER_SECOND: Final = "max_requests_per_second"
 CONF_SHOW_SIDEBAR_DASHBOARD: Final = "show_sidebar_dashboard"
+CONF_ROOM_SORT_MODE: Final = "room_sort_mode"
+CONF_ROOM_ORDER: Final = "room_order"
 CONF_PORT: Final = "port"
 CONF_CONNECTION_TYPE: Final = "connection_type"
 CONF_HOST: Final = "host"
@@ -139,6 +141,14 @@ MAX_UNIT_SLAVE: Final = DEFAULT_SCAN_SLAVE_END
 MAX_GATEWAY_UNITS: Final = MAX_UNIT_SLAVE - MIN_UNIT_SLAVE + 1
 DEFAULT_MAX_REQUESTS_PER_SECOND: Final = 4.0
 DEFAULT_SHOW_SIDEBAR_DASHBOARD: Final = True
+type RoomSortMode = Literal["floor_and_name", "name", "slave", "custom"]
+ROOM_SORT_MODES: Final[tuple[RoomSortMode, ...]] = (
+    "floor_and_name",
+    "name",
+    "slave",
+    "custom",
+)
+DEFAULT_ROOM_SORT_MODE: Final[RoomSortMode] = "floor_and_name"
 MIN_MAX_REQUESTS_PER_SECOND: Final = 0.5
 MAX_MAX_REQUESTS_PER_SECOND: Final = 10.0
 
@@ -187,6 +197,11 @@ READ_FAILURE_THRESHOLD: Final = 3
 # The status map already shows a committed mode write at the first read (HW-2),
 # so this is a margin; the regular polls confirm a write the readback misses.
 WRITE_SETTLE_SECONDS: Final = 0.5
+# Grace window during which an unchanged pre-write gateway cache read keeps a
+# mode write pending (instead of flashing a transient mismatch while 868 MHz RF
+# settles after startup or a radio retry) and schedules a follow-up poll.
+WRITE_MISMATCH_GRACE_SECONDS: Final = 4.0
+WRITE_RETRY_READBACK_DELAY_SECONDS: Final = 2.0
 # Not measured: no -F or -FC unit was available for HW-2.
 CONTROL_SETTING_SETTLE_SECONDS: Final = 1.5
 WRITE_CONFIRMATION_TIMEOUT_SECONDS: Final = 30.0
@@ -1254,6 +1269,8 @@ __all__ = [
     "WRITE_CONFIRMATION_TIMEOUT_SECONDS",
     "WRITE_HEALTH_RETENTION_SECONDS",
     "WRITE_KEY_TIME_PROGRAM",
+    "WRITE_MISMATCH_GRACE_SECONDS",
+    "WRITE_RETRY_READBACK_DELAY_SECONDS",
     "WRITE_SETTLE_SECONDS",
     "ConnectionType",
     "Direction",

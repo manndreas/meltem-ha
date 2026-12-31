@@ -1117,9 +1117,19 @@ describe("MeltemUnitSettingsCard rendering & flat hairline layout", () => {
     expect(modeLedField.querySelector(".us-field-foot")?.textContent).toContain("0–180\u00a0s");
     expect(statusLedField.querySelector(".us-num-unit")?.textContent?.trim()).toBe("s");
 
-    // Expand Keypad -> toggle keypad_enabled to false -> collapsed summary immediately appends "· Keypad locked".
+    // Expand Keypad -> verify M-WRG-II key order (1-3 -> Key 4 -> Intensive Key 5) and keypad lock summary.
     getSectionBtn(elIiEn, "keypad").click();
     await elIiEn.updateComplete;
+    const keypadTitlesEn = Array.from(
+      requireEl(elIiEn, '[data-section-wrap="keypad"] .us-disclosure-body').querySelectorAll(
+        ".us-block-title",
+      ),
+    ).map((el) => el.textContent?.trim());
+    expect(keypadTitlesEn).toEqual([
+      "Keypad presets",
+      "Key 4 (directional)",
+      "Intensive ventilation (Key 5)",
+    ]);
     const keypadSwitchEn = requireEl<HTMLButtonElement>(
       elIiEn,
       '[data-field-key="keypad_enabled"] button[role="switch"]',
@@ -1154,8 +1164,19 @@ describe("MeltemUnitSettingsCard rendering & flat hairline layout", () => {
     expect(
       getSectionBtn(elIiDe, "standby").querySelector(".us-disclosure-title")?.textContent?.trim(),
     ).toBe("Standby, Akustik & LEDs");
+    getSectionBtn(elIiDe, "keypad").click();
     getSectionBtn(elIiDe, "standby").click();
     await elIiDe.updateComplete;
+    const keypadTitlesDe = Array.from(
+      requireEl(elIiDe, '[data-section-wrap="keypad"] .us-disclosure-body').querySelectorAll(
+        ".us-block-title",
+      ),
+    ).map((el) => el.textContent?.trim());
+    expect(keypadTitlesDe).toEqual([
+      "Tastenfeld-Stufen",
+      "Taste 4 (gerichtet)",
+      "Intensivlüftung (Taste 5)",
+    ]);
     expect(
       requireEl(elIiDe, '[data-field-key="mode_led_on_time"] .us-field-foot').textContent,
     ).toContain("0–180\u00a0s");
@@ -1208,6 +1229,12 @@ describe("MeltemUnitSettingsCard rendering & flat hairline layout", () => {
     getSectionBtn(elS, "keypad").click();
     getSectionBtn(elS, "standby").click();
     await elS.updateComplete;
+    const keypadTitlesS = Array.from(
+      requireEl(elS, '[data-section-wrap="keypad"] .us-disclosure-body').querySelectorAll(
+        ".us-block-title",
+      ),
+    ).map((el) => el.textContent?.trim());
+    expect(keypadTitlesS).toEqual(["Keypad presets", "Intensive ventilation"]);
     expect(elS.shadowRoot?.querySelector('[data-field-key="keypad_enabled"]')).not.toBeNull();
     expect(elS.shadowRoot?.querySelector('[data-field-key="mode_led_on_time"]')).toBeNull();
     expect(elS.shadowRoot?.querySelector('[data-field-key="status_led_on_time"]')).toBeNull();

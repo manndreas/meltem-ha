@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import { commands, userEvent } from "vitest/browser";
 
+import type { MeltemDeviceConfigHubCard } from "../../src/cards/device_config_hub/device-config-hub-card.ts";
 import type { MeltemFilterMaintenanceCard } from "../../src/cards/filters/filter-maintenance-card.ts";
+import type { MeltemScheduleCard } from "../../src/cards/schedule/schedule-card.ts";
 import type { MeltemSystemHealthCard } from "../../src/cards/system_health/system-health-card.ts";
 import type { MeltemUnitSettingsCard } from "../../src/cards/unit_settings/unit-settings-card.ts";
 import {
@@ -29,9 +31,11 @@ import {
   contrastRatio,
   type MountCardOptions,
   type MountedCard,
+  makeBrowserDeviceConfigHubPayload,
   makeBrowserFilterPayload,
   makeBrowserHass,
   makeBrowserHealthPayload,
+  makeBrowserUnitSchedulePayload,
   makeBrowserUnitSettingsPayload,
   mountCard,
   parseRgba,
@@ -591,6 +595,45 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
               2,
               `${ctxLabel} cross-air`,
             );
+            // Subgrid keeps Intensive Airflow slider row and Intensive Duration stepper row level
+            // despite the duration quick-select chips in the right-hand header.
+            const airflowCtrl = requireEl(
+              root,
+              '[data-field-key="intensive_airflow"] .us-slider-row',
+              ctxLabel,
+            ).getBoundingClientRect();
+            const durationCtrl = requireEl(
+              root,
+              '[data-field-key="intensive_duration"] .us-stepper',
+              ctxLabel,
+            ).getBoundingClientRect();
+            expect(
+              Math.abs(airflowCtrl.top - durationCtrl.top),
+              `${ctxLabel} intensive controls must align horizontally`,
+            ).toBeLessThanOrEqual(1);
+            expect(
+              Math.abs(airflowCtrl.height - durationCtrl.height),
+              `${ctxLabel} intensive control rows must share height`,
+            ).toBeLessThanOrEqual(1);
+            // Range/hint caption in `.us-field-foot` sits centered under the stepper value box.
+            const durationBox = requireEl(
+              root,
+              '[data-field-key="intensive_duration"] .us-num-wrap',
+              ctxLabel,
+            ).getBoundingClientRect();
+            const durationFootText = requireEl(
+              root,
+              '[data-field-key="intensive_duration"] .us-field-foot > span:first-child',
+              ctxLabel,
+            ).getBoundingClientRect();
+            expect(
+              Math.abs(
+                durationFootText.left +
+                  durationFootText.width / 2 -
+                  (durationBox.left + durationBox.width / 2),
+              ),
+              `${ctxLabel} stepper range hint must be centered under value`,
+            ).toBeLessThanOrEqual(1);
           }
 
           // Touch target floor >= 24px on steppers, quick chips, switches, and inputs.
@@ -2330,5 +2373,85 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
         );
       },
     );
+  });
+
+  it("clamps Schedule and Device Config Hub desktop popouts inside card and viewport bounds at 600px and 720px", async () => {
+    const assertInsideBounds = (panel: HTMLElement, haCard: HTMLElement, label: string): void => {
+      expect(getComputedStyle(panel).position, `${label} position`).toBe("absolute");
+      const cardRect = haCard.getBoundingClientRect();
+      const rect = panel.getBoundingClientRect();
+      expect(rect.left, `${label} left >= card`).toBeGreaterThanOrEqual(cardRect.left - 0.5);
+      expect(rect.right, `${label} right <= card`).toBeLessThanOrEqual(cardRect.right + 0.5);
+      expect(rect.left, `${label} left >= viewport margin`).toBeGreaterThanOrEqual(7.5);
+      expect(rect.right, `${label} right <= viewport margin`).toBeLessThanOrEqual(
+        window.innerWidth - 7.5,
+      );
+      expect(rect.top, `${label} top >= HA topbar clearance`).toBeGreaterThanOrEqual(0);
+    };
+
+    for (const [width, hostWidth, rtl] of [
+      [650, 634, false],
+      [720, undefined, false],
+      [650, 634, true],
+    ] as const) {
+      const tag = `schedule@${hostWidth ?? width}${rtl ? ":rtl" : ""}`;
+      await withMountedCard<MeltemScheduleCard>(
+        {
+          tag: "mv-browser-schedule-card",
+          width,
+          hostWidth,
+          height: 900,
+          rtl,
+          config: { unit: "slave_2", language: "de" },
+          hass: makeBrowserHass(makeBrowserUnitSchedulePayload(), "de"),
+          waitForSelector: ".sc-copy-btn",
+        },
+        async ({ card, haCard, root }) => {
+          // Copy popout
+          requireEl<HTMLButtonElement>(root, ".sc-copy-btn", tag).click();
+          await card.updateComplete;
+          assertInsideBounds(requireEl(root, ".sc-copy-panel", tag), haCard, `${tag} copy`);
+
+          // Clear all confirm popout
+          requireEl<HTMLButtonElement>(root, ".sc-clear-btn", tag).click();
+          await card.updateComplete;
+          assertInsideBounds(
+            requireEl(root, '.sc-popout-anchor[data-menu="clear"] > .mv-confirm-bar', tag),
+            haCard,
+            `${tag} clear`,
+          );
+
+          // Day Add form popout stays inside card & viewport bounds and flips when headroom above is tight
+          requireEl<HTMLButtonElement>(root, ".sc-day-add-btn", tag).click();
+          await card.updateComplete;
+          const dayForm = requireEl<HTMLElement>(root, "form.sc-form-panel", tag);
+          assertInsideBounds(dayForm, haCard, `${tag} day-add`);
+          expect(dayForm.getBoundingClientRect().top, `${tag} day-add top`).toBeGreaterThanOrEqual(
+            63.5,
+          );
+          assertNoOverflow(haCard, tag);
+        },
+      );
+
+      const hubTag = `hub@${hostWidth ?? width}${rtl ? ":rtl" : ""}`;
+      await withMountedCard<MeltemDeviceConfigHubCard>(
+        {
+          tag: "mv-browser-device-config-hub-card",
+          width,
+          hostWidth,
+          height: 900,
+          rtl,
+          config: { show_header: true, language: "de" },
+          hass: makeBrowserHass(makeBrowserDeviceConfigHubPayload(), "de"),
+          waitForSelector: ".dc-align-toggle",
+        },
+        async ({ card, haCard, root }) => {
+          requireEl<HTMLButtonElement>(root, ".dc-align-toggle", hubTag).click();
+          await card.updateComplete;
+          assertInsideBounds(requireEl(root, ".dc-align-panel", hubTag), haCard, `${hubTag} align`);
+          assertNoOverflow(haCard, hubTag);
+        },
+      );
+    }
   });
 });

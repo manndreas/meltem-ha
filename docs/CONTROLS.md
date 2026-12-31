@@ -16,15 +16,16 @@ remain safe:
   airflow & duration, app program parameters, hardware cross-ventilation
   defaults, standby & acoustics, humidity/CO₂/2-sensor VOC curves, and opt-in
   230 V external-input parameters once enabled) and on-device weekly schedules
-  directly in the built-in **Meltem** dashboard (`meltem-unit-settings-card`,
-  `meltem-schedule-card`, and **System → Device Settings & Schedules**) — or
+  directly in the built-in **Meltem** dashboard (**Settings** tab,
+  `meltem-unit-settings-card`, and `meltem-schedule-card`) — or
   enable any individual configuration entity on the unit's Home Assistant
   device page for automations or dashboard-free use; writes commit directly to
   the unit with readback.
-- **Integration options (*Settings → Devices & services → Meltem Modbus →
-  Configure*):** Tune the shared Modbus request rate, sidebar dashboard
-  visibility, DIN 1946-6 building physics, and filter inspection reminders live
-  without reloading the Modbus link, or rescan gateway units.
+- **Integration options (*Meltem → Settings* or *Settings → Devices & services
+  → Meltem Modbus → Configure*):** Tune the shared Modbus request rate, sidebar
+  dashboard visibility, unified room sorting, DIN 1946-6 building physics &
+  external outdoor temperature sensor, and filter inspection reminders live
+  without reloading the Modbus link, or rescan gateway units in Home Assistant.
 - **Gateway Reconfigure & unit subentries:** Change USB serial / TCP transport
   (**Reconfigure**), add or remove units (**Add unit** / **Delete**), or switch
   a unit's hardware profile (**Change profile**); these structural changes
@@ -33,15 +34,15 @@ remain safe:
 | Topic / Setting | Where to change it | Scope | Takes effect |
 | --- | --- | --- | --- |
 | **Room airflow & fan linking** (`Supply air`, `Extract air`, `Link supply and extract air`, custom balanced/split targets) | **Room** card (`meltem-room-card`), **House** card (`meltem-house-control-card` **Custom** / **All off**), unit device page, or `meltem_ventilation.set_airflow` | Unit / All units | Immediate (single Modbus commit per unit; link switch is local HA state) |
-| **Quick modes, operating modes, app programs & intensive override** (`Low` / `Medium` / `High`, `Interval` / `Temperature program` / `Night ventilation`, `Humidity` / `CO₂` / `Auto`, `Intensive ventilation`) | **Room** card (header mode dropdown & preset buttons), **House** card (**Preset ▾** & **Intensive**), or unit device page | Unit / All units | Immediate Modbus write |
-| **Weekly schedule (on-device schedule)** (`switch.<unit>_weekly_schedule` toggle + up to 42 weekly switchpoints / 6 per day) | **Room** card header schedule toggle, **Weekly schedule** card (`meltem-schedule-card`), **System → Device Settings & Schedules**, unit device page, or `get_schedule` / `set_schedule_point` / `delete_schedule_point` / `clear_schedule` / `copy_schedule` | Unit / Multiple units | Toggle is immediate household control; schedule edits are admin-only and saved directly on the unit |
+| **Quick modes, operating modes, app programs & intensive override** (`Low` / `Medium` / `High`, `Interval` / `Temperature program` / `Night ventilation`, `Humidity` / `CO₂` / `Auto`, `Intensive ventilation`) | **Room** card (unified mode dropdown & Intensive button), **House** card (**Mode ▾** & **Intensive**), or unit device page | Unit / All units | Immediate Modbus write (with optimistic target feedback) |
+| **Weekly schedule (on-device schedule)** (`switch.<unit>_weekly_schedule` toggle + up to 42 weekly switchpoints / 6 per day) | **Room** card unified mode dropdown, **Weekly schedule** card (`meltem-schedule-card`), **Meltem → Settings** (per-room **Weekly schedule** subpage), unit device page, or `get_schedule` / `set_schedule_point` / `delete_schedule_point` / `clear_schedule` / `copy_schedule` | Unit / Multiple units | Toggle is immediate household control; schedule edits are admin-only and saved directly on the unit |
 | **Multi-room cross-ventilation & favorites** (Supply / Unchanged / Extract roles, auto-balance, local browser favorites) | **Cross-ventilation** subview (`meltem-cross-ventilation-card`), **House** card **Cross-ventilation ▾** menu, or `meltem_ventilation.set_cross_ventilation` | Multiple units | Immediate sequential Modbus writes (favorites stored per browser) |
-| **Persistent device settings** (21–33 profile-gated parameters: keypad presets & keypad lock, intensive flow/duration, app programs, hardware cross-air defaults, standby, filter buzzer, `M-WRG-II` LED on-times, 2-sensor VOC) | **Unit settings** card (`meltem-unit-settings-card`), **System → Device Settings & Schedules**, opt-in disabled-by-default configuration entities on the unit device page (admin-only for interactive users), or `sync_device_settings` / `copy_device_settings` | Unit / Multiple units | Immediate write to the unit with readback; cached locally and synced gently in the background |
-| **Humidity & CO₂ sensor-control curves** (`starting point`, `minimum level`, `maximum level`) | **Unit settings** card (`meltem-unit-settings-card`, batched Save/Discard) or opt-in disabled-by-default configuration entities on the unit device page (admin-only for interactive users) | Unit (`-F` / `-FC` / `O/VOC-AUL`) | Immediate Modbus write with readback |
-| **Wired 230 V external control input** (`level`, `switch-on delay`, `run-on time`) | Opt-in disabled-by-default `number` entities on unit device page (also surfaced in `meltem-unit-settings-card` once enabled; admin-only for interactive users) | Unit | Enabling starts hourly polling; writes apply immediately with readback |
-| **Gateway request rate & sidebar dashboard** (`max_requests_per_second`, `show_sidebar_dashboard`) | **Configure → Change request rate** / **Dashboard settings** | Gateway | Immediate in place (no Modbus reload) |
-| **Building physics & DIN 1946-6 ventilation concept** (living area, insulation level, planner `FL/RL/NL/IL` targets, room volumes, cold-surface sensors) | **Configure → Building physics & ventilation concept** | Gateway & per-unit | Immediate in place (no Modbus reload; dedicated sensors disabled by default) |
-| **Filter inspection reminders & acknowledgements** (`filter_check_mode`, `filter_check_days`, `filter_heating_season_hint`; **Mark checked**) | **Configure → Filter maintenance & reminders**; acknowledge via **Mark checked** in `meltem-filter-maintenance-card` or `meltem_ventilation.acknowledge_filter_check` (admin-only) | Gateway / Unit | Immediate in place (zero Modbus traffic) |
+| **Persistent device settings** (21–33 profile-gated parameters: keypad presets & keypad lock, intensive flow/duration, app programs, hardware cross-air defaults, standby, filter buzzer, `M-WRG-II` LED on-times, 2-sensor VOC) | **Meltem → Settings** (per-room subpages & **Device overview**), **Unit settings** card (`meltem-unit-settings-card`), opt-in disabled-by-default configuration entities on the unit device page (admin-only for interactive users), or `sync_device_settings` / `copy_device_settings` | Unit / Multiple units | Immediate write to the unit with readback; cached locally and synced gently in the background |
+| **Humidity & CO₂ sensor-control curves** (`starting point`, `minimum level`, `maximum level`) | **Meltem → Settings** (per-room **Sensor curves** subpage), **Unit settings** card (`meltem-unit-settings-card`, batched Save/Discard), or opt-in disabled-by-default configuration entities on the unit device page (admin-only for interactive users) | Unit (`-F` / `-FC` / `O/VOC-AUL`) | Immediate Modbus write with readback |
+| **Wired 230 V external control input** (`level`, `switch-on delay`, `run-on time`) | Opt-in disabled-by-default `number` entities on unit device page (also surfaced under **Meltem → Settings → External 230 V input** and `meltem-unit-settings-card` once enabled; admin-only for interactive users) | Unit | Enabling starts hourly polling; writes apply immediately with readback |
+| **Gateway request rate, sidebar dashboard & room sorting** (`max_requests_per_second`, `show_sidebar_dashboard`, `room_sort_mode`, `room_order`) | **Meltem → Settings** (**Dashboard & room order** / **Advanced & gateway**) or **Configure → Change request rate** / **Dashboard settings** | Gateway | Immediate in place (no Modbus reload) |
+| **Building physics & DIN 1946-6 ventilation concept** (living area, insulation level, planner `FL/RL/NL/IL` targets, external outdoor temperature sensor, room volumes, cold-surface sensors) | **Meltem → Settings → DIN 1946-6 & building physics** or **Configure → Building physics & ventilation concept** | Gateway & per-unit | Immediate in place (no Modbus reload; dedicated sensors disabled by default) |
+| **Filter inspection reminders & acknowledgements** (`filter_check_mode`, `filter_check_days`, `filter_heating_season_hint`; **Mark checked**) | **Meltem → Settings → Filter maintenance** or **Configure → Filter maintenance & reminders**; acknowledge via **Mark checked** in `meltem-filter-maintenance-card` or `meltem_ventilation.acknowledge_filter_check` (admin-only) | Gateway / Unit | Immediate in place (zero Modbus traffic) |
 | **Per-unit self-test & diagnostic counter reset** (`run_self_test`, `Reset diagnostic counters`) | **System** tab (`meltem-system-health-card`, admin-only), `meltem_ventilation.run_self_test`, or gateway device page (`Reset diagnostic counters` button, disabled by default, admin-only) | Unit / Gateway | Immediate (self-test runs sequentially and restores state afterwards) |
 | **Gateway commissioning, timezone sync & soft-reboot** (local RF unit pairing/unbinding, EU-DST/timezone sync, non-destructive soft-reboot) | **System** tab (`meltem-system-health-card` → **Gateway management & unit pairing**, admin-only), **Add unit → Pair new ventilation unit**, `button.<gateway>_soft_reboot` (disabled by default), or `sync_gateway_time_settings` / `reboot_gateway` | Gateway / Unit | Immediate (`~3 s` reconnect on soft-reboot; pairing/unbinding reloads integration cleanly) |
 | **Gateway connection, units & hardware profiles** (USB / RTU over TCP / MBAP, add/remove units, change profile) | **Reconfigure** (gateway link), **Add unit** / **Change profile** / **Delete** on unit subentries, **Configure → Rescan gateway units**, or **Settings → System → Repairs** | Gateway / Unit | Reloads integration |
@@ -298,8 +299,8 @@ single view) as editable YAML or JSON without issuing any Modbus requests:
 - `language` (optional): `en` or `de` (defaults to Home Assistant's configured
   language).
 - `view` (optional): export a single view (`overview`, `cross-ventilation`,
-  `climate`, `maintenance`, `device-config`, or `room`) instead of the full
-  multi-view dashboard.
+  `climate`, `maintenance`, `settings`, `device-config`, or `room`) instead of
+  the full multi-view dashboard.
 - `unit` (optional, used with `view: room`): Meltem unit device ID, unit name,
   or unit key.
 - **Permissions:** requires Home Assistant administrator rights when invoked by

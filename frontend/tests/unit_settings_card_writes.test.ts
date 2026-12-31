@@ -1471,5 +1471,59 @@ describe("MeltemUnitSettingsCard editing, WS batch save, refresh, copy & sibling
       syncCallsBefore,
     );
     expect(wsCalls.filter((c) => c.type === WS_COMMANDS.copyDeviceSettings)).toHaveLength(1);
+
+    // 4) Copy trigger wires aria-controls, focuses inside the popout on open, and auto-closes when copy_targets becomes empty.
+    push(makeRichSettings({ can_manage: true }));
+    await el.updateComplete;
+    const copyTrigger = requireEl<HTMLButtonElement>(el, '[data-action="copy"]');
+    copyTrigger.click();
+    await el.updateComplete;
+    const copyPanel = requireEl<HTMLElement>(el, ".us-copy-panel");
+    expect(copyPanel.id).toMatch(/^us\d+-copy-panel$/);
+    expect(copyTrigger.getAttribute("aria-controls")).toBe(copyPanel.id);
+    await vi.waitFor(() => {
+      expect(copyPanel.contains(el.shadowRoot?.activeElement ?? null)).toBe(true);
+    });
+
+    push(makeRichSettings({ can_manage: true, copy_targets: [] }));
+    await el.updateComplete;
+    expect(el.shadowRoot?.querySelector(".us-copy-panel")).toBeNull();
+  });
+
+  it("closes the copy popout on Escape (restoring focus) and on outside pointerdown while ignoring inside pointerdown", async () => {
+    const { hass } = makeSubHass(makeRichSettings({ can_manage: true }));
+    const el = mountSettingsCard({ unit: "slave_2", language: "en" }, hass);
+    await vi.waitFor(() => {
+      expect(el.shadowRoot?.querySelector('[data-action="copy"]')).not.toBeNull();
+    });
+
+    const copyTrigger = requireEl<HTMLButtonElement>(el, '[data-action="copy"]');
+    copyTrigger.click();
+    await el.updateComplete;
+    expect(el.shadowRoot?.querySelector(".us-copy-panel")).not.toBeNull();
+
+    // Escape closes the popout and restores focus to the copy trigger.
+    const escEv = new KeyboardEvent("keydown", {
+      key: "Escape",
+      bubbles: true,
+      cancelable: true,
+    });
+    document.dispatchEvent(escEv);
+    await el.updateComplete;
+    expect(escEv.defaultPrevented).toBe(true);
+    expect(el.shadowRoot?.querySelector(".us-copy-panel")).toBeNull();
+    expect(el.shadowRoot?.activeElement).toBe(copyTrigger);
+
+    // Re-open: pointerdown inside `.us-copy-anchor` keeps it open; outside closes it.
+    copyTrigger.click();
+    await el.updateComplete;
+    const copyPanel = requireEl<HTMLElement>(el, ".us-copy-panel");
+    copyPanel.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, composed: true }));
+    await el.updateComplete;
+    expect(el.shadowRoot?.querySelector(".us-copy-panel")).not.toBeNull();
+
+    document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, composed: true }));
+    await el.updateComplete;
+    expect(el.shadowRoot?.querySelector(".us-copy-panel")).toBeNull();
   });
 });

@@ -27,11 +27,26 @@ import type {
 export type MeltemChartMetric = "airflow" | "temp" | "co2" | "voc" | "humidity" | "hrv" | "thermal";
 export type HumidityChartMode = "rh" | "abs";
 export type HouseTempMode = "summary" | "rooms";
-export type HouseAggregateKind = "house_room_avg" | "house_supply_avg" | "house_outdoor_avg";
-export type MeltemChartRange = "6h" | "24h" | "7d" | "30d";
+export type HouseAirflowMode = "total" | "rooms";
+export type HouseAggregateKind =
+  "house_room_avg" | "house_supply_avg" | "house_outdoor_avg" | "house_exhaust_avg";
+export type MeltemChartRange = "6h" | "24h" | "7d" | "30d" | "365d";
 export type ChartStepMode = "linear" | "step-after";
+export type StatusBandKind = "intensive" | "frost" | "cross_vent";
+
+export interface StatusBandInterval {
+  readonly kind: StatusBandKind;
+  readonly startMs: number;
+  readonly endMs: number;
+}
+
+export interface DinReferenceLineSpec {
+  readonly key: "fl" | "nl";
+  readonly value: number;
+}
 
 export const HOUSE_TEMP_AVG_KEY = "house_temp_avg";
+export const HOUSE_EXHAUST_AVG_KEY = "house_exhaust_avg";
 export const HOUSE_SUPPLY_AVG_KEY = "house_supply_avg";
 export const HOUSE_OUTDOOR_TEMP_KEY = "house_outdoor_temp";
 
@@ -54,6 +69,7 @@ export interface ClimateChartCardConfig {
   default_metric?: MeltemChartMetric;
   default_range?: MeltemChartRange;
   default_house_temp_mode?: HouseTempMode;
+  default_house_airflow_mode?: HouseAirflowMode;
   show_header?: boolean;
   show_unit_selector?: boolean;
   show_profile_badge?: boolean;
@@ -114,7 +130,7 @@ export const MAX_DOWNSAMPLE_BUCKETS = 90;
 export const HISTORY_REFRESH_MS = 5 * 60 * 1000;
 /** Gap threshold for hourly `7d` statistics (`1.5 h`, DST-safe in UTC epoch ms). */
 export const STATS_GAP_MS = 1.5 * 3_600_000;
-/** Gap threshold for daily `30d` statistics (`36 h`, DST-safe in UTC epoch ms). */
+/** Gap threshold for daily `30d` / `365d` statistics (`36 h`, DST-safe in UTC epoch ms). */
 export const STATS_GAP_MS_DAY = 36 * 3_600_000;
 
 const _MAX_DATE_MS = 8_640_000_000_000_000;
@@ -127,6 +143,13 @@ const _AXIS_7D_DATE_OPTS: Readonly<Intl.DateTimeFormatOptions> = {
 const _AXIS_30D_DATE_OPTS: Readonly<Intl.DateTimeFormatOptions> = {
   day: "numeric",
   month: "short",
+};
+const _AXIS_365D_MONTH_OPTS: Readonly<Intl.DateTimeFormatOptions> = {
+  month: "short",
+};
+const _AXIS_365D_YEAR_OPTS: Readonly<Intl.DateTimeFormatOptions> = {
+  month: "short",
+  year: "2-digit",
 };
 const _AXIS_TIME_OPTS: Readonly<Intl.DateTimeFormatOptions> = {
   hour: "2-digit",
@@ -144,6 +167,11 @@ const _TOOLTIP_30D_OPTS: Readonly<Intl.DateTimeFormatOptions> = {
   day: "numeric",
   month: "short",
 };
+const _TOOLTIP_365D_OPTS: Readonly<Intl.DateTimeFormatOptions> = {
+  day: "numeric",
+  month: "short",
+  year: "numeric",
+};
 const _TOOLTIP_CROSS_DAY_OPTS: Readonly<Intl.DateTimeFormatOptions> = {
   weekday: "short",
   day: "numeric",
@@ -160,6 +188,7 @@ export const RANGE_HOURS: Readonly<Record<MeltemChartRange, number>> = {
   "24h": 24,
   "7d": 24 * 7,
   "30d": 24 * 30,
+  "365d": 24 * 365,
 };
 
 export const METRIC_COLORS: Readonly<Record<MeltemChartMetric, string>> = {
@@ -321,9 +350,9 @@ export function seriesStepMode(metric: MeltemChartMetric, range: MeltemChartRang
   return metric === "airflow" && (range === "6h" || range === "24h") ? "step-after" : "linear";
 }
 
-/** Return true for long-term Recorder statistics ranges (`7d` hourly, `30d` daily). */
+/** Return true for long-term Recorder statistics ranges (`7d` hourly, `30d` / `365d` daily). */
 export function isStatisticsRange(range: MeltemChartRange): boolean {
-  return range === "7d" || range === "30d";
+  return range === "7d" || range === "30d" || range === "365d";
 }
 
 function _normalizeEpochNumber(value: number): number | null {
@@ -668,9 +697,60 @@ export function houseTempRoomUnits(
   return meta.compare_units.filter((u) => Boolean(u.entities.extract_air_temperature));
 }
 
-/** Return true when whole-house temperature view offers both Summary and Rooms modes (`>= 2` temp rooms). */
+/** Return units in `meta` with enabled exhaust temperature sensors (plain units). */
+export function houseExhaustTempUnits(
+  meta: ClimateHistoryMetaPayload | null,
+): readonly ClimateCompareUnitPayload[] {
+  if (!meta?.found || meta.scope !== "house") return [];
+  return meta.compare_units.filter((u) => Boolean(u.entities.exhaust_temperature));
+}
+
+/** Return true when whole-house temperature view uses exhaust temperatures only (plain-unit house). */
+export function isHouseExhaustOnlyTempView(meta: ClimateHistoryMetaPayload | null): boolean {
+  if (!meta?.found || meta.scope !== "house") return false;
+  return (
+    houseTempRoomUnits(meta).length === 0 &&
+    !meta.compare_units.some((u) => Boolean(u.entities.supply_air_temperature)) &&
+    houseExhaustTempUnits(meta).length > 0
+  );
+}
+
+/** Return units in `meta` with enabled per-room airflow sensors for house room-airflow view. */
+export function houseAirflowRoomUnits(
+  meta: ClimateHistoryMetaPayload | null,
+): readonly ClimateCompareUnitPayload[] {
+  if (!meta?.found || meta.scope !== "house") return [];
+  return meta.compare_units.filter((u) =>
+    Boolean(u.entities.supply_air_flow || u.entities.extract_air_flow),
+  );
+}
+
+/** Return true when whole-house airflow view offers both Total and Rooms modes (`>= 2` flow units). */
+export function supportsHouseAirflowViewSwitch(meta: ClimateHistoryMetaPayload | null): boolean {
+  return houseAirflowRoomUnits(meta).length >= 2;
+}
+
+/** Return true when whole-house airflow renders one curve per room. */
+export function isHouseAirflowRoomsView(
+  metric: MeltemChartMetric,
+  meta: ClimateHistoryMetaPayload | null,
+  houseAirflowMode: HouseAirflowMode = "total",
+): boolean {
+  return Boolean(
+    meta?.found &&
+      meta.scope === "house" &&
+      metric === "airflow" &&
+      houseAirflowMode === "rooms" &&
+      houseAirflowRoomUnits(meta).length > 0,
+  );
+}
+
+/** Return true when whole-house temperature view offers both Summary and Rooms modes (`>= 2` rooms). */
 export function supportsHouseTempViewSwitch(meta: ClimateHistoryMetaPayload | null): boolean {
-  return houseTempRoomUnits(meta).length >= 2;
+  return (
+    houseTempRoomUnits(meta).length >= 2 ||
+    (isHouseExhaustOnlyTempView(meta) && houseExhaustTempUnits(meta).length >= 2)
+  );
 }
 
 /** Return configured units in `house` scope that lack an enabled room temperature sensor. */
@@ -678,6 +758,10 @@ export function excludedHouseTempUnits(
   meta: ClimateHistoryMetaPayload | null,
 ): readonly ClimateHistoryUnitOptionPayload[] {
   if (!meta?.found || meta.scope !== "house" || meta.available_units.length === 0) return [];
+  if (isHouseExhaustOnlyTempView(meta)) {
+    const exhaustKeys = new Set(houseExhaustTempUnits(meta).map((u) => u.key));
+    return meta.available_units.filter((u) => !exhaustKeys.has(u.key));
+  }
   const tempKeys = new Set(houseTempRoomUnits(meta).map((u) => u.key));
   return meta.available_units.filter((u) => !tempKeys.has(u.key));
 }
@@ -696,12 +780,33 @@ export function isHouseTemperatureView(
 export function isMultiRoomComparison(
   metric: MeltemChartMetric,
   meta: ClimateHistoryMetaPayload | null,
+  houseAirflowMode: HouseAirflowMode = "total",
 ): boolean {
+  if (isHouseAirflowRoomsView(metric, meta, houseAirflowMode)) return true;
   return Boolean(
     meta?.found &&
       meta.scope === "house" &&
       _isMultiRoomMetric(metric) &&
       meta.compare_units.length > 0,
+  );
+}
+
+/** Return true when `meta.compare_units` carries any climate comparison sensor beyond airflow. */
+export function hasHouseClimateCompareSensors(meta: ClimateHistoryMetaPayload | null): boolean {
+  if (!meta?.found || meta.scope !== "house") return false;
+  return meta.compare_units.some((u) =>
+    Boolean(
+      u.entities.extract_air_temperature ||
+        u.entities.supply_air_temperature ||
+        u.entities.outdoor_air_temperature ||
+        u.entities.exhaust_temperature ||
+        u.entities.humidity_extract_air ||
+        u.entities.absolute_humidity_extract_air ||
+        u.entities.co2_extract_air ||
+        u.entities.voc_supply_air ||
+        u.entities.voc_extract_air ||
+        u.entities.heat_recovery_efficiency,
+    ),
   );
 }
 
@@ -713,9 +818,13 @@ export function defaultHiddenSeries(
 ): readonly string[] {
   if (!isHouseTemperatureView(metric, meta) || houseTempMode !== "rooms") return [];
   if (!meta) return [];
-  const hasRoomTemp = meta.compare_units.some((u) => Boolean(u.entities.extract_air_temperature));
-  const hasOutdoor = meta.compare_units.some((u) => Boolean(u.entities.outdoor_air_temperature));
-  return hasRoomTemp && hasOutdoor ? [HOUSE_OUTDOOR_TEMP_KEY] : [];
+  const hasIndoorTemp =
+    meta.compare_units.some((u) => Boolean(u.entities.extract_air_temperature)) ||
+    isHouseExhaustOnlyTempView(meta);
+  const hasOutdoor =
+    meta.compare_units.some((u) => Boolean(u.entities.outdoor_air_temperature)) ||
+    Boolean(meta.entities.outdoor_air_temperature);
+  return hasIndoorTemp && hasOutdoor ? [HOUSE_OUTDOOR_TEMP_KEY] : [];
 }
 
 /** Resolve the underlying Home Assistant entity ID for a series descriptor. */
@@ -745,6 +854,36 @@ function _compareEntityKeyForMetric(
   }
 }
 
+function _houseOutdoorDescriptor(
+  meta: ClimateHistoryMetaPayload,
+  outdoorRooms: readonly ClimateCompareUnitPayload[],
+  strokeWidth = 2,
+): ChartSeriesDescriptor | null {
+  if (outdoorRooms.length > 0) {
+    return {
+      key: HOUSE_OUTDOOR_TEMP_KEY,
+      labelKey: "outdoor_air",
+      entityId:
+        outdoorRooms.length === 1 ? outdoorRooms[0].entities.outdoor_air_temperature : undefined,
+      color: "var(--mc-color-outdoor, var(--mv-outdoor-color, #26a69a))",
+      dash: "5 4",
+      strokeWidth,
+      aggregateKind: "house_outdoor_avg",
+    };
+  }
+  const extEid = meta.entities.outdoor_air_temperature?.trim();
+  if (!extEid) return null;
+  return {
+    key: HOUSE_OUTDOOR_TEMP_KEY,
+    labelKey: "outdoor_air",
+    entityId: extEid,
+    liveFallback: meta.live.outdoor_air_temperature ?? null,
+    color: "var(--mc-color-outdoor, var(--mv-outdoor-color, #26a69a))",
+    dash: "5 4",
+    strokeWidth,
+  };
+}
+
 function _houseTempSeries(
   meta: ClimateHistoryMetaPayload,
   houseTempMode: HouseTempMode,
@@ -753,12 +892,45 @@ function _houseTempSeries(
   const tempRooms = compareUnits.filter((u) => Boolean(u.entities.extract_air_temperature));
   const supplyRooms = compareUnits.filter((u) => Boolean(u.entities.supply_air_temperature));
   const outdoorRooms = compareUnits.filter((u) => Boolean(u.entities.outdoor_air_temperature));
+  const exhaustRooms = compareUnits.filter((u) => Boolean(u.entities.exhaust_temperature));
   const supplyLabelKey = supplyRooms.length >= 2 ? "series_house_supply_avg" : "supply";
   const singleSupplyEid =
     supplyRooms.length === 1 ? supplyRooms[0].entities.supply_air_temperature : undefined;
-  const singleOutdoorEid =
-    outdoorRooms.length === 1 ? outdoorRooms[0].entities.outdoor_air_temperature : undefined;
   const out: ChartSeriesDescriptor[] = [];
+
+  if (tempRooms.length === 0 && supplyRooms.length === 0 && exhaustRooms.length > 0) {
+    if (exhaustRooms.length >= 2 && houseTempMode === "summary") {
+      out.push({
+        key: HOUSE_EXHAUST_AVG_KEY,
+        labelKey: "series_house_exhaust_avg",
+        color: "var(--mc-color-extract, var(--mv-extract-color, #f57c00))",
+        strokeWidth: 2.5,
+        aggregateKind: "house_exhaust_avg",
+      });
+    } else {
+      for (let idx = 0; idx < exhaustRooms.length; idx += 1) {
+        const unit = exhaustRooms[idx];
+        const pal = _MULTI_ROOM_PALETTE[idx % _MULTI_ROOM_PALETTE.length];
+        const dash = idx >= _MULTI_ROOM_PALETTE.length ? (pal.dash ? "2 2 6 2" : "5 3") : pal.dash;
+        out.push({
+          key: `room_${unit.key}`,
+          labelText: unit.name,
+          entityId: unit.entities.exhaust_temperature,
+          unitKey: unit.key,
+          liveFallback: unit.live.exhaust_temperature ?? null,
+          color:
+            exhaustRooms.length === 1
+              ? "var(--mc-color-extract, var(--mv-extract-color, #f57c00))"
+              : pal.color,
+          dash: exhaustRooms.length === 1 ? undefined : dash,
+          strokeWidth: 2.2,
+        });
+      }
+    }
+    const outdoorDesc = _houseOutdoorDescriptor(meta, outdoorRooms, 1.9);
+    if (outdoorDesc) out.push(outdoorDesc);
+    return out;
+  }
 
   if (tempRooms.length >= 2 && houseTempMode === "summary") {
     out.push({
@@ -778,17 +950,8 @@ function _houseTempSeries(
         aggregateKind: "house_supply_avg",
       });
     }
-    if (outdoorRooms.length > 0) {
-      out.push({
-        key: HOUSE_OUTDOOR_TEMP_KEY,
-        labelKey: "outdoor_air",
-        entityId: singleOutdoorEid,
-        color: "var(--mc-color-outdoor, var(--mv-outdoor-color, #26a69a))",
-        dash: "5 4",
-        strokeWidth: 2,
-        aggregateKind: "house_outdoor_avg",
-      });
-    }
+    const outdoorDesc = _houseOutdoorDescriptor(meta, outdoorRooms, 2);
+    if (outdoorDesc) out.push(outdoorDesc);
     return out;
   }
 
@@ -813,17 +976,8 @@ function _houseTempSeries(
         aggregateKind: "house_supply_avg",
       });
     }
-    if (outdoorRooms.length > 0) {
-      out.push({
-        key: HOUSE_OUTDOOR_TEMP_KEY,
-        labelKey: "outdoor_air",
-        entityId: singleOutdoorEid,
-        color: "var(--mc-color-outdoor, var(--mv-outdoor-color, #26a69a))",
-        dash: "5 4",
-        strokeWidth: 2,
-        aggregateKind: "house_outdoor_avg",
-      });
-    }
+    const outdoorDesc = _houseOutdoorDescriptor(meta, outdoorRooms, 2);
+    if (outdoorDesc) out.push(outdoorDesc);
     return out;
   }
 
@@ -854,17 +1008,8 @@ function _houseTempSeries(
       aggregateKind: "house_supply_avg",
     });
   }
-  if (outdoorRooms.length > 0) {
-    out.push({
-      key: HOUSE_OUTDOOR_TEMP_KEY,
-      labelKey: "outdoor_air",
-      entityId: singleOutdoorEid,
-      color: "var(--mc-color-outdoor, var(--mv-outdoor-color, #26a69a))",
-      dash: "5 4",
-      strokeWidth: 1.9,
-      aggregateKind: "house_outdoor_avg",
-    });
-  }
+  const outdoorDesc = _houseOutdoorDescriptor(meta, outdoorRooms, 1.9);
+  if (outdoorDesc) out.push(outdoorDesc);
   return out;
 }
 
@@ -874,8 +1019,40 @@ export function seriesForMetric(
   meta: ClimateHistoryMetaPayload | null,
   humidityMode: HumidityChartMode = "rh",
   houseTempMode: HouseTempMode = "summary",
+  houseAirflowMode: HouseAirflowMode = "total",
 ): ChartSeriesDescriptor[] {
   if (!meta?.found) return [];
+  if (isHouseAirflowRoomsView(metric, meta, houseAirflowMode)) {
+    const flowUnits = houseAirflowRoomUnits(meta);
+    return flowUnits.map((unit, idx) => {
+      const entityKey = unit.entities.supply_air_flow ? "supply_air_flow" : "extract_air_flow";
+      const supLive = ownGet(unit.live, "supply_air_flow");
+      const extLive = ownGet(unit.live, "extract_air_flow");
+      const liveFallback =
+        typeof supLive === "number" &&
+        Number.isFinite(supLive) &&
+        typeof extLive === "number" &&
+        Number.isFinite(extLive)
+          ? Math.max(supLive, extLive)
+          : typeof supLive === "number" && Number.isFinite(supLive)
+            ? supLive
+            : typeof extLive === "number" && Number.isFinite(extLive)
+              ? extLive
+              : null;
+      const pal = _MULTI_ROOM_PALETTE[idx % _MULTI_ROOM_PALETTE.length];
+      const dash = idx >= _MULTI_ROOM_PALETTE.length ? (pal.dash ? "2 2 6 2" : "5 3") : pal.dash;
+      return {
+        key: `room_${unit.key}`,
+        labelText: unit.name,
+        entityId: ownGet(unit.entities, entityKey),
+        unitKey: unit.key,
+        liveFallback,
+        color: pal.color,
+        dash,
+        strokeWidth: 2.2,
+      };
+    });
+  }
   const useAbs = metric === "humidity" && humidityMode === "abs" && supportsAbsoluteHumidity(meta);
   if (meta.scope === "house" && meta.compare_units.length > 0 && _isMultiRoomMetric(metric)) {
     if (metric === "temp") {
@@ -911,38 +1088,88 @@ export function seriesForMetric(
 
 /**
  * Return the raw Recorder fetch sources `{ key, entityId }` for `metric`.
- * In whole-house temperature mode this fetches all per-unit extract, supply, and
- * outdoor sensors in one batch so switching between Summary and Rooms is instant.
+ * In whole-house temperature and airflow modes this fetches all relevant house
+ * and per-unit sensors in one batch so switching between Summary/Total and Rooms
+ * is instant and cross-ventilation detection sees balanced per-unit flows.
  */
 export function historyFetchSourcesForMetric(
   metric: MeltemChartMetric,
   meta: ClimateHistoryMetaPayload | null,
   humidityMode: HumidityChartMode = "rh",
+  houseAirflowMode: HouseAirflowMode = "total",
 ): HistoryFetchSource[] {
   if (!meta?.found) return [];
-  if (isHouseTemperatureView(metric, meta)) {
+  if (metric === "airflow" && meta.scope === "house") {
     const sources: HistoryFetchSource[] = [];
-    for (const unit of meta.compare_units) {
-      if (unit.entities.extract_air_temperature) {
-        sources.push({ key: `room_${unit.key}`, entityId: unit.entities.extract_air_temperature });
-      }
-      if (unit.entities.supply_air_temperature) {
+    if (meta.entities.supply_air_flow) {
+      sources.push({ key: "supply_air_flow", entityId: meta.entities.supply_air_flow });
+    }
+    if (meta.entities.extract_air_flow) {
+      sources.push({ key: "extract_air_flow", entityId: meta.entities.extract_air_flow });
+    }
+    for (const unit of houseAirflowRoomUnits(meta)) {
+      if (unit.entities.supply_air_flow) {
         sources.push({
-          key: `supply_${unit.key}`,
-          entityId: unit.entities.supply_air_temperature,
+          key: `room_supply_${unit.key}`,
+          entityId: unit.entities.supply_air_flow,
         });
       }
+      if (unit.entities.extract_air_flow) {
+        sources.push({
+          key: `room_extract_${unit.key}`,
+          entityId: unit.entities.extract_air_flow,
+        });
+      }
+    }
+    return sources;
+  }
+  if (isHouseTemperatureView(metric, meta)) {
+    const sources: HistoryFetchSource[] = [];
+    const exhaustOnly = isHouseExhaustOnlyTempView(meta);
+    let hasMeltemOutdoor = false;
+    for (const unit of meta.compare_units) {
+      if (exhaustOnly) {
+        if (unit.entities.exhaust_temperature) {
+          sources.push({ key: `room_${unit.key}`, entityId: unit.entities.exhaust_temperature });
+        }
+      } else {
+        if (unit.entities.extract_air_temperature) {
+          sources.push({
+            key: `room_${unit.key}`,
+            entityId: unit.entities.extract_air_temperature,
+          });
+        }
+        if (unit.entities.supply_air_temperature) {
+          sources.push({
+            key: `supply_${unit.key}`,
+            entityId: unit.entities.supply_air_temperature,
+          });
+        }
+      }
       if (unit.entities.outdoor_air_temperature) {
+        hasMeltemOutdoor = true;
         sources.push({
           key: `outdoor_${unit.key}`,
           entityId: unit.entities.outdoor_air_temperature,
         });
       }
     }
+    if (!hasMeltemOutdoor && meta.entities.outdoor_air_temperature) {
+      sources.push({
+        key: HOUSE_OUTDOOR_TEMP_KEY,
+        entityId: meta.entities.outdoor_air_temperature,
+      });
+    }
     return sources;
   }
   const out: HistoryFetchSource[] = [];
-  for (const descriptor of seriesForMetric(metric, meta, humidityMode)) {
+  for (const descriptor of seriesForMetric(
+    metric,
+    meta,
+    humidityMode,
+    "summary",
+    houseAirflowMode,
+  )) {
     const eid = seriesEntityId(descriptor, meta);
     if (eid) {
       out.push({ key: descriptor.key, entityId: eid });
@@ -951,11 +1178,25 @@ export function historyFetchSourcesForMetric(
   return out;
 }
 
-/** Return true when `temp` history in `meta` exposes only `exhaust_temperature` (plain M-WRG-S units). */
+/** Return true when `temp` history in `meta` exposes exhaust temperatures without room/supply temp sensors. */
 export function isExhaustOnlyTempMeta(meta: ClimateHistoryMetaPayload | null): boolean {
   if (!meta?.found) return false;
-  const tempSeries = seriesForMetric("temp", meta, "rh", "rooms");
-  return tempSeries.length === 1 && tempSeries[0].key === "exhaust_temperature";
+  if (meta.scope === "house") {
+    if (isHouseExhaustOnlyTempView(meta)) return true;
+    return Boolean(
+      meta.compare_units.length === 0 &&
+        meta.entities.exhaust_temperature &&
+        !meta.entities.extract_air_temperature &&
+        !meta.entities.supply_air_temperature &&
+        !meta.entities.outdoor_air_temperature,
+    );
+  }
+  return Boolean(
+    meta.entities.exhaust_temperature &&
+      !meta.entities.extract_air_temperature &&
+      !meta.entities.supply_air_temperature &&
+      !meta.entities.outdoor_air_temperature,
+  );
 }
 
 /** Return all metric tabs that have at least one enabled entity in `meta`. */
@@ -1003,9 +1244,21 @@ function _firstEntityDisplayUnit(
   meta: ClimateHistoryMetaPayload | null,
   states: HassEntities | undefined,
   humidityMode: HumidityChartMode,
+  houseAirflowMode: HouseAirflowMode = "total",
 ): string | null {
   if (!meta || !states) return null;
-  for (const src of historyFetchSourcesForMetric(metric, meta, humidityMode)) {
+  if (metric === "airflow" && meta.scope === "house" && houseAirflowMode === "rooms") {
+    for (const unit of houseAirflowRoomUnits(meta)) {
+      for (const eid of [unit.entities.supply_air_flow, unit.entities.extract_air_flow]) {
+        if (!eid) continue;
+        const rawUnit = ownGet(states, eid)?.attributes?.unit_of_measurement;
+        if (typeof rawUnit === "string" && rawUnit.trim()) {
+          return rawUnit.trim();
+        }
+      }
+    }
+  }
+  for (const src of historyFetchSourcesForMetric(metric, meta, humidityMode, houseAirflowMode)) {
     const rawUnit = ownGet(states, src.entityId)?.attributes?.unit_of_measurement;
     if (typeof rawUnit === "string" && rawUnit.trim()) {
       return rawUnit.trim();
@@ -1021,8 +1274,9 @@ export function resolveMetricDisplayUnit(
   states: HassEntities | undefined,
   humidityMode: HumidityChartMode = "rh",
   fallbackTempUnit?: string | null,
+  houseAirflowMode: HouseAirflowMode = "total",
 ): string {
-  const attrUnit = _firstEntityDisplayUnit(metric, meta, states, humidityMode);
+  const attrUnit = _firstEntityDisplayUnit(metric, meta, states, humidityMode, houseAirflowMode);
   if (attrUnit) return attrUnit;
   if (metric === "temp" && typeof fallbackTempUnit === "string" && fallbackTempUnit.trim()) {
     return fallbackTempUnit.trim();
@@ -1060,8 +1314,9 @@ export function statisticsUnitsForMetric(
   meta: ClimateHistoryMetaPayload | null,
   states: HassEntities | undefined,
   humidityMode: HumidityChartMode = "rh",
+  houseAirflowMode: HouseAirflowMode = "total",
 ): Record<string, string> | undefined {
-  const attrUnit = _firstEntityDisplayUnit(metric, meta, states, humidityMode);
+  const attrUnit = _firstEntityDisplayUnit(metric, meta, states, humidityMode, houseAirflowMode);
   if (!attrUnit) return undefined;
   if (metric === "temp") return { temperature: attrUnit };
   if (metric === "airflow") return { volume_flow_rate: attrUnit };
@@ -1100,6 +1355,8 @@ function _aggregateEntityKey(kind: HouseAggregateKind): string {
   switch (kind) {
     case "house_room_avg":
       return "extract_air_temperature";
+    case "house_exhaust_avg":
+      return "exhaust_temperature";
     case "house_supply_avg":
       return "supply_air_temperature";
     case "house_outdoor_avg":
@@ -1125,25 +1382,21 @@ export function resolveCompareUnitLiveValue(
   );
 }
 
-/** Compute live indoor extract temperature min, max, and average across climate units. */
+/** Compute live indoor extract (or exhaust for plain houses) temperature min, max, and average. */
 export function liveHouseRoomTempSpread(
   meta: ClimateHistoryMetaPayload | null,
   states: HassEntities | undefined,
   displayUnit?: string,
 ): LiveTempSpread | null {
-  const units = houseTempRoomUnits(meta);
+  const exhaustOnly = isHouseExhaustOnlyTempView(meta);
+  const units = exhaustOnly ? houseExhaustTempUnits(meta) : houseTempRoomUnits(meta);
+  const entityKey = exhaustOnly ? "exhaust_temperature" : "extract_air_temperature";
   let count = 0;
   let sum = 0;
   let min = Number.POSITIVE_INFINITY;
   let max = Number.NEGATIVE_INFINITY;
   for (const unit of units) {
-    const res = resolveCompareUnitLiveValue(
-      unit,
-      "extract_air_temperature",
-      states,
-      "temp",
-      displayUnit,
-    );
+    const res = resolveCompareUnitLiveValue(unit, entityKey, states, "temp", displayUnit);
     if (!res.unavailable && res.value !== null && Number.isFinite(res.value)) {
       count += 1;
       sum += res.value;
@@ -1183,13 +1436,44 @@ export function resolveSeriesLiveValue(
     }
     return { value: null, unavailable: anyUnavailable || meta.available === false };
   }
+  const unit = descriptor.unitKey
+    ? meta?.compare_units?.find((u) => u.key === descriptor.unitKey)
+    : undefined;
+  if (metric === "airflow" && unit && meta?.scope === "house") {
+    const hasSup = Boolean(unit.entities.supply_air_flow);
+    const hasExt = Boolean(unit.entities.extract_air_flow);
+    if (hasSup && hasExt) {
+      const supRes = resolveCompareUnitLiveValue(
+        unit,
+        "supply_air_flow",
+        states,
+        "airflow",
+        displayUnit,
+      );
+      const extRes = resolveCompareUnitLiveValue(
+        unit,
+        "extract_air_flow",
+        states,
+        "airflow",
+        displayUnit,
+      );
+      const supVal = !supRes.unavailable && supRes.value !== null ? supRes.value : null;
+      const extVal = !extRes.unavailable && extRes.value !== null ? extRes.value : null;
+      if (supVal !== null && extVal !== null) {
+        return { value: Math.max(supVal, extVal), unavailable: false };
+      }
+      if (supVal !== null) return { value: supVal, unavailable: false };
+      if (extVal !== null) return { value: extVal, unavailable: false };
+      return {
+        value: null,
+        unavailable: supRes.unavailable || extRes.unavailable || !unit.available,
+      };
+    }
+  }
   const fallback =
     descriptor.liveFallback !== undefined
       ? descriptor.liveFallback
       : ownGet(meta?.live, descriptor.key);
-  const unit = descriptor.unitKey
-    ? meta?.compare_units?.find((u) => u.key === descriptor.unitKey)
-    : undefined;
   const unavailableFallback = unit ? !unit.available : meta?.available === false;
   return _resolveEntityLive(
     seriesEntityId(descriptor, meta),
@@ -1216,6 +1500,34 @@ export function resolveLiveEntityValue(
     displayUnit,
     meta?.available === false,
   );
+}
+
+/** Return configured DIN 1946-6 FL/NL reference lines for whole-house total airflow charts. */
+export function dinReferenceLinesForMeta(
+  metric: MeltemChartMetric,
+  meta: ClimateHistoryMetaPayload | null,
+  houseAirflowMode: HouseAirflowMode = "total",
+  displayUnit?: string,
+): DinReferenceLineSpec[] {
+  if (
+    !meta?.found ||
+    meta.scope !== "house" ||
+    metric !== "airflow" ||
+    houseAirflowMode !== "total"
+  ) {
+    return [];
+  }
+  const unit = displayUnit?.trim() || "m³/h";
+  const lines: DinReferenceLineSpec[] = [];
+  const fl = meta.din_moisture_protection_m3h;
+  if (typeof fl === "number" && Number.isFinite(fl) && fl > 0) {
+    lines.push({ key: "fl", value: convertNativeToDisplayUnit("airflow", fl, unit) });
+  }
+  const nl = meta.din_nominal_m3h;
+  if (typeof nl === "number" && Number.isFinite(nl) && nl > 0) {
+    lines.push({ key: "nl", value: convertNativeToDisplayUnit("airflow", nl, unit) });
+  }
+  return lines;
 }
 
 /** Return the configured sensor-control starting point threshold for `metric`, if any. */
@@ -1957,6 +2269,14 @@ export function formatSignedChartDelta(
 }
 
 export function formatAxisTime(tsMs: number, range: MeltemChartRange, lang: string): string {
+  if (range === "365d") {
+    const dt = new Date(tsMs);
+    return formatDateTime(
+      tsMs,
+      dt.getMonth() === 0 ? _AXIS_365D_YEAR_OPTS : _AXIS_365D_MONTH_OPTS,
+      lang,
+    );
+  }
   if (range === "30d") return formatDateTime(tsMs, _AXIS_30D_DATE_OPTS, lang);
   if (range === "7d") return formatDateTime(tsMs, _AXIS_7D_DATE_OPTS, lang);
   return formatDateTime(tsMs, _AXIS_TIME_OPTS, lang);
@@ -2019,9 +2339,31 @@ function _collectLocalMidnights(startMs: number, endMs: number): number[] {
   return midnights;
 }
 
+function _collectLocalMonthStarts(startMs: number, endMs: number): number[] {
+  if (
+    !Number.isFinite(startMs) ||
+    !Number.isFinite(endMs) ||
+    endMs <= startMs ||
+    Math.abs(startMs) > _MAX_DATE_MS ||
+    Math.abs(endMs) > _MAX_DATE_MS
+  ) {
+    return [];
+  }
+  const startDate = new Date(startMs);
+  const cursor = new Date(startDate.getFullYear(), startDate.getMonth() + 1, 1, 0, 0, 0, 0);
+  const starts: number[] = [];
+  while (starts.length < 24) {
+    const ts = cursor.getTime();
+    if (!Number.isFinite(ts) || ts >= endMs) break;
+    starts.push(ts);
+    cursor.setMonth(cursor.getMonth() + 1);
+  }
+  return starts;
+}
+
 /**
- * Compute X-axis ticks aligned cleanly to local calendar day boundaries for
- * `7d` / `30d` statistics windows, and evenly spaced 25% ticks for `6h` / `24h`.
+ * Compute X-axis ticks aligned cleanly to local calendar day/month boundaries for
+ * `7d` / `30d` / `365d` statistics windows, and evenly spaced 25% ticks for `6h` / `24h`.
  */
 export function computeXAxisTicks(
   startMs: number,
@@ -2032,6 +2374,46 @@ export function computeXAxisTicks(
   const span = Math.max(1, endMs - startMs);
   if (range === "6h" || range === "24h") {
     return _evenlySpacedTicks(startMs, span, range, lang);
+  }
+
+  if (range === "365d") {
+    const months = _collectLocalMonthStarts(startMs, endMs);
+    const stride = months.length <= 3 ? 1 : 2;
+    const inBoundsJanIdx = months.findIndex((ts) => {
+      const f = (ts - startMs) / span;
+      return f >= 0.05 && f <= 0.95 && new Date(ts).getMonth() === 0;
+    });
+    const janIdx =
+      inBoundsJanIdx >= 0
+        ? inBoundsJanIdx
+        : months.findIndex((ts) => new Date(ts).getMonth() === 0);
+    const startIdx = stride === 2 && janIdx >= 0 ? janIdx % 2 : 0;
+    const chosen: number[] = [];
+    for (let i = startIdx; i < months.length; i += stride) {
+      const f = (months[i] - startMs) / span;
+      if (f >= 0.05 && f <= 0.95) {
+        chosen.push(months[i]);
+      }
+    }
+    if (chosen.length >= 2) {
+      return chosen.map((ts, idx) => ({
+        frac: (ts - startMs) / span,
+        label: formatAxisTime(ts, range, lang),
+        align: "mid",
+        isSecondary: new Date(ts).getMonth() !== 0 && chosen.length >= 3 && idx % 2 === 1,
+      }));
+    }
+    const seen = new Set<string>();
+    const deduped: XAxisTick[] = [];
+    for (const tick of _evenlySpacedTicks(startMs, span, range, lang)) {
+      if (seen.has(tick.label)) continue;
+      seen.add(tick.label);
+      deduped.push(tick);
+    }
+    return deduped.map((tick) => ({
+      ...tick,
+      isSecondary: deduped.length >= 3 && tick.isSecondary,
+    }));
   }
 
   const midnights = _collectLocalMidnights(startMs, endMs);
@@ -2105,6 +2487,9 @@ export function formatTooltipTime(
   lang: string,
   referenceEndMs?: number,
 ): string {
+  if (range === "365d") {
+    return formatDateTime(tsMs, _TOOLTIP_365D_OPTS, lang);
+  }
   if (range === "30d") {
     return formatDateTime(tsMs, _TOOLTIP_30D_OPTS, lang);
   }
@@ -2225,4 +2610,301 @@ export function mergeAnchorTimeline(
     }
   }
   return Array.from(byTs.values()).sort((a, b) => a.t - b.t);
+}
+
+function _sampleStepForward(
+  points: readonly ChartPoint[],
+  probeMs: number,
+  stepMode: ChartStepMode = "step-after",
+): number | null {
+  if (points.length === 0 || !Number.isFinite(probeMs)) return null;
+  if (probeMs < points[0].t) return null;
+  const last = points[points.length - 1];
+  if (probeMs > last.t) {
+    return stepMode === "step-after" && !last.gapAfter ? last.v : null;
+  }
+  return interpolateSeriesAtTimestamp(points, probeMs, false, stepMode);
+}
+
+/**
+ * Combine one unit's supply and extract airflow series into its active airflow curve
+ * (`max(supply, extract)` so one-sided cross-ventilation rooms never appear stopped at `0`).
+ */
+export function combineUnitAirflowSeries(
+  supplyPts: readonly ChartPoint[] | undefined,
+  extractPts: readonly ChartPoint[] | undefined,
+  stepMode: ChartStepMode = "step-after",
+): ChartPoint[] {
+  const hasSup = Boolean(supplyPts && supplyPts.length > 0);
+  const hasExt = Boolean(extractPts && extractPts.length > 0);
+  if (!hasSup && !hasExt) return [];
+  if (hasSup && !hasExt) return [...(supplyPts as readonly ChartPoint[])];
+  if (!hasSup && hasExt) return [...(extractPts as readonly ChartPoint[])];
+
+  const sup = supplyPts as readonly ChartPoint[];
+  const ext = extractPts as readonly ChartPoint[];
+  const supByTs = new Map<number, ChartPoint>();
+  const extByTs = new Map<number, ChartPoint>();
+  const tsSet = new Set<number>();
+  for (const pt of sup) {
+    if (Number.isFinite(pt.t)) {
+      tsSet.add(pt.t);
+      supByTs.set(pt.t, pt);
+    }
+  }
+  for (const pt of ext) {
+    if (Number.isFinite(pt.t)) {
+      tsSet.add(pt.t);
+      extByTs.set(pt.t, pt);
+    }
+  }
+  const timestamps = Array.from(tsSet).sort((a, b) => a - b);
+  const out: ChartPoint[] = [];
+  let sawGap = false;
+
+  for (const ts of timestamps) {
+    const supVal = _sampleStepForward(sup, ts, stepMode);
+    const extVal = _sampleStepForward(ext, ts, stepMode);
+    if (supVal === null && extVal === null) {
+      sawGap = true;
+      continue;
+    }
+    if (out.length > 0 && !sawGap) {
+      const midTs = (out[out.length - 1].t + ts) / 2;
+      if (
+        _sampleStepForward(sup, midTs, stepMode) === null &&
+        _sampleStepForward(ext, midTs, stepMode) === null
+      ) {
+        sawGap = true;
+      }
+    }
+    const val =
+      supVal !== null && extVal !== null
+        ? Math.max(supVal, extVal)
+        : ((supVal ?? extVal) as number);
+    const supExact = supByTs.get(ts);
+    const extExact = extByTs.get(ts);
+    const supEnv = supExact && _hasFiniteEnvelope(supExact) ? supExact : null;
+    const extEnv = extExact && _hasFiniteEnvelope(extExact) ? extExact : null;
+    let envFields: { readonly min?: number; readonly max?: number } = {};
+    if (supEnv && extEnv) {
+      envFields = {
+        min: Math.min(val, Math.max(supEnv.min, extEnv.min)),
+        max: Math.max(val, Math.max(supEnv.max, extEnv.max)),
+      };
+    } else if (supEnv && extVal === null) {
+      envFields = { min: supEnv.min, max: supEnv.max };
+    } else if (extEnv && supVal === null) {
+      envFields = { min: extEnv.min, max: extEnv.max };
+    }
+    out.push({
+      t: ts,
+      v: val,
+      ...envFields,
+      ...(out.length > 0 && sawGap ? { gapBefore: true } : {}),
+    });
+    sawGap = false;
+  }
+
+  if (
+    out.length > 0 &&
+    (sawGap || (Boolean(sup[sup.length - 1].gapAfter) && Boolean(ext[ext.length - 1].gapAfter)))
+  ) {
+    const lastIdx = out.length - 1;
+    out[lastIdx] = { ...out[lastIdx], gapAfter: true };
+  }
+  return out;
+}
+
+/**
+ * Compute time-weighted mean across contiguous segments (exact step integral for
+ * `step-after` airflow curves, trapezoidal integral for `linear` curves, with
+ * arithmetic fallback when all timestamps coincide).
+ */
+export function computeSeriesMean(
+  points: readonly ChartPoint[],
+  stepMode: ChartStepMode = "linear",
+  windowEndMs?: number,
+): number | null {
+  const valid = points.filter((pt) => Number.isFinite(pt.t) && Number.isFinite(pt.v));
+  if (valid.length === 0) return null;
+  if (valid.length === 1) return valid[0].v;
+
+  let weightedSum = 0;
+  let totalWeight = 0;
+  const segments = splitSeriesSegments(valid);
+  for (let segIdx = 0; segIdx < segments.length; segIdx += 1) {
+    const seg = segments[segIdx];
+    for (let i = 0; i < seg.length - 1; i += 1) {
+      const dt = Math.max(0, seg[i + 1].t - seg[i].t);
+      if (dt <= 0) continue;
+      const segVal = stepMode === "step-after" ? seg[i].v : (seg[i].v + seg[i + 1].v) / 2;
+      weightedSum += segVal * dt;
+      totalWeight += dt;
+    }
+    if (
+      segIdx === segments.length - 1 &&
+      stepMode === "step-after" &&
+      typeof windowEndMs === "number" &&
+      Number.isFinite(windowEndMs)
+    ) {
+      const last = seg[seg.length - 1];
+      if (!last.gapAfter && windowEndMs > last.t) {
+        const tailDt = windowEndMs - last.t;
+        weightedSum += last.v * tailDt;
+        totalWeight += tailDt;
+      }
+    }
+  }
+  if (totalWeight > 0) {
+    return weightedSum / totalWeight;
+  }
+  let sum = 0;
+  for (const pt of valid) sum += pt.v;
+  return sum / valid.length;
+}
+
+/** Sort and merge overlapping/adjacent `[startMs, endMs]` intervals for one status kind. */
+export function mergeStatusIntervals(
+  kind: StatusBandKind,
+  raw: ReadonlyArray<{ readonly startMs: number; readonly endMs: number }>,
+): StatusBandInterval[] {
+  const valid = raw
+    .filter(
+      (iv) => Number.isFinite(iv.startMs) && Number.isFinite(iv.endMs) && iv.endMs > iv.startMs,
+    )
+    .sort((a, b) => a.startMs - b.startMs || a.endMs - b.endMs);
+  if (valid.length === 0) return [];
+  const merged: Array<{ startMs: number; endMs: number }> = [
+    { startMs: valid[0].startMs, endMs: valid[0].endMs },
+  ];
+  for (let i = 1; i < valid.length; i += 1) {
+    const cur = valid[i];
+    const prev = merged[merged.length - 1];
+    if (cur.startMs <= prev.endMs) {
+      if (cur.endMs > prev.endMs) prev.endMs = cur.endMs;
+    } else {
+      merged.push({ startMs: cur.startMs, endMs: cur.endMs });
+    }
+  }
+  return merged.map((iv) => ({ kind, startMs: iv.startMs, endMs: iv.endMs }));
+}
+
+/**
+ * Parse Home Assistant `history/history_during_period` records for a binary/switch entity
+ * into `[startMs, endMs]` active (`"on"`) intervals clamped to `[windowStartMs, windowEndMs]`.
+ */
+export function parseBinaryOnIntervals(
+  rawResult: unknown,
+  entityId: string,
+  windowStartMs: number,
+  windowEndMs: number,
+): Array<{ readonly startMs: number; readonly endMs: number }> {
+  if (
+    !rawResult ||
+    typeof rawResult !== "object" ||
+    !Object.hasOwn(rawResult, entityId) ||
+    !Number.isFinite(windowStartMs) ||
+    !Number.isFinite(windowEndMs) ||
+    windowEndMs <= windowStartMs
+  ) {
+    return [];
+  }
+  const rawList = (rawResult as Record<string, unknown>)[entityId];
+  if (!Array.isArray(rawList)) return [];
+
+  const records: Array<{ readonly t: number; readonly on: boolean }> = [];
+  for (const item of rawList) {
+    if (!item || typeof item !== "object") continue;
+    const rec = item as Record<string, unknown>;
+    const ts =
+      toEpochMs(rec.lu) ??
+      toEpochMs(rec.lc) ??
+      toEpochMs(rec.last_updated) ??
+      toEpochMs(rec.last_changed);
+    if (ts === null) continue;
+    const rawVal = rec.s !== undefined ? rec.s : rec.state;
+    const on = typeof rawVal === "string" && rawVal.trim().toLowerCase() === "on";
+    records.push({ t: ts, on });
+  }
+  const sorted = _sortAndDedupeByTime(records);
+  const out: Array<{ readonly startMs: number; readonly endMs: number }> = [];
+  let activeStart: number | null = null;
+  for (const rec of sorted) {
+    const clampedT = Math.max(windowStartMs, Math.min(windowEndMs, rec.t));
+    if (rec.on) {
+      if (activeStart === null) activeStart = clampedT;
+    } else if (activeStart !== null) {
+      if (clampedT > activeStart) {
+        out.push({ startMs: activeStart, endMs: clampedT });
+      }
+      activeStart = null;
+    }
+  }
+  if (activeStart !== null && windowEndMs > activeStart) {
+    out.push({ startMs: activeStart, endMs: windowEndMs });
+  }
+  return out;
+}
+
+/**
+ * Derive one-sided / cross-ventilation intervals (`supply > 0 && extract === 0` or vice versa)
+ * from already-fetched `step-after` airflow series without extra Recorder queries.
+ */
+export function deriveCrossVentIntervals(
+  supplyPts: readonly ChartPoint[] | undefined,
+  extractPts: readonly ChartPoint[] | undefined,
+  windowStartMs: number,
+  windowEndMs: number,
+): StatusBandInterval[] {
+  if (
+    !supplyPts?.length ||
+    !extractPts?.length ||
+    !Number.isFinite(windowStartMs) ||
+    !Number.isFinite(windowEndMs) ||
+    windowEndMs <= windowStartMs
+  ) {
+    return [];
+  }
+  const tsSet = new Set<number>([windowStartMs, windowEndMs]);
+  for (const pt of supplyPts) {
+    if (Number.isFinite(pt.t) && pt.t >= windowStartMs && pt.t <= windowEndMs) tsSet.add(pt.t);
+  }
+  for (const pt of extractPts) {
+    if (Number.isFinite(pt.t) && pt.t >= windowStartMs && pt.t <= windowEndMs) tsSet.add(pt.t);
+  }
+  const timestamps = Array.from(tsSet).sort((a, b) => a - b);
+  if (timestamps.length < 2) return [];
+
+  const raw: Array<{ readonly startMs: number; readonly endMs: number }> = [];
+  for (let i = 0; i < timestamps.length - 1; i += 1) {
+    const t0 = timestamps[i];
+    const t1 = timestamps[i + 1];
+    if (t1 <= t0) continue;
+    const probe = t0 + (t1 - t0) * 0.5;
+    const sup = _sampleStepForward(supplyPts, probe, "step-after");
+    const ext = _sampleStepForward(extractPts, probe, "step-after");
+    if (sup === null || ext === null) continue;
+    const oneSided = (sup > 0 && ext === 0) || (ext > 0 && sup === 0);
+    if (oneSided) {
+      raw.push({ startMs: t0, endMs: t1 });
+    }
+  }
+  return mergeStatusIntervals("cross_vent", raw);
+}
+
+/** Return active status band kinds covering timestamp `tsMs` (deduplicated in canonical order). */
+export function activeStatusBandsAt(
+  bands: readonly StatusBandInterval[],
+  tsMs: number,
+): StatusBandKind[] {
+  if (!bands.length || !Number.isFinite(tsMs)) return [];
+  const active = new Set<StatusBandKind>();
+  for (const band of bands) {
+    if (tsMs >= band.startMs && tsMs <= band.endMs) {
+      active.add(band.kind);
+    }
+  }
+  const order: readonly StatusBandKind[] = ["intensive", "frost", "cross_vent"];
+  return order.filter((kind) => active.has(kind));
 }

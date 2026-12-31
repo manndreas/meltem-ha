@@ -171,7 +171,8 @@ describe("Meltem house control card in real Chromium", () => {
           card.shadowRoot,
           '.mv-menu-anchor[data-menu="preset"] .mv-menu-panel[role="menu"]',
         );
-        expect(presetMenu.querySelectorAll(".mv-menu-item")).toHaveLength(4);
+        expect(presetMenu.querySelectorAll(".mv-house-menu-heading")).toHaveLength(2);
+        expect(presetMenu.querySelectorAll(".mv-menu-item")).toHaveLength(7);
         assertNoOverflow(haCard, `${scLabel} preset dropdown`);
         presetMenuTrigger.click();
         await card.updateComplete;
@@ -197,10 +198,11 @@ describe("Meltem house control card in real Chromium", () => {
       expect(negRect.width, `${scLabel} negative balance fill collapsed`).toBe(0);
       expect(posRect.left).toBeGreaterThanOrEqual(trackRect.left - 1);
       expect(posRect.right).toBeLessThanOrEqual(trackRect.right + 1);
+      // Positive (supply excess) grows toward Supply (inline-start: left in LTR, right in RTL).
       if (rtl) {
-        expect(posRect.right).toBeLessThanOrEqual(centerX + 1.5);
-      } else {
         expect(posRect.left).toBeGreaterThanOrEqual(centerX - 1.5);
+      } else {
+        expect(posRect.right).toBeLessThanOrEqual(centerX + 1.5);
       }
       expect(getComputedStyle(posFill).transitionDuration).toBe("0.22s");
 
@@ -208,6 +210,7 @@ describe("Meltem house control card in real Chromium", () => {
       const customChevron = requireEl(card.shadowRoot, ".mv-preset-custom .mv-house-chevron");
       expect(getComputedStyle(customChevron).transform).toBe("none");
 
+      const heightBeforeConfirm = haCard.getBoundingClientRect().height;
       offPill.click();
       await card.updateComplete;
       const confirmBar = requireEl(card.shadowRoot, ".mv-confirm-bar");
@@ -218,7 +221,14 @@ describe("Meltem house control card in real Chromium", () => {
       expect(getComputedStyle(confirmBar).transform).toBe("none");
       assertNoOverflow(haCard, `${scLabel} confirm bar`);
       if (width >= 900) {
-        expect(confirmBar.getBoundingClientRect().width).toBeGreaterThan(actionsRect.width);
+        expect(getComputedStyle(confirmBar).position).toBe("absolute");
+        expect(
+          Math.abs(haCard.getBoundingClientRect().height - heightBeforeConfirm),
+          `${scLabel} confirm popout causes 0px card height jump`,
+        ).toBeLessThanOrEqual(1);
+        expect(confirmBar.getBoundingClientRect().width).toBeLessThanOrEqual(360.5);
+      } else {
+        expect(getComputedStyle(confirmBar).position).toBe("static");
       }
 
       customPill.click();
@@ -459,10 +469,11 @@ describe("Meltem house control card in real Chromium", () => {
       expect(posFill.getBoundingClientRect().width, `${dirLabel} positive stays 0`).toBe(0);
       expect(negRect.left).toBeGreaterThanOrEqual(trackRect.left - 1);
       expect(negRect.right).toBeLessThanOrEqual(trackRect.right + 1);
+      // Negative (extract excess) grows toward Extract (inline-end: right in LTR, left in RTL).
       if (rtl) {
-        expect(negRect.left).toBeGreaterThanOrEqual(centerX - 1.5);
-      } else {
         expect(negRect.right).toBeLessThanOrEqual(centerX + 1.5);
+      } else {
+        expect(negRect.left).toBeGreaterThanOrEqual(centerX - 1.5);
       }
       bal.cleanup();
     }
@@ -512,7 +523,7 @@ describe("Meltem house control card in real Chromium", () => {
       "Light positive balance fill contrast",
     ).toBeGreaterThanOrEqual(3.0);
 
-    // Active Intensive stays warm orange with >= 3.0:1 contrast and deepens its warm tonal tint on hover.
+    // Active Intensive stays deep orange (#e64a19 accent) with >= 3.0:1 contrast and deepens its warm tonal tint on hover.
     const intensiveBtn = requireEl<HTMLButtonElement>(
       card.shadowRoot,
       ".mv-preset-intensive.is-active",
@@ -520,8 +531,9 @@ describe("Meltem house control card in real Chromium", () => {
     const intensiveBg = resolvedBg(intensiveBtn, cardBg);
     const intensiveRgb = resolvedFg(requireEl(intensiveBtn, "ha-icon"), intensiveBg);
     expect(intensiveRgb[0], "intensive icon red").toBeGreaterThan(170);
-    expect(intensiveRgb[1], "intensive icon green").toBeGreaterThan(70);
-    expect(intensiveRgb[2], "intensive icon blue").toBeLessThan(30);
+    expect(intensiveRgb[1], "intensive icon green").toBeGreaterThan(50);
+    expect(intensiveRgb[1], "intensive icon green ceiling").toBeLessThan(110);
+    expect(intensiveRgb[2], "intensive icon blue").toBeLessThan(40);
     expect(
       contrastRatio(intensiveRgb, intensiveBg),
       "Light intensive icon contrast",
@@ -864,6 +876,7 @@ describe("Meltem house control card in real Chromium", () => {
           operation_mode: "manual",
           intensive_active: false,
           supply_level: 50,
+          extract_level: 50,
           preset_mode: "medium",
         }),
       ),
@@ -880,11 +893,11 @@ describe("Meltem house control card in real Chromium", () => {
     const titleLink = requireEl<HTMLAnchorElement>(room.card.shadowRoot, "h2 .mv-room-title-link");
     const activePreset = requireEl<HTMLButtonElement>(
       room.card.shadowRoot,
-      ".mv-controls-row .mv-preset-btn.is-active",
+      ".mv-controls-row .mv-mode-trigger.is-active",
     );
     const idlePreset = requireEl<HTMLButtonElement>(
       room.card.shadowRoot,
-      ".mv-controls-row .mv-preset-btn:not(.is-active):not(.mv-intensive-btn)",
+      ".mv-controls-row .mv-intensive-btn:not(.is-active)",
     );
 
     const powerBgRest = resolvedBg(powerOnBtn, room.cardBg);
@@ -1060,5 +1073,100 @@ describe("Meltem house control card in real Chromium", () => {
       "system health neutral tile",
     );
     health.cleanup();
+
+    // 4. House Custom Value panel opens as an anchored floating popout below "Custom" on desktop
+    // (0px vertical card shift, 0px horizontal overflow) and as an inline drawer on mobile.
+    for (const [width, expectPopout] of [
+      [1280, true],
+      [360, false],
+    ] as const) {
+      const pop = await mountCard<MeltemHouseControlCard>({
+        tag: "mv-browser-house-card",
+        width,
+        height: 900,
+        dark: true,
+        config: { show_header: true, cross_ventilation_path: "cross-ventilation" },
+        hass: makeBrowserHass(makeBrowserHousePayload()),
+        waitForSelector: ".mv-preset-custom",
+      });
+      const baseHeight = pop.haCard.getBoundingClientRect().height;
+      const customBtn = requireEl<HTMLButtonElement>(pop.card.shadowRoot, ".mv-preset-custom");
+      customBtn.click();
+      await pop.card.updateComplete;
+      const panel = requireEl(pop.card.shadowRoot, ".mv-custom-panel");
+      const panelStyle = getComputedStyle(panel);
+      const btnRect = customBtn.getBoundingClientRect();
+      const panelRect = panel.getBoundingClientRect();
+      assertNoOverflow(pop.haCard, `house-custom-panel@${width}`);
+
+      if (expectPopout) {
+        expect(panelStyle.position).toBe("absolute");
+        expect(
+          Math.abs(pop.haCard.getBoundingClientRect().height - baseHeight),
+        ).toBeLessThanOrEqual(1);
+        expect(panelRect.top).toBeGreaterThanOrEqual(btnRect.bottom - 1);
+        expect(Math.abs(panelRect.right - btnRect.right)).toBeLessThanOrEqual(2);
+        expect(panelRect.left).toBeGreaterThanOrEqual(pop.haCard.getBoundingClientRect().left - 1);
+      } else {
+        expect(panelStyle.position).toBe("static");
+        expect(pop.haCard.getBoundingClientRect().height).toBeGreaterThan(baseHeight + 80);
+      }
+      pop.cleanup();
+    }
+
+    // 5. House Custom Value popout at 720px stays strictly inside card & viewport bounds
+    // across 1-unit, DE wrapped toolbar, and RTL configurations with zero clipping.
+    const singleUnitPayload = makeBrowserHousePayload({
+      configured_unit_count: 1,
+      available_unit_count: 1,
+      units: [makeBrowserHousePayload().units[0]],
+    });
+    for (const scenario of [
+      { label: "720px:1-unit:en", payload: singleUnitPayload, lang: "en", rtl: false },
+      { label: "720px:de-wrapped", payload: makeBrowserHousePayload(), lang: "de", rtl: false },
+      { label: "720px:1-unit:rtl", payload: singleUnitPayload, lang: "en", rtl: true },
+    ] as const) {
+      const mounted = await mountCard<MeltemHouseControlCard>({
+        tag: "mv-browser-house-card",
+        width: 720,
+        height: 900,
+        rtl: scenario.rtl,
+        config: {
+          show_header: true,
+          cross_ventilation_path: "cross-ventilation",
+          language: scenario.lang,
+        },
+        hass: makeBrowserHass(scenario.payload, scenario.lang),
+        waitForSelector: ".mv-preset-custom",
+      });
+      try {
+        const customBtn = requireEl<HTMLButtonElement>(
+          mounted.card.shadowRoot,
+          ".mv-preset-custom",
+        );
+        customBtn.click();
+        await mounted.card.updateComplete;
+        const panel = requireEl<HTMLElement>(mounted.card.shadowRoot, ".mv-custom-panel");
+        expect(getComputedStyle(panel).position, `${scenario.label} position`).toBe("absolute");
+        const cardRect = mounted.haCard.getBoundingClientRect();
+        const panelRect = panel.getBoundingClientRect();
+        expect(panelRect.left, `${scenario.label} left >= card`).toBeGreaterThanOrEqual(
+          cardRect.left - 0.5,
+        );
+        expect(panelRect.right, `${scenario.label} right <= card`).toBeLessThanOrEqual(
+          cardRect.right + 0.5,
+        );
+        expect(
+          panelRect.left,
+          `${scenario.label} left >= 8px viewport margin`,
+        ).toBeGreaterThanOrEqual(7.5);
+        expect(panelRect.right, `${scenario.label} right <= viewport - 8px`).toBeLessThanOrEqual(
+          window.innerWidth - 7.5,
+        );
+        assertNoOverflow(mounted.haCard, scenario.label);
+      } finally {
+        mounted.cleanup();
+      }
+    }
   });
 });

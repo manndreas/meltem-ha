@@ -15,6 +15,9 @@ from ..models import EMPTY_ROOM_STATE, RoomConfig, RoomState, gateway_connected,
 from ._widget_common import (
     RoomClimateSnapshot,
     avg_outdoor_temp,
+    coordinator_external_outdoor_temperature,
+    coordinator_ordered_rooms,
+    coordinator_ventilation_concept_evaluation,
     float_opt,
     level_source_wire,
     optional_house_thermal_power,
@@ -69,15 +72,23 @@ _ROOM_CHART_ENTITY_KEYS: Final[tuple[str, ...]] = (
 )
 
 _COMPARE_UNIT_ENTITY_KEYS: Final[tuple[str, ...]] = (
+    "supply_air_flow",
+    "extract_air_flow",
     "extract_air_temperature",
     "supply_air_temperature",
     "outdoor_air_temperature",
+    "exhaust_temperature",
     "humidity_extract_air",
     "absolute_humidity_extract_air",
     "co2_extract_air",
     "voc_supply_air",
     "voc_extract_air",
     "heat_recovery_efficiency",
+)
+
+_STATUS_BAND_ENTITY_KEYS: Final[tuple[str, ...]] = (
+    "intensive",
+    "frost_protection_active",
 )
 
 _HOUSE_CHART_ENTITY_MAP: Final[tuple[tuple[str, str], ...]] = (
@@ -162,6 +173,9 @@ def _empty_climate_history_meta(
         "operation_mode": None,
         "humidity_starting_point": None,
         "co2_starting_point": None,
+        "din_moisture_protection_m3h": None,
+        "din_nominal_m3h": None,
+        "status_entities": {},
         "entities": {},
         "live": {},
         "available_units": available_units if available_units is not None else [],
@@ -179,7 +193,7 @@ def _available_chart_units(
             "name": coordinator.unit_display_name(room),
             "available": update_ok and coordinator.room_available(room.key),
         }
-        for room in coordinator.rooms
+        for room in coordinator_ordered_rooms(coordinator)
     ]
 
 
@@ -199,9 +213,12 @@ def _build_compare_unit(
     state = coordinator.safe_data.get(room.key, EMPTY_ROOM_STATE)
     snap = room_climate_snapshot(coordinator, room, state, compare_entities, available=available)
     raw_values: dict[str, float | None] = {
+        "supply_air_flow": float_opt(state.supply_air_flow) if snap.flow_ok else None,
+        "extract_air_flow": float_opt(state.extract_air_flow) if snap.flow_ok else None,
         "extract_air_temperature": snap.extract_air_temperature,
         "supply_air_temperature": snap.supply_air_temperature,
         "outdoor_air_temperature": snap.outdoor_air_temperature,
+        "exhaust_temperature": snap.exhaust_temperature,
         "humidity_extract_air": float_opt(snap.humidity_extract_air),
         "absolute_humidity_extract_air": snap.absolute_humidity_extract_air,
         "co2_extract_air": float_opt(snap.co2_extract_air),
@@ -228,8 +245,9 @@ def _build_house_climate_history_meta(
 ) -> ClimateHistoryMetaPayload:
     """Build whole-house airflow, opt-in thermal, and per-room comparison chart metadata."""
 
+    ordered_rooms = coordinator_ordered_rooms(coordinator)
     entity_index = resolve_entry_entity_index(
-        hass, coordinator.entry_id, (room.key for room in coordinator.rooms)
+        hass, coordinator.entry_id, (room.key for room in ordered_rooms)
     )
     gw_entities = entity_index.gateway
     chart_entities = {
@@ -243,7 +261,8 @@ def _build_house_climate_history_meta(
     extract_complete = True
     any_available = False
     compare_units: list[ClimateCompareUnitPayload] = []
-    for house_room, unit_option in zip(coordinator.rooms, unit_options, strict=True):
+    status_entities: dict[str, list[str]] = {}
+    for house_room, unit_option in zip(ordered_rooms, unit_options, strict=True):
         available = unit_option["available"]
         any_available = any_available or available
         flow_ok = available and coordinator.read_group_available(house_room.key, "flow")
@@ -258,11 +277,18 @@ def _build_house_climate_history_meta(
             extract_total += extract
         else:
             extract_complete = False
+        unit_entities = entity_index.units[house_room.key]
+        for status_key in _STATUS_BAND_ENTITY_KEYS:
+            if (
+                room_has_entity(house_room, status_key)
+                and (status_eid := unit_entities.get(status_key)) is not None
+            ):
+                status_entities.setdefault(status_key, []).append(status_eid)
         if (
             compare_item := _build_compare_unit(
                 coordinator,
                 house_room,
-                entity_index.units[house_room.key],
+                unit_entities,
                 display_name=unit_option["name"],
                 available=available,
             )
@@ -276,6 +302,11 @@ def _build_house_climate_history_meta(
             float(supply_total - extract_total) if supply_complete and extract_complete else None
         ),
     }
+    if not any("outdoor_air_temperature" in unit["entities"] for unit in compare_units):
+        ext_outdoor_temp, ext_outdoor_eid = coordinator_external_outdoor_temperature(coordinator)
+        if ext_outdoor_eid is not None:
+            chart_entities["outdoor_air_temperature"] = ext_outdoor_eid
+            live["outdoor_air_temperature"] = ext_outdoor_temp
     for chart_key, gw_key, is_loss in _HOUSE_THERMAL_POWER_SPECS:
         if gw_key in gw_entities:
             live[chart_key] = (
@@ -286,6 +317,7 @@ def _build_house_climate_history_meta(
                 else None
             )
 
+    evaluation = coordinator_ventilation_concept_evaluation(coordinator)
     return {
         "found": True,
         "language": lang,
@@ -301,6 +333,15 @@ def _build_house_climate_history_meta(
         "operation_mode": None,
         "humidity_starting_point": None,
         "co2_starting_point": None,
+        "din_moisture_protection_m3h": (
+            float_opt(evaluation.targets.moisture_protection_m3h)
+            if evaluation is not None
+            else None
+        ),
+        "din_nominal_m3h": (
+            float_opt(evaluation.targets.nominal_m3h) if evaluation is not None else None
+        ),
+        "status_entities": status_entities,
         "entities": chart_entities,
         "live": live,
         "available_units": unit_options,
@@ -376,6 +417,19 @@ def _build_room_climate_history_meta(
     flow_ctrl_fresh = available and coordinator.read_group_fresh(room.key, "flow_control")
     ctrl_ok = available and coordinator.read_group_available(room.key, "control_settings")
     snap = room_climate_snapshot(coordinator, room, state, chart_entities, available=available)
+    live_map = _room_climate_live_map(hass, state, chart_entities, snap)
+    if "outdoor_air_temperature" not in chart_entities:
+        ext_outdoor_temp, ext_outdoor_eid = coordinator_external_outdoor_temperature(coordinator)
+        if ext_outdoor_eid is not None:
+            chart_entities["outdoor_air_temperature"] = ext_outdoor_eid
+            live_map["outdoor_air_temperature"] = ext_outdoor_temp
+    status_entities: dict[str, list[str]] = {}
+    for status_key in _STATUS_BAND_ENTITY_KEYS:
+        if (
+            room_has_entity(room, status_key)
+            and (status_eid := all_entities.get(status_key)) is not None
+        ):
+            status_entities[status_key] = [status_eid]
 
     return {
         "found": True,
@@ -400,8 +454,11 @@ def _build_room_climate_history_meta(
             if ctrl_ok and room_has_entity(room, "co2_starting_point")
             else None
         ),
+        "din_moisture_protection_m3h": None,
+        "din_nominal_m3h": None,
+        "status_entities": status_entities,
         "entities": chart_entities,
-        "live": _room_climate_live_map(hass, state, chart_entities, snap),
+        "live": live_map,
         "available_units": unit_options,
         "compare_units": [],
     }
@@ -499,15 +556,16 @@ def build_climate_matrix_response(
             "units": [],
         }
 
+    ordered_rooms = coordinator_ordered_rooms(coordinator)
     entity_index = resolve_entry_entity_index(
-        hass, coordinator.entry_id, (room.key for room in coordinator.rooms)
+        hass, coordinator.entry_id, (room.key for room in ordered_rooms)
     )
     update_ok = coordinator.last_update_success
     units: list[ClimateMatrixUnitPayload] = []
     outdoor_temps: list[float] = []
     outdoor_temp_entity_id: str | None = None
 
-    for room in coordinator.rooms:
+    for room in ordered_rooms:
         state = coordinator.safe_data.get(room.key, EMPTY_ROOM_STATE)
         matrix_entities = _filter_room_entities(
             room, entity_index.units[room.key], _MATRIX_ENTITY_KEYS
@@ -573,6 +631,11 @@ def build_climate_matrix_response(
         )
 
     avg_outdoor = avg_outdoor_temp(outdoor_temps)
+    if avg_outdoor is None:
+        ext_outdoor, ext_outdoor_eid = coordinator_external_outdoor_temperature(coordinator)
+        if ext_outdoor is not None:
+            avg_outdoor = ext_outdoor
+            outdoor_temp_entity_id = ext_outdoor_eid
     return {
         "found": True,
         "language": lang,

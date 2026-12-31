@@ -779,8 +779,8 @@ async def test_mode_change_supersedes_unconfirmed_write_during_settle_delay(
             (REGISTER_APPLY, 0),
         ]
         assert harness.confirmation("slave_2", "airflow_levels").status == "superseded"
-        # Immediate readback still runs before settle, so preset_mode waits for settlement.
-        assert harness.confirmation("slave_2", "preset_mode").status == "mismatch"
+        # Immediate readback runs inside the RF settle grace window, so preset_mode stays pending.
+        assert harness.confirmation("slave_2", "preset_mode").status == "pending"
 
         # Advance the mock clock past settle_seconds; the next poll confirms Low cleanly.
         harness.clock.now += 5.0

@@ -240,7 +240,7 @@ export function matrixModeBadge(
     case "unbalanced":
       return { label: common.mode_unbalanced, tone: "info", icon: "mdi:swap-horizontal" };
     case "off":
-      return { label: common.mode_off, tone: "neutral", icon: "mdi:power-off" };
+      return { label: common.mode_off, tone: "neutral", icon: "mdi:power" };
     default: {
       const sup = _normalizeAirflow(unit.supply_air_flow);
       const ext = _normalizeAirflow(unit.extract_air_flow);
@@ -248,7 +248,7 @@ export function matrixModeBadge(
         return { label: common.unknown, tone: "neutral", icon: "mdi:help-circle-outline" };
       }
       if (sup === 0 && ext === 0) {
-        return { label: common.mode_off, tone: "neutral", icon: "mdi:power-off" };
+        return { label: common.mode_off, tone: "neutral", icon: "mdi:power" };
       }
       if (sup !== null && ext !== null && sup !== ext) {
         return { label: common.mode_unbalanced, tone: "info", icon: "mdi:swap-horizontal" };

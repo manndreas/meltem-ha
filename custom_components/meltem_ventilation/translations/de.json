@@ -38,6 +38,7 @@
         "cross-ventilation": "Querlüftung",
         "climate": "Klima & WRG",
         "maintenance": "Wartung & System",
+        "settings": "Einstellungen",
         "device-config": "Geräteeinstellungen & Zeitprogramme",
         "room": "Einzelraum-Detailansicht"
       }
@@ -53,6 +54,14 @@
         "off": "Aus (nur Geräte-Countdown)",
         "half_year": "Halbjährlich (182 Tage verbleibend, DIN 1946-6)",
         "custom": "Benutzerdefinierter Schwellenwert"
+      }
+    },
+    "room_sort_mode": {
+      "options": {
+        "floor_and_name": "Etage & Name (Standard)",
+        "name": "Alphabetisch (A–Z)",
+        "slave": "Modbus-Adresse (#2–#16)",
+        "custom": "Benutzerdefiniert (im Dashboard festlegbar)"
       }
     },
     "device_setting_group": {
@@ -242,10 +251,10 @@
       },
       "building_physics": {
         "title": "Bauphysik & Lüftungskonzept",
-        "description": "Lüftungsziele nach DIN 1946-6 für die Wohneinheit sowie Raumvolumen und Oberflächentemperatur-Sensoren je Raum festlegen. Änderungen wirken sofort ohne Neustart der Modbus-Verbindung.",
+        "description": "Lüftungsziele nach DIN 1946-6 für die Wohneinheit, einen optionalen externen Außentemperatur-Sensor sowie Raumvolumen und Oberflächentemperatur-Sensoren je Raum festlegen. Änderungen wirken sofort ohne Neustart der Modbus-Verbindung.",
         "menu_options": {
           "dwelling_concept": "Wohnungs-Lüftungskonzept (DIN 1946-6)",
-          "room_physics": "Raumvolumen & Oberflächentemperatur-Sensoren"
+          "room_physics": "Raumvolumen & externe Temperatursensoren"
         }
       },
       "dwelling_concept": {
@@ -279,9 +288,10 @@
         }
       },
       "room_physics": {
-        "title": "Raumvolumen & Oberflächentemperatur-Sensoren",
-        "description": "Raumvolumen (für die Schätzung der Luftwechselrate, z.\u00a0B. Fläche × Deckenhöhe, 20\u00a0m² × 2,5\u00a0m = 50\u00a0m³) und optionale Oberflächentemperatur-Sensoren (für eine genauere Schimmelrisiko-Bewertung) festlegen. Feld leer lassen, um die jeweilige Angabe für diesen Raum zu deaktivieren.",
+        "title": "Raumvolumen & externe Temperatursensoren",
+        "description": "Optionalen externen Außentemperatur-Sensor (für Außenluft-Chip und Temperatur-/Fortluft-Verläufe, wenn kein Meltem-Außenluftsensor vorhanden ist), Raumvolumen (für die Schätzung der Luftwechselrate, z.\u00a0B. 20\u00a0m² × 2,5\u00a0m = 50\u00a0m³) und optionale Oberflächentemperatur-Sensoren (für das Schimmelrisiko) festlegen. Feld leer lassen zum Deaktivieren.",
         "data": {
+          "outdoor_temperature_entity": "Externer Außentemperatur-Sensor",
           "volume_slave_2": "{slave_2_name} – Raumvolumen",
           "surface_slave_2": "{slave_2_name} – Oberflächentemperatur-Sensor",
           "volume_slave_3": "{slave_3_name} – Raumvolumen",
@@ -314,6 +324,7 @@
           "surface_slave_16": "{slave_16_name} – Oberflächentemperatur-Sensor"
         },
         "data_description": {
+          "outdoor_temperature_entity": "Optionaler externer Home-Assistant-Temperatursensor (sensor.* mit device_class temperature) als Fallback für Außenluft-Chips und Verlaufsdiagramme. Sensor-Entitäten (anders als weather.*) unterstützen Langzeitstatistiken über 7T/30T/1J.",
           "volume_slave_2": "Raumvolumen von {slave_2_name} in m³ zur Berechnung der Luftwechselrate (h⁻¹).",
           "surface_slave_2": "Optionaler externer Temperatursensor an einer Außenwand oder kalten Oberfläche in {slave_2_name}.",
           "volume_slave_3": "Raumvolumen von {slave_3_name} in m³ zur Berechnung der Luftwechselrate (h⁻¹).",
@@ -350,10 +361,12 @@
         "title": "Dashboard-Einstellungen",
         "description": "Das integrierte Meltem-Lüftungsdashboard in Home Assistant konfigurieren.",
         "data": {
-          "show_sidebar_dashboard": "Meltem-Dashboard in der Seitenleiste anzeigen"
+          "show_sidebar_dashboard": "Meltem-Dashboard in der Seitenleiste anzeigen",
+          "room_sort_mode": "Raumreihenfolge"
         },
         "data_description": {
-          "show_sidebar_dashboard": "Fügt das integrierte Meltem-Lüftungsdashboard automatisch zur Home-Assistant-Seitenleiste hinzu. Änderungen wirken sofort ohne Neustart der Modbus-Verbindung."
+          "show_sidebar_dashboard": "Fügt das integrierte Meltem-Lüftungsdashboard automatisch zur Home-Assistant-Seitenleiste hinzu. Änderungen wirken sofort ohne Neustart der Modbus-Verbindung.",
+          "room_sort_mode": "Legt die einheitliche Reihenfolge der Räume in allen Ansichten und Karten des Meltem-Dashboards fest. Eine benutzerdefinierte Reihenfolge lässt sich direkt im Tab „Einstellungen“ des Dashboards ordnen."
         }
       },
       "edit_request_rate": {
@@ -1185,7 +1198,7 @@
       "message": "Auf {unit} ist eine externe Übersteuerung aktiv und kann nicht über Modbus beendet werden."
     },
     "empty_schedule_cannot_enable": {
-      "message": "Das Wochenzeitprogramm auf {unit} kann nicht aktiviert werden, da keine Schaltpunkte konfiguriert sind. Zuerst mindestens einen Schaltpunkt hinzufügen."
+      "message": "Das Wochenzeitprogramm auf {unit} kann nicht aktiviert werden, da keine Schaltpunkte konfiguriert sind. Zuerst in der Raumansicht oder unter Wartung → Geräteeinstellungen & Zeitprogramme mindestens einen Schaltpunkt hinzufügen."
     },
     "source_equals_target_unit": {
       "message": "{unit} kann nicht gleichzeitig Quell- und Zielgerät sein."
@@ -1195,6 +1208,12 @@
     },
     "incomplete_expected_timestamp": {
       "message": "Für die Prüfung eines Schaltpunkts müssen erwarteter Wochentag, Stunde und Minute gemeinsam angegeben werden."
+    },
+    "invalid_integration_settings": {
+      "message": "Mindestens eine Integrationseinstellung ist ungültig."
+    },
+    "invalid_planner_order": {
+      "message": "Die Planer-Zielvolumenströme müssen aufsteigend sortiert sein (FL ≤ RL ≤ NL ≤ IL)."
     },
     "gateway_not_loaded": {
       "message": "Es wurde kein geladenes Meltem-Gateway gefunden."

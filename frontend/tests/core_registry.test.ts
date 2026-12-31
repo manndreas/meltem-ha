@@ -1049,9 +1049,9 @@ describe("registry, toast, strategies & card metadata", () => {
   });
 
   it("enforces metadata immutability, bilingual helpers, cardName resolution, and config guards", () => {
-    expect(CARD_METAS).toHaveLength(11);
+    expect(CARD_METAS).toHaveLength(12);
     expect(Object.isFrozen(CARD_METAS)).toBe(true);
-    expect(new Set(CARD_METAS.map((m) => m.tagName)).size).toBe(11);
+    expect(new Set(CARD_METAS.map((m) => m.tagName)).size).toBe(12);
 
     for (const meta of CARD_METAS) {
       expect(Object.isFrozen(meta)).toBe(true);

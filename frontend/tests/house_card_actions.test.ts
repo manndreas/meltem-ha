@@ -259,13 +259,13 @@ describe("<meltem-house-control-card> whole-house actions", () => {
     await card.updateComplete;
     expect(presetTrigger.getAttribute("aria-expanded")).toBe("false");
 
-    // ArrowUp opens menu and focuses last enabled item (Auto).
+    // ArrowUp opens menu and focuses last enabled item (Night ventilation).
     presetTrigger.dispatchEvent(
       new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true, cancelable: true }),
     );
     await card.updateComplete;
     await vi.waitFor(() => {
-      expect(card.shadowRoot?.activeElement?.textContent).toContain("Auto");
+      expect(card.shadowRoot?.activeElement?.textContent).toContain("Night ventilation");
     });
     // Escape closes preset menu and restores focus to trigger.
     document.dispatchEvent(
@@ -325,7 +325,7 @@ describe("<meltem-house-control-card> whole-house actions", () => {
       ]),
     );
     await card.updateComplete;
-    expect(presetTrigger.textContent).toContain("Preset");
+    expect(presetTrigger.textContent).toContain("Mode");
     expect(presetTrigger.classList.contains("is-active")).toBe(false);
 
     await clickPresetMenuOption(card, "High");
@@ -715,7 +715,7 @@ describe("<meltem-house-control-card> whole-house actions", () => {
 
     const linkSwitch = requireButton(card, '.mv-custom-bracket[role="switch"]');
     expect(linkSwitch.getAttribute("aria-checked")).toBe("true");
-    expect(requireEl(card, ".mv-custom-link-status").textContent?.trim()).toBe("Linked");
+    expect(requireEl(card, ".mv-custom-link-status").textContent?.trim()).toBe("Airflow · Linked");
 
     const supplySlider = requireEl<MeltemAirflowSlider>(
       card,
@@ -729,7 +729,7 @@ describe("<meltem-house-control-card> whole-house actions", () => {
     expect(supplySlider.max).toBe(97);
     expect(supplySlider.value).toBe(35);
     expect(extractSlider.value).toBe(35);
-    expect(requireEl(card, ".mv-custom-headline").textContent).toBe("35\u00a0m³/h");
+    expect(requireEl(card, ".mv-custom-headline").textContent?.trim()).toBe("35m³/h");
 
     // Coupled preview & commit synchronize both sliders together; non-finite values are ignored.
     const applyBtn = requireButton(card, ".mv-custom-actions .mv-btn-tonal");
@@ -744,7 +744,7 @@ describe("<meltem-house-control-card> whole-house actions", () => {
 
     extractSlider.dispatchEvent(new CustomEvent("airflow-preview", { detail: { value: 60 } }));
     await card.updateComplete;
-    expect(requireEl(card, ".mv-custom-headline").textContent).toBe("60\u00a0m³/h");
+    expect(requireEl(card, ".mv-custom-headline").textContent?.trim()).toBe("60m³/h");
     expect(applyBtn.textContent).toContain("60 m³/h");
 
     supplySlider.dispatchEvent(new CustomEvent("airflow-preview", { detail: { value: 48 } }));
@@ -769,13 +769,23 @@ describe("<meltem-house-control-card> whole-house actions", () => {
     linkSwitch.click();
     await card.updateComplete;
     expect(linkSwitch.getAttribute("aria-checked")).toBe("false");
-    expect(requireEl(card, ".mv-custom-link-status").textContent?.trim()).toBe("Split");
+    expect(requireEl(card, ".mv-custom-link-status").textContent?.trim()).toBe("Airflow · Split");
     expect(queryEl(card, ".mv-custom-bracket.is-split")).not.toBeNull();
 
     supplySlider.dispatchEvent(new CustomEvent("airflow-commit", { detail: { value: 55 } }));
     extractSlider.dispatchEvent(new CustomEvent("airflow-commit", { detail: { value: 30 } }));
     await card.updateComplete;
-    expect(requireEl(card, ".mv-custom-headline").textContent).toBe("↑ 55 · ↓ 30\u00a0m³/h");
+    const customHeadline = requireEl(card, ".mv-custom-headline");
+    expect(customHeadline.querySelector(".mv-sr-only")?.textContent?.trim()).toBe(
+      "Supply 55 m³/h, Extract 30 m³/h",
+    );
+    const splitVisual = customHeadline.querySelector<HTMLElement>("bdi.mv-custom-split-nums");
+    expect(splitVisual?.getAttribute("dir")).toBe("ltr");
+    expect(splitVisual?.getAttribute("aria-hidden")).toBe("true");
+    expect(splitVisual?.textContent?.trim()).toBe("55↑/30↓");
+    expect(customHeadline.querySelector(".mv-custom-hero-unit")?.getAttribute("aria-hidden")).toBe(
+      "true",
+    );
     const warnLive = requireEl(card, '.mv-custom-warn-live[role="alert"]');
     expect(warnLive.classList.contains("is-empty")).toBe(false);
     expect(warnLive.textContent).toContain("+25 m³/h");
@@ -852,7 +862,7 @@ describe("<meltem-house-control-card> whole-house actions", () => {
     await card.updateComplete;
     linkAgain.click();
     await card.updateComplete;
-    expect(requireEl(card, ".mv-custom-headline").textContent).toBe("55\u00a0m³/h");
+    expect(requireEl(card, ".mv-custom-headline").textContent?.trim()).toBe("55m³/h");
 
     linkAgain.click();
     await card.updateComplete;
@@ -867,9 +877,20 @@ describe("<meltem-house-control-card> whole-house actions", () => {
     await card.updateComplete;
     linkAgain.click();
     await card.updateComplete;
-    expect(requireEl(card, ".mv-custom-headline").textContent).toBe("45\u00a0m³/h");
+    expect(requireEl(card, ".mv-custom-headline").textContent?.trim()).toBe("45m³/h");
 
-    // Cancel closes Custom panel and restores focus.
+    // Inside pointerdown keeps Custom popout open; outside pointerdown closes it cleanly.
+    const customPanelEl = requireEl(card, ".mv-custom-panel");
+    customPanelEl.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, composed: true }));
+    await card.updateComplete;
+    expect(queryEl(card, ".mv-custom-panel")).not.toBeNull();
+    document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, composed: true }));
+    await card.updateComplete;
+    expect(queryEl(card, ".mv-custom-panel")).toBeNull();
+
+    // Re-open and verify Cancel closes Custom panel and restores focus.
+    customBtn.click();
+    await card.updateComplete;
     requireButton(card, ".mv-custom-actions .mv-btn-secondary").click();
     await card.updateComplete;
     expect(queryEl(card, ".mv-custom-panel")).toBeNull();
@@ -1236,5 +1257,275 @@ describe("<meltem-house-control-card> whole-house actions", () => {
     await card.updateComplete;
     expect(customEsc.defaultPrevented).toBe(true);
     expect(queryEl(card, ".mv-custom-panel")).toBeNull();
+  });
+
+  it("renders sectioned Mode dropdown with local program modes, partial states, and already-active toast", async () => {
+    const callService = mockCallService();
+    const toasts = captureEvents<{ message: string }>(window, "hass-notification");
+    const { hass, push } = makeSubHass(
+      makeHouseWithUnits([
+        makeHouseUnit({
+          key: "slave_2",
+          name: "Living",
+          operation_mode: "night_ventilation",
+          preset_mode: null,
+        }),
+        makeHouseUnit({
+          key: "slave_3",
+          name: "Bedroom",
+          operation_mode: "manual",
+          preset_mode: "low",
+        }),
+        makeHouseUnit({
+          key: "slave_4",
+          name: "Hall",
+          operation_mode: "manual",
+          default_sensor_mode: null,
+          operation_mode_options: ["inactive", "interval", "night_ventilation"],
+        }),
+      ]),
+      { callService },
+    );
+    const card = mountHouse({ show_header: true, language: "en" }, hass);
+    await vi.waitFor(() => {
+      expect(queryEl(card, ".mv-preset-menu-trigger")).not.toBeNull();
+    });
+
+    const trigger = requireButton(card, ".mv-preset-menu-trigger");
+    expect(trigger.textContent).toContain("Night ventilation (1/3)");
+    expect(trigger.classList.contains("is-partial")).toBe(true);
+
+    // Open menu: verify Quick mode + Operating mode headings and all expected options.
+    await openPresetMenu(card);
+    const headings = Array.from(
+      card.shadowRoot?.querySelectorAll(".mv-house-menu-heading") ?? [],
+    ).map((el) => el.textContent?.trim());
+    expect(headings).toEqual(["Quick mode", "Operating mode"]);
+    const itemLabels = Array.from(
+      card.shadowRoot?.querySelectorAll('[data-menu="preset"] .mv-menu-item') ?? [],
+    ).map((el) => el.textContent?.replace(/\s+/g, " ").trim());
+    expect(itemLabels).toEqual([
+      "Low",
+      "Medium",
+      "High",
+      "Auto",
+      "Interval",
+      "Temp. program",
+      "Night ventilation 1/3",
+    ]);
+
+    // Selecting Night ventilation skips Living (already active) and updates Bedroom + Hall.
+    requireButton(card, '[data-menu="preset"] .mv-menu-item:last-of-type').click();
+    await vi.waitFor(() => {
+      expect(callService).toHaveBeenCalledTimes(2);
+    });
+    expect(callService.mock.calls).toEqual([
+      [
+        "select",
+        "select_option",
+        { entity_id: "select.slave_3_operation_mode", option: "night_ventilation" },
+      ],
+      [
+        "select",
+        "select_option",
+        { entity_id: "select.slave_4_operation_mode", option: "night_ventilation" },
+      ],
+    ]);
+    await settle(card);
+
+    // Temp. program targets only capable units (Living + Bedroom, skipping plain Hall).
+    callService.mockReset();
+    await clickPresetMenuOption(card, "Temp. program");
+    await vi.waitFor(() => {
+      expect(callService).toHaveBeenCalledTimes(2);
+    });
+    expect(callService.mock.calls).toEqual([
+      [
+        "select",
+        "select_option",
+        { entity_id: "select.slave_2_operation_mode", option: "temperature_program" },
+      ],
+      [
+        "select",
+        "select_option",
+        { entity_id: "select.slave_3_operation_mode", option: "temperature_program" },
+      ],
+    ]);
+    await settle(card);
+
+    // Unanimous Night ventilation shows active trigger and toasts when clicked again.
+    callService.mockReset();
+    toasts.clear();
+    push(
+      makeHouseWithUnits([
+        makeHouseUnit({ key: "slave_2", name: "Living", operation_mode: "night_ventilation" }),
+        makeHouseUnit({ key: "slave_3", name: "Bedroom", operation_mode: "night_ventilation" }),
+        makeHouseUnit({
+          key: "slave_4",
+          name: "Hall",
+          operation_mode: "night_ventilation",
+          default_sensor_mode: null,
+          operation_mode_options: ["inactive", "interval", "night_ventilation"],
+        }),
+      ]),
+    );
+    await card.updateComplete;
+    expect(trigger.textContent).toContain("Night ventilation");
+    expect(trigger.textContent).not.toContain("(");
+    expect(trigger.classList.contains("is-active")).toBe(true);
+    await clickPresetMenuOption(card, "Night ventilation");
+    expect(callService).not.toHaveBeenCalled();
+    expect(toasts.events.map((e) => e.message)).toContain("“Night ventilation” is already active");
+
+    // Mixed active automated modes (Auto + Night ventilation) show neutral "Mode" trigger honestly.
+    push(
+      makeHouseWithUnits([
+        makeHouseUnit({ key: "slave_2", name: "Living", operation_mode: "automatic" }),
+        makeHouseUnit({ key: "slave_3", name: "Bedroom", operation_mode: "night_ventilation" }),
+      ]),
+    );
+    await card.updateComplete;
+    expect(trigger.textContent).toContain("Mode");
+    expect(trigger.classList.contains("is-active")).toBe(false);
+    expect(trigger.classList.contains("is-partial")).toBe(false);
+
+    // Disjoint capability subsets simultaneously "all" (sensor unit on Auto + plain unit on Interval)
+    // must never check two menuitemradio entries at once.
+    push(
+      makeHouseWithUnits([
+        makeHouseUnit({
+          key: "slave_2",
+          name: "Living",
+          operation_mode: "automatic",
+          default_sensor_mode: "automatic",
+          operation_mode_options: ["inactive", "automatic"],
+        }),
+        makeHouseUnit({
+          key: "slave_3",
+          name: "Hall",
+          operation_mode: "interval",
+          default_sensor_mode: null,
+          operation_mode_options: ["inactive", "interval"],
+        }),
+      ]),
+    );
+    await card.updateComplete;
+    trigger.click();
+    await card.updateComplete;
+    const checkedRadios = card.shadowRoot?.querySelectorAll(
+      '.mv-house-mode-menu .mv-menu-item[role="menuitemradio"][aria-checked="true"]',
+    );
+    expect(checkedRadios?.length ?? 0).toBe(0);
+  });
+
+  it("handles inside/outside pointerdown across preset, cross-vent, custom, all-off, and intensive-partial popouts and custom uncoupled preview", async () => {
+    window.localStorage.clear();
+    seedCrossVentFavorites("entry_1", [
+      {
+        id: "fav_1",
+        name: "Night flush",
+        supply_units: ["slave_2"],
+        extract_units: ["slave_3"],
+        airflow: 50,
+        balance_airflow: true,
+      },
+    ]);
+    const payload = makeHouseWithUnits(
+      [
+        makeHouseUnit({
+          key: "slave_2",
+          name: "Living",
+          intensive_active: true,
+          intensive_entity_id: "switch.slave_2_intensive",
+        }),
+        makeHouseUnit({
+          key: "slave_3",
+          name: "Bedroom",
+          intensive_active: false,
+          intensive_entity_id: "switch.slave_3_intensive",
+        }),
+      ],
+      { entry_id: "entry_1" },
+    );
+    const { hass } = makeSubHass(payload);
+    const card = mountHouse(
+      { show_header: true, cross_ventilation_path: "cross-ventilation" },
+      hass,
+    );
+    await vi.waitFor(() => {
+      expect(queryEl(card, ".mv-preset-menu-trigger")).not.toBeNull();
+    });
+
+    // 1) Preset menu: inside pointerdown keeps open; outside closes.
+    requireButton(card, ".mv-preset-menu-trigger").click();
+    await card.updateComplete;
+    requireEl<HTMLElement>(card, ".mv-house-mode-menu").dispatchEvent(
+      new PointerEvent("pointerdown", { bubbles: true, composed: true }),
+    );
+    await card.updateComplete;
+    expect(queryEl(card, ".mv-house-mode-menu")).not.toBeNull();
+    document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, composed: true }));
+    await card.updateComplete;
+    expect(queryEl(card, ".mv-house-mode-menu")).toBeNull();
+
+    // 2) Cross-vent favorites menu: inside keeps open; outside closes.
+    requireButton(card, ".mv-preset-cv").click();
+    await card.updateComplete;
+    requireEl<HTMLElement>(card, ".mv-house-fav-menu").dispatchEvent(
+      new PointerEvent("pointerdown", { bubbles: true, composed: true }),
+    );
+    await card.updateComplete;
+    expect(queryEl(card, ".mv-house-fav-menu")).not.toBeNull();
+    document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, composed: true }));
+    await card.updateComplete;
+    expect(queryEl(card, ".mv-house-fav-menu")).toBeNull();
+
+    // 3) Custom drawer: uncouple, fire non-finite preview (ignored) & extract preview, inside keeps open, outside closes.
+    requireButton(card, ".mv-preset-custom").click();
+    await card.updateComplete;
+    requireButton(card, ".mv-custom-bracket").click();
+    await card.updateComplete;
+    const sliders = queryAll<MeltemAirflowSlider>(card, ".mv-custom-panel mv-airflow-slider");
+    expect(sliders.length).toBeGreaterThanOrEqual(2);
+    sliders[0].dispatchEvent(
+      new CustomEvent("airflow-input", { detail: { value: Number.NaN }, bubbles: true }),
+    );
+    sliders[1].dispatchEvent(
+      new CustomEvent("airflow-input", { detail: { value: 45 }, bubbles: true }),
+    );
+    await card.updateComplete;
+    requireEl<HTMLElement>(card, ".mv-custom-panel").dispatchEvent(
+      new PointerEvent("pointerdown", { bubbles: true, composed: true }),
+    );
+    await card.updateComplete;
+    expect(queryEl(card, ".mv-custom-panel")).not.toBeNull();
+    document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, composed: true }));
+    await card.updateComplete;
+    expect(queryEl(card, ".mv-custom-panel")).toBeNull();
+
+    // 4) All-off confirm popout: inside keeps open; outside closes.
+    requireButton(card, ".mv-preset-off").click();
+    await card.updateComplete;
+    requireEl<HTMLElement>(card, "#mv-house-confirm-bar").dispatchEvent(
+      new PointerEvent("pointerdown", { bubbles: true, composed: true }),
+    );
+    await card.updateComplete;
+    expect(queryEl(card, "#mv-house-confirm-bar")).not.toBeNull();
+    document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, composed: true }));
+    await card.updateComplete;
+    expect(queryEl(card, "#mv-house-confirm-bar")).toBeNull();
+
+    // 5) Intensive-partial confirm popout: inside keeps open; outside closes.
+    requireButton(card, ".mv-preset-intensive").click();
+    await card.updateComplete;
+    requireEl<HTMLElement>(card, "#mv-house-intensive-confirm-bar").dispatchEvent(
+      new PointerEvent("pointerdown", { bubbles: true, composed: true }),
+    );
+    await card.updateComplete;
+    expect(queryEl(card, "#mv-house-intensive-confirm-bar")).not.toBeNull();
+    document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, composed: true }));
+    await card.updateComplete;
+    expect(queryEl(card, "#mv-house-intensive-confirm-bar")).toBeNull();
+    window.localStorage.clear();
   });
 });

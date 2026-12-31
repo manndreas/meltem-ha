@@ -94,6 +94,7 @@ HA_COUPLED_MODULES: Final[frozenset[str]] = frozenset(
         "frontend/widgets_overview.py",
         "frontend/ws_api.py",
         "gateway_reads.py",
+        "integration_settings.py",
         "issue_report.py",
         "levels.py",
         "migration.py",

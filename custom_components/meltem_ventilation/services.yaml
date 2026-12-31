@@ -91,6 +91,7 @@ export_dashboard_config:
             - cross-ventilation
             - climate
             - maintenance
+            - settings
             - device-config
             - room
           translation_key: dashboard_export_view

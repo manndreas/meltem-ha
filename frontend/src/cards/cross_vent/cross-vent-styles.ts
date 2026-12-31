@@ -14,6 +14,11 @@ export const CROSS_VENT_CARD_STYLES = css`
     container-name: mv-cv-card;
   }
 
+  :host(:has(.mv-cv-fav-confirm)) {
+    position: relative;
+    z-index: 30;
+  }
+
   .mv-cv-header-right {
     display: inline-flex;
     align-items: center;
@@ -244,6 +249,37 @@ export const CROSS_VENT_CARD_STYLES = css`
     margin-top: 2px;
   }
 
+  @container mv-cv-card (min-width: 600px) {
+    .mv-cv-presets {
+      position: relative;
+    }
+
+    .mv-cv-fav-confirm {
+      position: absolute;
+      top: calc(100% + 8px);
+      inset-inline-start: 0;
+      z-index: 40;
+      flex-direction: column;
+      align-items: stretch;
+      gap: 10px;
+      width: min(360px, calc(100cqi - 32px));
+      max-width: min(360px, calc(100vw - 24px));
+      margin-top: 0;
+      padding: 12px 14px;
+      border-radius: var(--mv-radius-l);
+      box-shadow: var(--mv-shadow-popover);
+    }
+
+    .mv-cv-fav-confirm[data-popout-shifted] {
+      translate: var(--mv-popout-shift-x, 0px) 0;
+    }
+
+    .mv-cv-fav-confirm[data-popout-placement="above"] {
+      top: auto;
+      bottom: calc(100% + 8px);
+    }
+  }
+
   .mv-cv-fav-delete-cancel,
   .mv-cv-fav-delete-confirm {
     min-height: 32px;
@@ -324,6 +360,10 @@ export const CROSS_VENT_CARD_STYLES = css`
 
   .mv-cv-role-group {
     flex-shrink: 0;
+  }
+
+  .mv-cv-role-btn ha-icon {
+    --mdc-icon-size: 17px;
   }
 
   .mv-cv-role-btn.role-supply.is-active {
@@ -533,12 +573,12 @@ export const CROSS_VENT_CARD_STYLES = css`
   .mv-cv-stage-label {
     display: inline-flex;
     align-items: center;
-    gap: 4px;
+    gap: 5px;
     font-size: var(--mv-font-xs);
     font-weight: 600;
     line-height: 1.2;
     color: var(--mv-subtle-muted);
-    --mdc-icon-size: 14px;
+    --mdc-icon-size: 18px;
     min-width: 0;
     max-width: 100%;
   }
@@ -558,8 +598,8 @@ export const CROSS_VENT_CARD_STYLES = css`
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 14px;
-    height: 14px;
+    width: 18px;
+    height: 18px;
     line-height: 1;
     flex-shrink: 0;
   }
@@ -570,6 +610,11 @@ export const CROSS_VENT_CARD_STYLES = css`
 
   .mv-cv-stage-label.is-extract ha-icon {
     color: var(--mv-extract-accent);
+  }
+
+  :host(:dir(rtl))
+    ha-icon:is([icon="mdi:home-import-outline"], [icon="mdi:home-export-outline"]) {
+    transform: scaleX(-1);
   }
 
   .mv-cv-stage-val-row {

@@ -10,13 +10,14 @@
  * - Event-coordinated sibling synchronization (`DEVICE_CONFIG_SELECT_UNIT_EVENT`)
  *   with two-phase dirty-draft detection, inline *"Discard unsaved changes?"*
  *   confirmation bar, and standalone room-navigation fallback.
- * - Admin-only `Sync all` and sequential per-target `Align to reference unit`
+ * - Admin-only sequential per-target `Align to reference unit` popout
  *   (device settings, weekly schedule, or both) with live progress & `Cancel`.
  */
 
-import { html, nothing, type TemplateResult } from "lit";
+import { html, nothing, type PropertyValues, type TemplateResult } from "lit";
 
 import { EscapeController } from "../../controllers/escape.ts";
+import { OutsidePointerController } from "../../controllers/outside_pointer.ts";
 import { extractHaErrorMessage } from "../../errors.ts";
 import { COMMON_UI_I18N, type CommonUiI18nKey } from "../../generated/i18n/common.ts";
 import {
@@ -62,6 +63,7 @@ import {
   renderPostLoadErrorBanner,
 } from "../chrome.ts";
 import { cardMeta } from "../meta.ts";
+import { PopoutPositionController } from "../popout_position.ts";
 import {
   canNavigateRoom,
   dispatchMoreInfo,
@@ -73,18 +75,14 @@ import {
 import {
   buildAlignSchedulePayload,
   buildAlignSettingsPayload,
-  buildSyncAllPayload,
-  countDifferingUnits,
   type DeviceConfigHubCardConfig,
   findHubUnit,
   formatIntensiveCell,
   formatPresetsCell,
   formatScheduleCell,
   formatStandbyCell,
-  formatSyncAllSummary,
   formatSyncStatusCell,
   type HubColumnKey,
-  isDifferingColumn,
   resolveAlignTargets,
   resolveSelectedUnitKey,
 } from "./device-config-hub-logic.ts";
@@ -121,7 +119,6 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
     _selectedUnitKey: { state: true },
     _hasSiblingListener: { state: true },
     _pendingSwitch: { state: true },
-    _syncingAll: { state: true },
     _alignOpen: { state: true },
     _alignRefKey: { state: true },
     _alignIncludeSettings: { state: true },
@@ -136,6 +133,8 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
 
   private readonly _uid = `dc${++_hubInstanceCounter}`;
   private readonly _escape: EscapeController;
+  private readonly _outsidePointer: OutsidePointerController;
+  private readonly _popoutPosition: PopoutPositionController;
   private _opGen = 0;
   private _alignCancelled = false;
   private _siblingReadyWindow: Window | null = null;
@@ -143,7 +142,6 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
   declare private _selectedUnitKey: string | null;
   declare private _hasSiblingListener: boolean;
   declare private _pendingSwitch: PendingUnitSwitch | null;
-  declare private _syncingAll: boolean;
   declare private _alignOpen: boolean;
   declare private _alignRefKey: string | null;
   declare private _alignIncludeSettings: boolean;
@@ -164,7 +162,6 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
     this._selectedUnitKey = null;
     this._hasSiblingListener = false;
     this._pendingSwitch = null;
-    this._syncingAll = false;
     this._alignOpen = false;
     this._alignRefKey = null;
     this._alignIncludeSettings = true;
@@ -176,6 +173,26 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
     this._actionError = null;
     this._statusAnnouncement = "";
     this._escape = new EscapeController(this);
+    this._outsidePointer = new OutsidePointerController(this);
+    this._popoutPosition = new PopoutPositionController(this);
+  }
+
+  protected override updated(changed: PropertyValues): void {
+    super.updated(changed);
+    this._outsidePointer.sync(
+      this._alignOpen && !this._alignRunning,
+      () => this._closeAlignPanel(false),
+      (path) => {
+        const anchor = this.shadowRoot?.querySelector('.dc-align-anchor[data-menu="align"]');
+        return Boolean(anchor && path.includes(anchor));
+      },
+    );
+    this._popoutPosition.sync(this._alignOpen, () => [
+      {
+        panel: this.shadowRoot?.querySelector<HTMLElement>(".dc-align-panel"),
+        preferredPlacement: "below",
+      },
+    ]);
   }
 
   private readonly _onSiblingReady = (): void => {
@@ -204,8 +221,11 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
     this._siblingReadyWindow = null;
     this._opGen += 1;
     this._alignCancelled = true;
-    this._syncingAll = false;
     this._alignRunning = false;
+    this._alignOpen = false;
+    this._pendingSwitch = null;
+    this._outsidePointer.stop();
+    this._popoutPosition.stop();
     this._escape.stop();
     super.disconnectedCallback();
   }
@@ -260,7 +280,10 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
       this._pendingSwitch = null;
     }
 
-    if (!payload.can_manage || (!this._alignRunning && payload.gateway_connected === false)) {
+    if (
+      !payload.can_manage ||
+      (!this._alignRunning && (payload.gateway_connected === false || payload.units.length < 2))
+    ) {
       this._alignOpen = false;
     }
 
@@ -295,7 +318,7 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
   }
 
   private _isBusy(): boolean {
-    return this._syncingAll || this._alignRunning;
+    return this._alignRunning;
   }
 
   private _syncEscape(): void {
@@ -444,7 +467,7 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
     const restoreFocus = Boolean(this.shadowRoot?.activeElement?.closest(".dc-action-error"));
     this._actionError = null;
     if (restoreFocus) {
-      focusShadowElement(this, [".dc-sync-btn", ".dc-align-toggle", "button.dc-row-btn"]);
+      focusShadowElement(this, [".dc-align-toggle", "button.dc-row-btn"]);
     }
   }
 
@@ -455,43 +478,6 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
       data.units.length > 0 &&
       data.units.every((u) => !u.available && u.initializing === true)
     );
-  }
-
-  private async _onSyncAll(data: DeviceConfigHubPayload): Promise<void> {
-    const hass = this._widget.hass;
-    if (
-      !hass ||
-      !data.can_manage ||
-      data.gateway_connected === false ||
-      this._allUnitsInitializing(data) ||
-      this._isBusy()
-    ) {
-      return;
-    }
-    const lang = this._lang();
-    const gen = ++this._opGen;
-    this._syncingAll = true;
-    this._actionError = null;
-    this._statusAnnouncement = this._t("syncing_all");
-    try {
-      const result = await hass.callWS(buildSyncAllPayload(data.entry_id, lang));
-      if (gen !== this._opGen || !this.isConnected) return;
-      const summary = formatSyncAllSummary(result, data.units.length, lang);
-      this._statusAnnouncement = summary;
-      showToast(summary, { kind: "success", host: this, lang });
-      if (!this._widget.isSubscribed) {
-        void this._widget.refresh();
-      }
-    } catch (err: unknown) {
-      if (gen !== this._opGen || !this.isConnected) return;
-      const errMsg = extractHaErrorMessage(err, undefined, lang);
-      this._actionError = errMsg;
-      showToast(errMsg, { kind: "error", host: this, lang });
-    } finally {
-      if (gen === this._opGen) {
-        this._syncingAll = false;
-      }
-    }
   }
 
   private _toggleAlignPanel(data: DeviceConfigHubPayload): void {
@@ -646,7 +632,6 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
     if (this._config.show_header === false) return nothing;
     const lang = this._lang();
     const unitCount = data.units.length;
-    const diffCount = countDifferingUnits(data.units);
     const hasOffline = data.units.some((u) => !u.available && u.initializing !== true);
     const gatewayOffline = data.gateway_connected === false;
     const allUnitsInitializing = this._allUnitsInitializing(data);
@@ -660,7 +645,7 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
       ? "error"
       : allUnitsInitializing
         ? "off"
-        : hasOffline || diffCount > 0
+        : hasOffline
           ? "warn"
           : "primary";
 
@@ -678,27 +663,7 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
               <span>${this._common("initializing")}</span>
             </span>
           `
-        : unitCount >= 2
-          ? diffCount === 0
-            ? html`
-                <span class="mv-chip is-compact is-ok">
-                  <ha-icon icon="mdi:check-circle-outline" aria-hidden="true"></ha-icon>
-                  <span>${this._t("all_aligned")}</span>
-                </span>
-              `
-            : html`
-                <span class="mv-chip is-compact is-warn">
-                  <ha-icon icon="mdi:alert-outline" aria-hidden="true"></ha-icon>
-                  <span>
-                    ${
-                      diffCount === 1
-                        ? this._t("diffs_count_one")
-                        : this._t("diffs_count", { count: formatInteger(diffCount, lang) })
-                    }
-                  </span>
-                </span>
-              `
-          : nothing;
+        : nothing;
 
     return renderCardHeader({
       icon: "mdi:tune-variant",
@@ -711,7 +676,7 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
   }
 
   private _renderAdminToolbar(data: DeviceConfigHubPayload): TemplateResult | typeof nothing {
-    if (!data.can_manage || data.units.length === 0) return nothing;
+    if (!data.can_manage || data.units.length < 2) return nothing;
     const busy = this._isBusy();
     const gatewayOffline = data.gateway_connected === false;
     const allUnitsInitializing = this._allUnitsInitializing(data);
@@ -721,40 +686,25 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
       : allUnitsInitializing
         ? this._t("initializing_hint")
         : nothing;
-    const canAlign = data.units.length >= 2;
     const alignPanelId = `${this._uid}-align-panel`;
     return html`
       <div class="dc-toolbar">
         <div class="dc-toolbar-actions">
-          <button
-            type="button"
-            class="mv-btn-tonal dc-toolbar-btn dc-sync-btn"
-            ?disabled=${busy || bulkBlocked}
-            title=${bulkHint}
-            aria-busy=${this._syncingAll ? "true" : "false"}
-            @click=${() => void this._onSyncAll(data)}
-          >
-            <ha-icon icon="mdi:sync" aria-hidden="true"></ha-icon>
-            <span>${this._syncingAll ? this._t("syncing_all") : this._t("btn_sync_all")}</span>
-          </button>
-          ${
-            canAlign
-              ? html`
-                  <button
-                    type="button"
-                    class="mv-btn-tonal dc-toolbar-btn dc-align-toggle"
-                    ?disabled=${busy || bulkBlocked}
-                    title=${bulkHint}
-                    aria-expanded=${this._alignOpen ? "true" : "false"}
-                    aria-controls=${this._alignOpen ? alignPanelId : nothing}
-                    @click=${() => this._toggleAlignPanel(data)}
-                  >
-                    <ha-icon icon="mdi:content-copy" aria-hidden="true"></ha-icon>
-                    <span>${this._t("btn_align")}</span>
-                  </button>
-                `
-              : nothing
-          }
+          <div class="dc-align-anchor" data-menu="align">
+            <button
+              type="button"
+              class="mv-btn-tonal dc-toolbar-btn dc-align-toggle ${this._alignOpen ? "is-active" : ""}"
+              ?disabled=${busy || bulkBlocked}
+              title=${bulkHint}
+              aria-expanded=${this._alignOpen ? "true" : "false"}
+              aria-controls=${this._alignOpen ? alignPanelId : nothing}
+              @click=${() => this._toggleAlignPanel(data)}
+            >
+              <ha-icon icon="mdi:content-copy" aria-hidden="true"></ha-icon>
+              <span>${this._t("btn_align")}</span>
+            </button>
+            ${this._renderAlignPanel(data)}
+          </div>
         </div>
       </div>
     `;
@@ -839,11 +789,13 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
           </h3>
           <button
             type="button"
-            class="mv-chip"
+            class="mv-icon-btn dc-align-close"
+            aria-label=${this._common("close")}
+            title=${this._common("close")}
             ?disabled=${this._alignRunning}
             @click=${() => this._closeAlignPanel(true)}
           >
-            <span>${this._common("close")}</span>
+            <ha-icon icon="mdi:close" aria-hidden="true"></ha-icon>
           </button>
         </div>
 
@@ -870,7 +822,9 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
             </select>
           </div>
 
-          <div class="dc-align-scopes" role="group" aria-label=${this._t("btn_align")}>
+          <div class="dc-align-group">
+            <span class="dc-align-label">${this._t("align_scope_label")}</span>
+            <div class="dc-align-scopes" role="group" aria-label=${this._t("align_scope_label")}>
             <button
               type="button"
               class="mv-chip dc-scope-chip"
@@ -904,9 +858,12 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
               <span>${this._t("align_include_schedule")}</span>
             </button>
           </div>
+          </div>
         </div>
 
-        <div class="dc-align-targets" role="group" aria-label=${this._t("col_room")}>
+        <div class="dc-align-group">
+          <span class="dc-align-label">${this._t("align_targets_label")}</span>
+          <div class="dc-align-targets" role="group" aria-label=${this._t("align_targets_label")}>
           ${targets.map((target) => {
             const selected = target.available && this._alignTargets.has(target.key);
             const showCompatWarn =
@@ -944,6 +901,7 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
               </button>
             `;
           })}
+          </div>
         </div>
 
         ${
@@ -986,35 +944,14 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
     `;
   }
 
-  private _renderDataCellValue(
-    text: string,
-    synced: boolean,
-    differs: boolean,
-    diffTooltip: string,
-  ): TemplateResult {
-    if (differs) {
-      return html`
-        <span class="mv-chip is-compact is-warn dc-diff-chip" title=${diffTooltip}>
-          <ha-icon class="dc-diff-icon" icon="mdi:alert-outline" aria-hidden="true"></ha-icon>
-          <span>${text}</span>
-          <span class="mv-sr-only"> (${diffTooltip})</span>
-        </span>
-      `;
-    }
+  private _renderDataCellValue(text: string, synced: boolean): TemplateResult {
     return html`
       <span class="dc-cell-value ${synced ? "" : "is-muted"}">${text}</span>
     `;
   }
 
-  private _renderScheduleCellValue(
-    unit: DeviceConfigHubUnitPayload,
-    differs: boolean,
-    diffTooltip: string,
-  ): TemplateResult {
+  private _renderScheduleCellValue(unit: DeviceConfigHubUnitPayload): TemplateResult {
     const formatted = formatScheduleCell(unit, this._lang());
-    if (differs) {
-      return this._renderDataCellValue(formatted.text, formatted.synced, true, diffTooltip);
-    }
     const toneCls = chipToneClass(formatted.tone);
     return html`
       <span class="mv-chip is-compact${toneCls}">${formatted.text}</span>
@@ -1027,17 +964,11 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
     colLabels: Readonly<Record<HubColumnKey | "sync", string>>,
   ): TemplateResult {
     const lang = this._lang();
-    const selected = unit.key === this._selectedUnitKey;
-    const diffTooltip = this._t("diff_tooltip");
+    const selected = !this._isEmbedded() && unit.key === this._selectedUnitKey;
     const presets = formatPresetsCell(unit, lang);
     const intensive = formatIntensiveCell(unit, lang);
     const standby = formatStandbyCell(unit, lang);
     const syncStatus = formatSyncStatusCell(unit, lang, data.gateway_connected === false);
-
-    const diffPresets = isDifferingColumn(unit, "presets");
-    const diffIntensive = isDifferingColumn(unit, "intensive");
-    const diffSchedule = isDifferingColumn(unit, "schedule");
-    const diffStandby = isDifferingColumn(unit, "standby");
 
     const busy = this._isBusy();
     const isInitializing =
@@ -1080,29 +1011,20 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
             </button>
             <div class="dc-room-meta">
               <span class="dc-profile-label">${unit.profile_label}</span>
-              ${
-                unit.differs_from_majority
-                  ? html`
-                      <span class="mv-chip is-compact is-warn" title=${diffTooltip}>
-                        <span>${this._t("diff_badge")}</span>
-                      </span>
-                    `
-                  : nothing
-              }
             </div>
           </div>
         </th>
         <td class="dc-cell" data-label=${colLabels.presets}>
-          ${this._renderDataCellValue(presets.text, presets.synced, diffPresets, diffTooltip)}
+          ${this._renderDataCellValue(presets.text, presets.synced)}
         </td>
         <td class="dc-cell" data-label=${colLabels.intensive}>
-          ${this._renderDataCellValue(intensive.text, intensive.synced, diffIntensive, diffTooltip)}
+          ${this._renderDataCellValue(intensive.text, intensive.synced)}
         </td>
         <td class="dc-cell" data-label=${colLabels.schedule}>
-          ${this._renderScheduleCellValue(unit, diffSchedule, diffTooltip)}
+          ${this._renderScheduleCellValue(unit)}
         </td>
         <td class="dc-cell" data-label=${colLabels.standby}>
-          ${this._renderDataCellValue(standby.text, standby.synced, diffStandby, diffTooltip)}
+          ${this._renderDataCellValue(standby.text, standby.synced)}
         </td>
         <td class="dc-cell" data-label=${colLabels.sync}>
           ${
@@ -1167,6 +1089,10 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
         </table>
       </div>
     `;
+  }
+
+  private _isEmbedded(): boolean {
+    return this.hasAttribute("data-mv-embedded");
   }
 
   protected override render(): TemplateResult {
@@ -1247,14 +1173,13 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
           </div>
           ${this._renderAdminToolbar(data)}
           ${this._renderDiscardConfirmBar()}
-          ${this._renderAlignPanel(data)}
           ${
             data.units.length > 0
               ? this._renderMatrix(data)
               : renderEmptyState(this._common("no_units"), "mdi:tune-variant")
           }
           ${
-            selectedUnit && this._hasSiblingListener
+            selectedUnit && this._hasSiblingListener && !this._isEmbedded()
               ? html`
                   <p class="dc-selected-hint">
                     <ha-icon icon="mdi:information-outline" aria-hidden="true"></ha-icon>

@@ -71,7 +71,7 @@ describe("MeltemDeviceConfigHubCard & System Health device-config nav in Chromiu
       const thead = root.querySelector<HTMLElement>("table.dc-table thead")!;
       expect(getComputedStyle(thead).display).toBe("table-header-group");
       assertNoOverflow(desktop.haCard, "hub desktop 960px");
-      expect(root.querySelectorAll(".dc-diff-chip").length).toBeGreaterThanOrEqual(3);
+      expect(root.querySelectorAll("tbody tr.dc-row")).toHaveLength(3);
     } finally {
       desktop.cleanup();
     }
@@ -204,7 +204,6 @@ describe("MeltemDeviceConfigHubCard & System Health device-config nav in Chromiu
   it("supports Sync all, sequential Align with Cancel, and standalone navigation fallback", async () => {
     const firstCopyGate: { release: (() => void) | null } = { release: null };
     let copyCalls = 0;
-    let syncCalls = 0;
 
     const payload = makeBrowserDeviceConfigHubPayload({
       units: [
@@ -216,10 +215,6 @@ describe("MeltemDeviceConfigHubCard & System Health device-config nav in Chromiu
 
     const hass = makeBrowserHass(async (msg) => {
       if (msg.type === WS_COMMANDS.deviceConfigHub) return payload;
-      if (msg.type === WS_COMMANDS.syncDeviceSettings) {
-        syncCalls += 1;
-        return { synced_tags: 78, synced_rooms: ["slave_2", "slave_3", "slave_4"] };
-      }
       if (msg.type === WS_COMMANDS.copyDeviceSettings) {
         copyCalls += 1;
         if (copyCalls === 1) {
@@ -237,22 +232,41 @@ describe("MeltemDeviceConfigHubCard & System Health device-config nav in Chromiu
       config: { show_header: true, room_navigation_enabled: true, language: "de" },
       hass,
       width: 720,
-      waitForSelector: ".dc-sync-btn",
+      waitForSelector: ".dc-align-toggle",
     });
 
     try {
       const root = mounted.card.shadowRoot!;
-
-      // Sync all triggers WS call and re-enables toolbar buttons once finished.
+      expect(root.querySelector(".dc-sync-btn")).toBeNull();
       const alignToggle = root.querySelector<HTMLButtonElement>(".dc-align-toggle")!;
-      root.querySelector<HTMLButtonElement>(".dc-sync-btn")!.click();
-      await vi.waitFor(() => {
-        expect(syncCalls).toBe(1);
-        expect(root.querySelector(".dc-status-live")?.textContent).toContain("78");
-        expect(alignToggle.disabled).toBe(false);
-      });
+      const heightBefore = mounted.haCard.getBoundingClientRect().height;
 
-      // Align opens panel, runs sequentially, and respects Cancel.
+      // Desktop Align opens as a floating popout (0px card height jump), with scope chips stacked on their own row below the select and an X close icon.
+      alignToggle.click();
+      await mounted.card.updateComplete;
+      const alignPanel = root.querySelector<HTMLElement>(".dc-align-panel")!;
+      expect(getComputedStyle(alignPanel).position).toBe("absolute");
+      expect(
+        Math.abs(mounted.haCard.getBoundingClientRect().height - heightBefore),
+      ).toBeLessThanOrEqual(1);
+      const selectRect = root
+        .querySelector<HTMLElement>(".dc-align-select")!
+        .getBoundingClientRect();
+      const scopesRect = root
+        .querySelector<HTMLElement>(".dc-align-scopes")!
+        .getBoundingClientRect();
+      expect(scopesRect.top).toBeGreaterThanOrEqual(selectRect.bottom - 1);
+      const closeBtn = root.querySelector<HTMLButtonElement>(".dc-align-close")!;
+      expect(closeBtn.getAttribute("aria-label")).toBe("Schließen");
+      expect(closeBtn.querySelector('ha-icon[icon="mdi:close"]')).not.toBeNull();
+
+      // Clicking outside the popout closes it cleanly; re-open and run sequential Align with Cancel.
+      document.body.dispatchEvent(
+        new PointerEvent("pointerdown", { bubbles: true, composed: true }),
+      );
+      await mounted.card.updateComplete;
+      expect(root.querySelector(".dc-align-panel")).toBeNull();
+
       alignToggle.click();
       await mounted.card.updateComplete;
       root.querySelector<HTMLButtonElement>(".dc-align-start")!.click();
@@ -299,7 +313,7 @@ describe("MeltemDeviceConfigHubCard & System Health device-config nav in Chromiu
         const root = mounted.card.shadowRoot!;
         const title = root.querySelector<HTMLElement>(".mv-card-title")!;
         const rowBtn = root.querySelector<HTMLElement>("button.dc-row-btn")!;
-        const diffChip = root.querySelector<HTMLElement>(".dc-diff-chip")!;
+        const scheduleChip = root.querySelector<HTMLElement>("td.dc-cell .mv-chip")!;
 
         const titleFg = compositeOver(parseRgba(getComputedStyle(title).color), cardBg);
         expect(contrastRatio(titleFg, cardBg)).toBeGreaterThanOrEqual(4.5);
@@ -312,8 +326,11 @@ describe("MeltemDeviceConfigHubCard & System Health device-config nav in Chromiu
         const btnFg = compositeOver(parseRgba(getComputedStyle(rowBtn).color), selectedBg);
         expect(contrastRatio(btnFg, selectedBg)).toBeGreaterThanOrEqual(4.5);
 
-        const chipBg = compositeOver(parseRgba(getComputedStyle(diffChip).backgroundColor), cardBg);
-        const chipFg = compositeOver(parseRgba(getComputedStyle(diffChip).color), chipBg);
+        const chipBg = compositeOver(
+          parseRgba(getComputedStyle(scheduleChip).backgroundColor),
+          cardBg,
+        );
+        const chipFg = compositeOver(parseRgba(getComputedStyle(scheduleChip).color), chipBg);
         expect(contrastRatio(chipFg, chipBg)).toBeGreaterThanOrEqual(4.5);
 
         // Touch target >= 24x24px on all visible interactive controls.

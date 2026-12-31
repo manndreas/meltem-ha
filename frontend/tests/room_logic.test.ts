@@ -16,6 +16,7 @@ import {
   computeRoomFanVisual,
   computeSideMeasuredDivergence,
   computeTileAlert,
+  computeUnifiedTriggerInfo,
   computeWriteBadge,
   coupledSliderValue,
   effectiveFanAirflow,
@@ -24,6 +25,7 @@ import {
   formatDehumidifyTooltip,
   formatDewPointShort,
   formatHumidityKpiTooltip,
+  hasUnifiedModeMenu,
   hrvStatusTooltip,
   humidityMoldTone,
   intensivePresetMeta,
@@ -39,6 +41,7 @@ import {
   presetAirflowMeta,
   presetOptionIcon,
   presetOptionLabel,
+  resolveActivePreset,
   resolveModeMenuOptions,
   resolveRoomKpiMode,
   resolveRoomLayout,
@@ -1790,5 +1793,241 @@ describe("room-logic pure helpers", () => {
     expect(isRoomInitializing(makeRoomPayload({ available: true, initializing: true }))).toBe(
       false,
     );
+  });
+
+  it("derives unified mode/preset dropdown visibility, active preset, and closed trigger metadata across all room states", () => {
+    expect(hasUnifiedModeMenu({ preset_options: ["low"] }, [], undefined)).toBe(true);
+    expect(hasUnifiedModeMenu({ preset_options: [] }, ["interval"], undefined)).toBe(true);
+    expect(hasUnifiedModeMenu({ preset_options: [] }, [], "switch.sched")).toBe(true);
+    expect(hasUnifiedModeMenu({ preset_options: [] }, [], undefined)).toBe(false);
+
+    const balanced30 = effectiveTargetPair(
+      makeRoomPayload({ supply_level: 30, extract_level: 30 }),
+    );
+    const split3050 = effectiveTargetPair(makeRoomPayload({ supply_level: 30, extract_level: 50 }));
+    const unknownTarget = { supply: null, extract: null, known: false } as const;
+
+    // resolveActivePreset gates offline, stopped, automated, intensive, external override, unbalanced, and unknown preset.
+    expect(
+      resolveActivePreset(
+        makeRoomPayload({ preset_mode: "medium", preset_options: ["low", "medium", "high"] }),
+        balanced30,
+        true,
+        false,
+        false,
+      ),
+    ).toBe("medium");
+    expect(
+      resolveActivePreset(
+        makeRoomPayload({ preset_mode: "medium" }),
+        balanced30,
+        false,
+        false,
+        false,
+      ),
+    ).toBeNull();
+    expect(
+      resolveActivePreset(
+        makeRoomPayload({ preset_mode: "medium" }),
+        balanced30,
+        true,
+        true,
+        false,
+      ),
+    ).toBeNull();
+    expect(
+      resolveActivePreset(
+        makeRoomPayload({ preset_mode: "medium" }),
+        balanced30,
+        true,
+        false,
+        true,
+      ),
+    ).toBeNull();
+    expect(
+      resolveActivePreset(
+        makeRoomPayload({ preset_mode: "medium", intensive_active: true }),
+        balanced30,
+        true,
+        false,
+        false,
+      ),
+    ).toBeNull();
+    expect(
+      resolveActivePreset(
+        makeRoomPayload({ preset_mode: "medium", external_override_active: true }),
+        balanced30,
+        true,
+        false,
+        false,
+      ),
+    ).toBeNull();
+    expect(
+      resolveActivePreset(
+        makeRoomPayload({ preset_mode: "medium" }),
+        split3050,
+        true,
+        false,
+        false,
+      ),
+    ).toBeNull();
+    expect(
+      resolveActivePreset(
+        makeRoomPayload({ preset_mode: "custom" }),
+        balanced30,
+        true,
+        false,
+        false,
+      ),
+    ).toBeNull();
+    expect(
+      resolveActivePreset(makeRoomPayload({ preset_mode: null }), balanced30, true, false, false),
+    ).toBeNull();
+
+    const manualBadge = computeModeBadge(makeRoomPayload(), enCommon);
+    // Offline: neutral generic label (never duplicates header status chip).
+    expect(
+      computeUnifiedTriggerInfo(
+        makeRoomPayload({ available: false }),
+        unknownTarget,
+        false,
+        false,
+        false,
+        computeModeBadge(makeRoomPayload({ available: false }), enCommon),
+        enCommon,
+      ),
+    ).toEqual({
+      icon: "mdi:tune-variant",
+      label: "Operating mode",
+      meta: null,
+      tone: "neutral",
+      isPresetActive: false,
+    });
+
+    // External override: warn tone.
+    expect(
+      computeUnifiedTriggerInfo(
+        makeRoomPayload({ external_override_active: true }),
+        balanced30,
+        true,
+        false,
+        false,
+        manualBadge,
+        enCommon,
+      ),
+    ).toMatchObject({ label: "External override", tone: "warn", isPresetActive: false });
+
+    // Automated mode: info tone with modeBadge icon/label.
+    const co2Payload = makeRoomPayload({ operation_mode: "co2_control" });
+    expect(
+      computeUnifiedTriggerInfo(
+        co2Payload,
+        balanced30,
+        true,
+        false,
+        true,
+        computeModeBadge(co2Payload, enCommon),
+        enCommon,
+      ),
+    ).toMatchObject({
+      icon: "mdi:molecule-co2",
+      label: "CO₂",
+      tone: "info",
+      isPresetActive: false,
+    });
+
+    // Active preset: highlighted with airflow meta.
+    expect(
+      computeUnifiedTriggerInfo(
+        makeRoomPayload({ preset_mode: "high", preset_high_airflow: 60 }),
+        balanced30,
+        true,
+        false,
+        false,
+        manualBadge,
+        enCommon,
+      ),
+    ).toEqual({
+      icon: "mdi:fan-speed-3",
+      label: "High",
+      meta: "60\u00a0m³/h",
+      tone: "neutral",
+      isPresetActive: true,
+    });
+
+    // Stopped: Off.
+    expect(
+      computeUnifiedTriggerInfo(
+        makeRoomPayload({ operation_mode: "off", supply_level: 0, extract_level: 0 }),
+        { supply: 0, extract: 0, known: true },
+        true,
+        true,
+        false,
+        manualBadge,
+        enCommon,
+      ),
+    ).toMatchObject({
+      icon: "mdi:power",
+      label: "Off",
+      tone: "neutral",
+      isPresetActive: false,
+    });
+
+    // Unbalanced split (or operation_mode="unbalanced"): info tone.
+    expect(
+      computeUnifiedTriggerInfo(
+        makeRoomPayload({ preset_mode: null, supply_level: 30, extract_level: 50 }),
+        split3050,
+        true,
+        false,
+        false,
+        manualBadge,
+        enCommon,
+      ),
+    ).toMatchObject({ icon: "mdi:swap-horizontal", label: "Unbalanced", tone: "info" });
+    expect(
+      computeUnifiedTriggerInfo(
+        makeRoomPayload({
+          preset_mode: null,
+          operation_mode: "unbalanced",
+          intensive_active: true,
+        }),
+        balanced30,
+        true,
+        false,
+        false,
+        manualBadge,
+        enCommon,
+      ),
+    ).toMatchObject({ label: "Unbalanced", tone: "info" });
+
+    // Unknown targets when not intensive -> Unknown; intensive over unknown -> Manual.
+    expect(
+      computeUnifiedTriggerInfo(
+        makeRoomPayload({ preset_mode: null, supply_level: null, extract_level: null }),
+        unknownTarget,
+        true,
+        false,
+        false,
+        manualBadge,
+        enCommon,
+      ),
+    ).toMatchObject({ icon: "mdi:help-circle-outline", label: "Unknown" });
+    expect(
+      computeUnifiedTriggerInfo(
+        makeRoomPayload({
+          preset_mode: null,
+          supply_level: null,
+          extract_level: null,
+          intensive_active: true,
+        }),
+        unknownTarget,
+        true,
+        false,
+        false,
+        manualBadge,
+        enCommon,
+      ),
+    ).toMatchObject({ icon: "mdi:fan", label: "Manual" });
   });
 });
