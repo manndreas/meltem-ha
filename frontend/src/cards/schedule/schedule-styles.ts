@@ -15,7 +15,7 @@ export const SCHEDULE_STYLES = css`
     container-name: sc-schedule-card;
   }
 
-  :host(:has(.sc-copy-panel, .sc-form-panel)) {
+  :host(:has(.sc-copy-panel, .sc-form-panel, .mv-confirm-bar)) {
     position: relative;
     z-index: 30;
   }
@@ -52,6 +52,14 @@ export const SCHEDULE_STYLES = css`
 
   .sc-popout-anchor {
     display: contents;
+  }
+
+  .sc-popout-anchor > .mv-confirm-bar {
+    box-sizing: border-box;
+    order: 10;
+    flex: 1 0 100%;
+    width: 100%;
+    margin-top: 4px;
   }
 
   .sc-readonly-note {
@@ -627,6 +635,24 @@ export const SCHEDULE_STYLES = css`
 
     .sc-popout-anchor[data-menu="copy"] > .sc-copy-panel {
       width: min(400px, calc(100cqi - 160px));
+    }
+
+    .sc-popout-anchor[data-menu="clear"] > .mv-confirm-bar {
+      position: absolute;
+      top: calc(100% + 8px);
+      inset-inline-end: 0;
+      z-index: 40;
+      order: 0;
+      flex: none;
+      flex-direction: column;
+      align-items: stretch;
+      gap: 10px;
+      width: min(360px, calc(100cqi - 32px));
+      max-width: min(360px, calc(100vw - 24px));
+      margin-top: 0;
+      padding: 12px 14px;
+      border-radius: var(--mv-radius-l);
+      box-shadow: var(--mv-shadow-popover);
     }
 
     .sc-detail-head > .sc-form-panel,

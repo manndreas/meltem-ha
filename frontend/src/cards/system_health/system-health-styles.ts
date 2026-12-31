@@ -9,6 +9,52 @@
 import { css } from "lit";
 
 export const SYSTEM_HEALTH_CARD_STYLES = css`
+  ha-card {
+    container-name: sh-health-card;
+  }
+
+  :host(:has(.sh-reset-confirm-popout)) {
+    position: relative;
+    z-index: 30;
+  }
+
+  .sh-confirm-anchor {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .sh-reset-confirm-popout {
+    box-sizing: border-box;
+    width: 100%;
+  }
+
+  @container sh-health-card (min-width: 560px) {
+    .sh-confirm-anchor {
+      display: inline-flex;
+      position: relative;
+      flex-direction: row;
+      align-items: center;
+    }
+
+    .sh-reset-confirm-popout {
+      position: absolute;
+      bottom: calc(100% + 8px);
+      inset-inline-start: 0;
+      z-index: 40;
+      flex-direction: column;
+      align-items: stretch;
+      gap: 10px;
+      width: min(360px, calc(100cqi - 32px));
+      max-width: min(360px, calc(100vw - 24px));
+      padding: 12px 14px;
+      border-radius: var(--mv-radius-l);
+      box-shadow: var(--mv-shadow-popover);
+    }
+  }
+
   .sh-wrap {
     display: flex;
     flex-direction: column;

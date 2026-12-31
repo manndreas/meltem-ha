@@ -95,6 +95,8 @@ export function renderHouseActions(opts: {
   readonly cvMenuOpen: boolean;
   readonly customOpen: boolean;
   readonly customPanel: TemplateResult | typeof nothing;
+  readonly allOffConfirmPanel: TemplateResult | typeof nothing;
+  readonly intensiveConfirmPanel: TemplateResult | typeof nothing;
   readonly confirm: ConfirmActionController<"all_off" | "intensive_partial">;
   readonly house: HouseLabels;
   readonly common: CommonLabels;
@@ -128,6 +130,8 @@ export function renderHouseActions(opts: {
     cvMenuOpen,
     customOpen,
     customPanel,
+    allOffConfirmPanel,
+    intensiveConfirmPanel,
     confirm,
     house,
     common,
@@ -361,34 +365,37 @@ export function renderHouseActions(opts: {
         ${
           showIntensive
             ? html`
-                <button
-                  type="button"
-                  class="mv-btn-secondary mv-preset-btn mv-preset-intensive ${intensiveStateCls}"
-                  aria-pressed=${
-                    intensiveState.state === "partial"
-                      ? nothing
-                      : intensiveState.state === "all"
-                        ? "true"
-                        : "false"
-                  }
-                  aria-expanded=${
-                    intensiveState.state === "partial"
-                      ? confirm.is("intensive_partial")
-                        ? "true"
-                        : "false"
-                      : nothing
-                  }
-                  aria-controls=${
-                    intensiveState.state === "partial" && confirm.is("intensive_partial")
-                      ? "mv-house-intensive-confirm-bar"
-                      : nothing
-                  }
-                  ?disabled=${intensiveDisabled}
-                  @click=${onIntensiveClick}
-                >
-                  <ha-icon icon="mdi:fan-plus" aria-hidden="true"></ha-icon>
-                  <span>${intensiveLabel}</span>
-                </button>
+                <div class="mv-menu-anchor mv-confirm-anchor" data-menu="confirm-intensive">
+                  <button
+                    type="button"
+                    class="mv-btn-secondary mv-preset-btn mv-preset-intensive ${intensiveStateCls}"
+                    aria-pressed=${
+                      intensiveState.state === "partial"
+                        ? nothing
+                        : intensiveState.state === "all"
+                          ? "true"
+                          : "false"
+                    }
+                    aria-expanded=${
+                      intensiveState.state === "partial"
+                        ? confirm.is("intensive_partial")
+                          ? "true"
+                          : "false"
+                        : nothing
+                    }
+                    aria-controls=${
+                      intensiveState.state === "partial" && confirm.is("intensive_partial")
+                        ? "mv-house-intensive-confirm-bar"
+                        : nothing
+                    }
+                    ?disabled=${intensiveDisabled}
+                    @click=${onIntensiveClick}
+                  >
+                    <ha-icon icon="mdi:fan-plus" aria-hidden="true"></ha-icon>
+                    <span>${intensiveLabel}</span>
+                  </button>
+                  ${intensiveConfirmPanel}
+                </div>
               `
             : nothing
         }
@@ -467,17 +474,20 @@ export function renderHouseActions(opts: {
           ${customPanel}
         </div>
 
-        <button
-          type="button"
-          class="mv-btn-secondary mv-preset-btn mv-preset-off ${confirm.is("all_off") ? "is-confirming" : ""} ${activePreset === "off" ? "is-active" : ""}"
-          aria-expanded=${confirm.is("all_off") ? "true" : "false"}
-          aria-controls=${confirm.is("all_off") ? "mv-house-confirm-bar" : nothing}
-          ?disabled=${controlsDisabled}
-          @click=${onToggleConfirmAllOff}
-        >
-          <ha-icon icon="mdi:power-off" aria-hidden="true"></ha-icon>
-          <span>${housePresetLabel("off", house, common)}</span>
-        </button>
+        <div class="mv-menu-anchor mv-confirm-anchor is-end" data-menu="confirm-off">
+          <button
+            type="button"
+            class="mv-btn-secondary mv-preset-btn mv-preset-off ${confirm.is("all_off") ? "is-confirming" : ""} ${activePreset === "off" ? "is-active" : ""}"
+            aria-expanded=${confirm.is("all_off") ? "true" : "false"}
+            aria-controls=${confirm.is("all_off") ? "mv-house-confirm-bar" : nothing}
+            ?disabled=${controlsDisabled}
+            @click=${onToggleConfirmAllOff}
+          >
+            <ha-icon icon="mdi:power" aria-hidden="true"></ha-icon>
+            <span>${housePresetLabel("off", house, common)}</span>
+          </button>
+          ${allOffConfirmPanel}
+        </div>
       </div>
     </div>
   `;
@@ -669,32 +679,18 @@ export function renderHouseCustomPanel(opts: {
   `;
 }
 
-export function renderHouseActionDrawers(opts: {
+export function renderHouseAllOffConfirm(opts: {
   readonly data: HouseOverviewPayload;
   readonly confirm: ConfirmActionController<"all_off" | "intensive_partial">;
   readonly house: HouseLabels;
   readonly common: CommonLabels;
   readonly controlsDisabled: boolean;
-  readonly baseDisabled: boolean;
   readonly airflowTargetCount: number;
   readonly onConfirmAllOff: () => void;
-  readonly onToggleIntensive: (turnOff: boolean) => void;
 }): TemplateResult | typeof nothing {
-  const {
-    data,
-    confirm,
-    house,
-    common,
-    controlsDisabled,
-    baseDisabled,
-    airflowTargetCount,
-    onConfirmAllOff,
-    onToggleIntensive,
-  } = opts;
-  if (!confirm.isOpen) {
-    return nothing;
-  }
-
+  const { data, confirm, house, common, controlsDisabled, airflowTargetCount, onConfirmAllOff } =
+    opts;
+  if (!confirm.is("all_off")) return nothing;
   const confirmText =
     airflowTargetCount < data.configured_unit_count
       ? interpolateTemplate(house.confirm_all_off_partial, {
@@ -703,7 +699,48 @@ export function renderHouseActionDrawers(opts: {
         })
       : interpolateTemplate(house.confirm_all_off, { count: airflowTargetCount });
 
+  return html`
+    <div
+      id="mv-house-confirm-bar"
+      class="mv-confirm-bar is-warn mv-house-confirm-popout"
+      role="region"
+      aria-label=${house.confirm_all_off_label}
+      @keydown=${confirm.handleKeydown}
+    >
+      <span>${confirmText}</span>
+      <div class="mv-confirm-actions">
+        <button
+          type="button"
+          class="mv-btn-secondary mv-confirm-cancel"
+          @click=${confirm.cancel}
+        >
+          ${common.cancel}
+        </button>
+        <button
+          type="button"
+          class="mv-btn-secondary is-danger"
+          ?disabled=${controlsDisabled}
+          @click=${onConfirmAllOff}
+        >
+          ${house.confirm_all_off_btn}
+        </button>
+      </div>
+    </div>
+  `;
+}
+
+export function renderHouseIntensiveConfirm(opts: {
+  readonly data: HouseOverviewPayload;
+  readonly confirm: ConfirmActionController<"all_off" | "intensive_partial">;
+  readonly house: HouseLabels;
+  readonly common: CommonLabels;
+  readonly baseDisabled: boolean;
+  readonly onToggleIntensive: (turnOff: boolean) => void;
+}): TemplateResult | typeof nothing {
+  const { data, confirm, house, common, baseDisabled, onToggleIntensive } = opts;
+  if (!confirm.is("intensive_partial")) return nothing;
   const intensiveState = computeHouseIntensiveState(data);
+  if (intensiveState.state !== "partial") return nothing;
   const intensiveStartTargets = collectIntensiveTargets(data, true);
   const intensiveStopTargets = collectIntensiveTargets(data, false);
   const intensiveDenom = Math.max(
@@ -716,95 +753,57 @@ export function renderHouseActionDrawers(opts: {
   });
 
   return html`
-    ${
-      confirm.is("all_off")
-        ? html`
-            <div
-              id="mv-house-confirm-bar"
-              class="mv-confirm-bar is-warn"
-              role="region"
-              aria-label=${house.confirm_all_off_label}
-              @keydown=${confirm.handleKeydown}
-            >
-              <span>${confirmText}</span>
-              <div class="mv-confirm-actions">
+    <div
+      id="mv-house-intensive-confirm-bar"
+      class="mv-confirm-bar is-warn mv-house-confirm-popout"
+      role="region"
+      aria-label=${intensiveConfirmTitle}
+      @keydown=${confirm.handleKeydown}
+    >
+      <span>${intensiveConfirmTitle}</span>
+      <div class="mv-confirm-actions">
+        <button
+          type="button"
+          class="mv-btn-secondary mv-confirm-cancel"
+          @click=${confirm.cancel}
+        >
+          ${common.cancel}
+        </button>
+        ${
+          intensiveStopTargets.length > 0
+            ? html`
                 <button
                   type="button"
-                  class="mv-btn-secondary mv-confirm-cancel"
-                  @click=${confirm.cancel}
+                  class="mv-btn-secondary"
+                  data-action="intensive-stop-active"
+                  ?disabled=${baseDisabled}
+                  @click=${() => onToggleIntensive(true)}
                 >
-                  ${common.cancel}
+                  ${interpolateTemplate(house.intensive_stop_active, {
+                    count: intensiveStopTargets.length,
+                  })}
                 </button>
+              `
+            : nothing
+        }
+        ${
+          intensiveStartTargets.length > 0
+            ? html`
                 <button
                   type="button"
-                  class="mv-btn-secondary is-danger"
-                  ?disabled=${controlsDisabled}
-                  @click=${onConfirmAllOff}
+                  class="mv-btn-tonal"
+                  data-action="intensive-start-remaining"
+                  ?disabled=${baseDisabled}
+                  @click=${() => onToggleIntensive(false)}
                 >
-                  ${house.confirm_all_off_btn}
+                  ${interpolateTemplate(house.intensive_start_remaining, {
+                    count: intensiveStartTargets.length,
+                  })}
                 </button>
-              </div>
-            </div>
-          `
-        : nothing
-    }
-    ${
-      confirm.is("intensive_partial") && intensiveState.state === "partial"
-        ? html`
-            <div
-              id="mv-house-intensive-confirm-bar"
-              class="mv-confirm-bar is-warn"
-              role="region"
-              aria-label=${intensiveConfirmTitle}
-              @keydown=${confirm.handleKeydown}
-            >
-              <span>${intensiveConfirmTitle}</span>
-              <div class="mv-confirm-actions">
-                <button
-                  type="button"
-                  class="mv-btn-secondary mv-confirm-cancel"
-                  @click=${confirm.cancel}
-                >
-                  ${common.cancel}
-                </button>
-                ${
-                  intensiveStopTargets.length > 0
-                    ? html`
-                        <button
-                          type="button"
-                          class="mv-btn-secondary"
-                          data-action="intensive-stop-active"
-                          ?disabled=${baseDisabled}
-                          @click=${() => onToggleIntensive(true)}
-                        >
-                          ${interpolateTemplate(house.intensive_stop_active, {
-                            count: intensiveStopTargets.length,
-                          })}
-                        </button>
-                      `
-                    : nothing
-                }
-                ${
-                  intensiveStartTargets.length > 0
-                    ? html`
-                        <button
-                          type="button"
-                          class="mv-btn-tonal"
-                          data-action="intensive-start-remaining"
-                          ?disabled=${baseDisabled}
-                          @click=${() => onToggleIntensive(false)}
-                        >
-                          ${interpolateTemplate(house.intensive_start_remaining, {
-                            count: intensiveStartTargets.length,
-                          })}
-                        </button>
-                      `
-                    : nothing
-                }
-              </div>
-            </div>
-          `
-        : nothing
-    }
+              `
+            : nothing
+        }
+      </div>
+    </div>
   `;
 }

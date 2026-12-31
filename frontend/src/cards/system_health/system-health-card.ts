@@ -254,6 +254,7 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
   private _cumulativeUserToggled = false;
   private _lastDefaultExpandDiag: boolean | undefined;
   private _lastEntryId: string | null = null;
+  private _outsidePointerDoc: Document | null = null;
   private _resetGen = 0;
   private _selfTestGen = 0;
   private _gatewayActionGen = 0;
@@ -315,7 +316,31 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
     this._refreshClock();
   }
 
+  private readonly _onOutsidePointerDown = (ev: PointerEvent): void => {
+    if (!this._resetConfirm.isOpen || this._resetting) return;
+    const path = typeof ev.composedPath === "function" ? ev.composedPath() : [];
+    const anchor = this.shadowRoot?.querySelector('.sh-confirm-anchor[data-menu="reset"]');
+    if (anchor && path.includes(anchor)) return;
+    this._resetConfirm.close(false);
+  };
+
+  private _attachOutsidePointerListener(): void {
+    const doc = this.ownerDocument ?? (typeof document !== "undefined" ? document : null);
+    if (!doc || this._outsidePointerDoc === doc) return;
+    this._detachOutsidePointerListener();
+    doc.addEventListener("pointerdown", this._onOutsidePointerDown);
+    this._outsidePointerDoc = doc;
+  }
+
+  private _detachOutsidePointerListener(): void {
+    const doc = this._outsidePointerDoc;
+    if (!doc) return;
+    this._outsidePointerDoc = null;
+    doc.removeEventListener("pointerdown", this._onOutsidePointerDown);
+  }
+
   public override disconnectedCallback(): void {
+    this._detachOutsidePointerListener();
     super.disconnectedCallback();
     this._resetTransientResetState();
     this._resetTransientSelfTestState(false);
@@ -326,6 +351,11 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
 
   protected override updated(changed: Map<PropertyKey, unknown>): void {
     super.updated(changed);
+    if (this._resetConfirm.isOpen && !this._resetting) {
+      this._attachOutsidePointerListener();
+    } else {
+      this._detachOutsidePointerListener();
+    }
     if (changed.has("_gatewayConfirmModal")) {
       const dialog = this.shadowRoot?.querySelector<HTMLDialogElement>("dialog.sh-confirm-dialog");
       if (dialog) {
@@ -1066,51 +1096,56 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
 
   private _renderResetControl(resetEntity: string | null): TemplateResult | typeof nothing {
     if (!resetEntity) return nothing;
-    if (this._resetConfirm.is("reset_counters")) {
-      return html`
-        <div
-          id="sh-reset-confirm-bar"
-          class="mv-confirm-bar is-warn"
-          role="region"
-          aria-label=${this._t("reset_counters_btn")}
-          aria-describedby="sh-reset-confirm-prompt"
-          @keydown=${this._resetConfirm.handleKeydown}
-        >
-          <span id="sh-reset-confirm-prompt">${this._t("reset_confirm_prompt")}</span>
-          <div class="mv-confirm-actions">
-            <button
-              type="button"
-              class="mv-btn-secondary sh-confirm-cancel"
-              ?disabled=${this._resetting}
-              @click=${() => this._cancelResetConfirm()}
-            >
-              ${this._common("cancel")}
-            </button>
-            <button
-              type="button"
-              class="mv-btn-secondary is-danger sh-confirm-submit"
-              ?disabled=${this._resetting}
-              aria-busy=${this._resetting ? "true" : nothing}
-              @click=${() => void this._confirmResetCounters(resetEntity)}
-            >
-              ${this._t("reset_confirm_btn")}
-            </button>
-          </div>
-        </div>
-      `;
-    }
+    const isConfirming = this._resetConfirm.is("reset_counters");
     return html`
-      <div>
+      <div class="sh-confirm-anchor" data-menu="reset">
         <button
           type="button"
-          class="mv-btn-secondary sh-reset-trigger"
+          class="mv-btn-secondary sh-reset-trigger ${isConfirming ? "is-active" : ""}"
+          aria-expanded=${isConfirming ? "true" : "false"}
+          aria-controls=${isConfirming ? "sh-reset-confirm-bar" : nothing}
           ?disabled=${this._resetting}
           aria-busy=${this._resetting ? "true" : nothing}
-          @click=${() => this._openResetConfirm()}
+          @click=${() => (isConfirming ? this._cancelResetConfirm() : this._openResetConfirm())}
         >
           <ha-icon icon="mdi:restart" aria-hidden="true"></ha-icon>
           <span>${this._t("reset_counters_btn")}</span>
         </button>
+        ${
+          isConfirming
+            ? html`
+                <div
+                  id="sh-reset-confirm-bar"
+                  class="mv-confirm-bar is-warn sh-reset-confirm-popout"
+                  role="region"
+                  aria-label=${this._t("reset_counters_btn")}
+                  aria-describedby="sh-reset-confirm-prompt"
+                  @keydown=${this._resetConfirm.handleKeydown}
+                >
+                  <span id="sh-reset-confirm-prompt">${this._t("reset_confirm_prompt")}</span>
+                  <div class="mv-confirm-actions">
+                    <button
+                      type="button"
+                      class="mv-btn-secondary sh-confirm-cancel"
+                      ?disabled=${this._resetting}
+                      @click=${() => this._cancelResetConfirm()}
+                    >
+                      ${this._common("cancel")}
+                    </button>
+                    <button
+                      type="button"
+                      class="mv-btn-secondary is-danger sh-confirm-submit"
+                      ?disabled=${this._resetting}
+                      aria-busy=${this._resetting ? "true" : nothing}
+                      @click=${() => void this._confirmResetCounters(resetEntity)}
+                    >
+                      ${this._t("reset_confirm_btn")}
+                    </button>
+                  </div>
+                </div>
+              `
+            : nothing
+        }
       </div>
     `;
   }

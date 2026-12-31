@@ -208,6 +208,7 @@ describe("Meltem house control card in real Chromium", () => {
       const customChevron = requireEl(card.shadowRoot, ".mv-preset-custom .mv-house-chevron");
       expect(getComputedStyle(customChevron).transform).toBe("none");
 
+      const heightBeforeConfirm = haCard.getBoundingClientRect().height;
       offPill.click();
       await card.updateComplete;
       const confirmBar = requireEl(card.shadowRoot, ".mv-confirm-bar");
@@ -218,7 +219,14 @@ describe("Meltem house control card in real Chromium", () => {
       expect(getComputedStyle(confirmBar).transform).toBe("none");
       assertNoOverflow(haCard, `${scLabel} confirm bar`);
       if (width >= 900) {
-        expect(confirmBar.getBoundingClientRect().width).toBeGreaterThan(actionsRect.width);
+        expect(getComputedStyle(confirmBar).position).toBe("absolute");
+        expect(
+          Math.abs(haCard.getBoundingClientRect().height - heightBeforeConfirm),
+          `${scLabel} confirm popout causes 0px card height jump`,
+        ).toBeLessThanOrEqual(1);
+        expect(confirmBar.getBoundingClientRect().width).toBeLessThanOrEqual(360.5);
+      } else {
+        expect(getComputedStyle(confirmBar).position).toBe("static");
       }
 
       customPill.click();

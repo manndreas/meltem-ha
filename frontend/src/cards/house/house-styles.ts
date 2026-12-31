@@ -9,7 +9,7 @@ export const HOUSE_CARD_STYLES = css`
     container-name: mv-house-card;
   }
 
-  :host(:has(.mv-custom-panel, .mv-menu-panel)) {
+  :host(:has(.mv-custom-panel, .mv-menu-panel, .mv-confirm-bar)) {
     position: relative;
     z-index: 30;
   }
@@ -1056,9 +1056,18 @@ export const HOUSE_CARD_STYLES = css`
     color: var(--mv-error-accent);
   }
 
-  /* ── Custom Value Popout (Desktop) / Inline Drawer (Tablet & Mobile) ─────── */
-  .mv-custom-anchor {
+  /* ── Custom Value & Confirm Popouts (Desktop) / Inline Drawers (Mobile) ─── */
+  .mv-custom-anchor,
+  .mv-confirm-anchor {
     display: contents;
+  }
+
+  .mv-house-confirm-popout {
+    box-sizing: border-box;
+    order: 10;
+    flex: 1 0 100%;
+    width: 100%;
+    margin-top: 4px;
   }
 
   .mv-custom-panel {
@@ -1301,10 +1310,42 @@ export const HOUSE_CARD_STYLES = css`
       justify-content: center;
     }
 
-    .mv-custom-anchor {
+    .mv-custom-anchor,
+    .mv-confirm-anchor {
       display: inline-flex;
       position: relative;
       align-items: center;
+    }
+
+    .mv-confirm-anchor.is-end {
+      margin-inline-start: auto;
+    }
+
+    .mv-confirm-anchor.is-end > .mv-preset-off {
+      margin-inline-start: 0;
+    }
+
+    .mv-house-confirm-popout {
+      position: absolute;
+      top: calc(100% + 8px);
+      inset-inline-end: 0;
+      z-index: 40;
+      order: 0;
+      flex: none;
+      flex-direction: column;
+      align-items: stretch;
+      gap: 10px;
+      width: min(360px, calc(100cqi - 32px));
+      max-width: min(360px, calc(100vw - 24px));
+      margin-top: 0;
+      padding: 12px 14px;
+      border-radius: var(--mv-radius-l);
+      box-shadow: var(--mv-shadow-popover);
+    }
+
+    .mv-confirm-anchor[data-menu="confirm-intensive"] > .mv-house-confirm-popout {
+      inset-inline-start: 0;
+      inset-inline-end: auto;
     }
 
     .mv-custom-panel {

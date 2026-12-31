@@ -229,21 +229,25 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
 
   private readonly _onOutsidePointerDown = (ev: PointerEvent): void => {
     if (this._isBusy()) return;
-    if (!this._copyOpen && this._draft === null) return;
+    if (!this._copyOpen && this._draft === null && !this._clearConfirm.isOpen) return;
     const path = typeof ev.composedPath === "function" ? ev.composedPath() : [];
     const activeSelector = this._copyOpen
       ? '.sc-popout-anchor[data-menu="copy"]'
-      : this._formAnchor === "toolbar"
-        ? '.sc-popout-anchor[data-menu="add"]'
-        : this._formAnchor === "day"
-          ? ".sc-detail-head"
-          : `.sc-point-row[data-slot="${this._formAnchor}"]`;
+      : this._clearConfirm.isOpen
+        ? '.sc-popout-anchor[data-menu="clear"]'
+        : this._formAnchor === "toolbar"
+          ? '.sc-popout-anchor[data-menu="add"]'
+          : this._formAnchor === "day"
+            ? ".sc-detail-head"
+            : `.sc-point-row[data-slot="${this._formAnchor}"]`;
     const anchor = this.shadowRoot?.querySelector(activeSelector);
     if (anchor && path.includes(anchor)) return;
     const fallbackForm = this.shadowRoot?.querySelector(".sc-form-panel");
     if (fallbackForm && path.includes(fallbackForm)) return;
     if (this._copyOpen) {
       this._closeCopyPanel(false);
+    } else if (this._clearConfirm.isOpen) {
+      this._clearConfirm.close(false);
     } else if (this._draft !== null) {
       this._closeForm(false);
     }
@@ -266,7 +270,7 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
 
   protected override updated(changed: PropertyValues): void {
     super.updated(changed);
-    if (!this._isBusy() && (this._copyOpen || this._draft !== null)) {
+    if (!this._isBusy() && (this._copyOpen || this._draft !== null || this._clearConfirm.isOpen)) {
       this._attachOutsidePointerListener();
     } else {
       this._detachOutsidePointerListener();
@@ -1096,15 +1100,22 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
         ${
           pointCount > 0
             ? html`
-                <button
-                  type="button"
-                  class="mv-btn-secondary is-danger sc-clear-btn"
-                  ?disabled=${!canClear}
-                  @click=${() => this._openClearConfirm()}
-                >
-                  <ha-icon icon="mdi:trash-can-outline" aria-hidden="true"></ha-icon>
-                  <span>${labels.btn_clear_all}</span>
-                </button>
+                <div class="sc-popout-anchor" data-menu="clear">
+                  <button
+                    type="button"
+                    class="mv-btn-secondary is-danger sc-clear-btn"
+                    aria-expanded=${this._clearConfirm.is("clear") ? "true" : "false"}
+                    ?disabled=${!canClear}
+                    @click=${() =>
+                      this._clearConfirm.is("clear")
+                        ? this._clearConfirm.close(false)
+                        : this._openClearConfirm()}
+                  >
+                    <ha-icon icon="mdi:trash-can-outline" aria-hidden="true"></ha-icon>
+                    <span>${labels.btn_clear_all}</span>
+                  </button>
+                  ${this._renderClearConfirmBar(payload, pointCount, lang)}
+                </div>
               `
             : nothing
         }
@@ -1575,7 +1586,6 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
           }
 
           ${this._renderAdminActions(data, sortedPoints.length, lang)}
-          ${this._renderClearConfirmBar(data, sortedPoints.length, lang)}
           ${this._renderTimeline(data, sortedPoints, today, lang)}
           ${this._renderDetailPane(data, sortedPoints, today, lang)}
         </div>

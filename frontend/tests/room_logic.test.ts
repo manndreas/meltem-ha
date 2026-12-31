@@ -1967,7 +1967,7 @@ describe("room-logic pure helpers", () => {
         enCommon,
       ),
     ).toMatchObject({
-      icon: "mdi:power-off",
+      icon: "mdi:power",
       label: "Off",
       tone: "neutral",
       isPresetActive: false,

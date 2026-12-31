@@ -14,6 +14,11 @@ export const CROSS_VENT_CARD_STYLES = css`
     container-name: mv-cv-card;
   }
 
+  :host(:has(.mv-cv-fav-confirm)) {
+    position: relative;
+    z-index: 30;
+  }
+
   .mv-cv-header-right {
     display: inline-flex;
     align-items: center;
@@ -242,6 +247,28 @@ export const CROSS_VENT_CARD_STYLES = css`
 
   .mv-cv-fav-confirm {
     margin-top: 2px;
+  }
+
+  @container mv-cv-card (min-width: 600px) {
+    .mv-cv-presets {
+      position: relative;
+    }
+
+    .mv-cv-fav-confirm {
+      position: absolute;
+      top: calc(100% + 8px);
+      inset-inline-start: 0;
+      z-index: 40;
+      flex-direction: column;
+      align-items: stretch;
+      gap: 10px;
+      width: min(360px, calc(100cqi - 32px));
+      max-width: min(360px, calc(100vw - 24px));
+      margin-top: 0;
+      padding: 12px 14px;
+      border-radius: var(--mv-radius-l);
+      box-shadow: var(--mv-shadow-popover);
+    }
   }
 
   .mv-cv-fav-delete-cancel,

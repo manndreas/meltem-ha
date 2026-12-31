@@ -529,14 +529,14 @@ export function computeModeBadge(
     case "unbalanced":
       return { label: common.mode_unbalanced, tone: "info", icon: "mdi:swap-horizontal" };
     case "off":
-      return { label: common.mode_off, tone: "neutral", icon: "mdi:power-off" };
+      return { label: common.mode_off, tone: "neutral", icon: "mdi:power" };
     default: {
       const { supply, extract, known } = effectiveTargetPair(data);
       if (supply === null && extract === null) {
         return { label: common.unknown, tone: "neutral", icon: "mdi:help-circle-outline" };
       }
       if (known && supply === 0 && extract === 0) {
-        return { label: common.mode_off, tone: "neutral", icon: "mdi:power-off" };
+        return { label: common.mode_off, tone: "neutral", icon: "mdi:power" };
       }
       if (known && supply !== extract) {
         return { label: common.mode_unbalanced, tone: "info", icon: "mdi:swap-horizontal" };
@@ -1055,7 +1055,7 @@ export function computeUnifiedTriggerInfo(
   }
   if (isStopped) {
     return {
-      icon: "mdi:power-off",
+      icon: "mdi:power",
       label: common.mode_off,
       meta: null,
       tone: "neutral",
