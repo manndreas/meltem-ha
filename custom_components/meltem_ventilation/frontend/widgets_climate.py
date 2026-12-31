@@ -156,6 +156,7 @@ def _empty_climate_history_meta(
         "name": "",
         "profile_label": "",
         "available": False,
+        "initializing": False,
         "gateway_connected": None,
         "operation_mode": None,
         "humidity_starting_point": None,
@@ -294,6 +295,7 @@ def _build_house_climate_history_meta(
         "name": t(lang, "house_card.title"),
         "profile_label": "",
         "available": any_available,
+        "initializing": coordinator.startup_in_progress,
         "gateway_connected": gateway_connected(coordinator.client.transport_diagnostics()),
         "operation_mode": None,
         "humidity_starting_point": None,
@@ -384,6 +386,7 @@ def _build_room_climate_history_meta(
         "name": unit_option["name"],
         "profile_label": profile_label(room.profile),
         "available": available,
+        "initializing": coordinator.room_initializing(room.key),
         "gateway_connected": gateway_connected(coordinator.client.transport_diagnostics()),
         "operation_mode": state.operation_mode if flow_ctrl_fresh else None,
         "humidity_starting_point": (
@@ -489,6 +492,7 @@ def build_climate_matrix_response(
             "server_now_utc": now_iso,
             "entry_id": coordinator.entry_id if coordinator is not None else None,
             "gateway_connected": None,
+            "initializing": False,
             "outdoor_air_temperature": None,
             "outdoor_temperature_entity_id": None,
             "units": [],
@@ -534,6 +538,7 @@ def build_climate_matrix_response(
                 "key": room.key,
                 "name": coordinator.unit_display_name(room),
                 "available": available,
+                "initializing": coordinator.room_initializing(room.key),
                 "operation_mode": operation_mode,
                 "intensive_active": intensive_active,
                 "frost_protection_active": state.frost_protection_active if status_ok else None,
@@ -573,6 +578,7 @@ def build_climate_matrix_response(
         "server_now_utc": now_iso,
         "entry_id": coordinator.entry_id,
         "gateway_connected": gateway_connected(coordinator.client.transport_diagnostics()),
+        "initializing": coordinator.startup_in_progress,
         "outdoor_air_temperature": avg_outdoor,
         "outdoor_temperature_entity_id": (
             outdoor_temp_entity_id if avg_outdoor is not None else None

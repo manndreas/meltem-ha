@@ -1015,6 +1015,15 @@ export function summarizeCrossVentWriteState(
   };
 }
 
+function _isAllUnitsInitializing(data: CrossVentilationPayload): boolean {
+  return (
+    data.gateway_connected !== false &&
+    data.initializing === true &&
+    data.units.length > 0 &&
+    data.units.every((u) => !u.available && u.initializing === true)
+  );
+}
+
 /** Semantic status tone for the cross-ventilation studio header icon badge. */
 export function computeCrossVentCardTone(
   data: CrossVentilationPayload,
@@ -1027,6 +1036,7 @@ export function computeCrossVentCardTone(
   ) {
     return "red";
   }
+  if (_isAllUnitsInitializing(data)) return "grey";
   if (
     plan.issues.some((i) => i.kind === "capacity" || i.kind === "frost" || i.kind === "offline") ||
     data.units.some((u) => isTerminalWriteIssue(u.write_status) && u.write_status !== "failed")
@@ -1037,7 +1047,7 @@ export function computeCrossVentCardTone(
   return "green";
 }
 
-/** Header status pill shown only for actionable states (offline, active, or blocked selection). */
+/** Header status pill shown only for actionable states (offline, active, initializing, or blocked selection). */
 export function computeCrossVentStatusPill(
   data: CrossVentilationPayload,
   plan: CrossVentPlan,
@@ -1056,6 +1066,13 @@ export function computeCrossVentStatusPill(
       label: common.active,
       tone: "info",
       icon: "mdi:swap-horizontal-bold",
+    };
+  }
+  if (_isAllUnitsInitializing(data)) {
+    return {
+      label: common.initializing,
+      tone: "neutral",
+      icon: "mdi:progress-clock",
     };
   }
   if (plan.issues.some((i) => i.blocking && i.kind !== "need_both")) {

@@ -1617,4 +1617,106 @@ describe("MeltemFilterMaintenanceCard DOM & interactions", () => {
     );
     expect(root.querySelector(".fm-offline-alert")?.classList.contains("is-empty")).toBe(true);
   });
+
+  it("renders calm Initializing header, muted row status, and info headerless alert during startup while prioritizing gateway disconnect", async () => {
+    const { hass, push } = makeSubHass(
+      makePayload({
+        gateway_connected: true,
+        initializing: true,
+        filters: [
+          makeFilter({
+            unit_key: "slave_2",
+            name: "Living Room",
+            available: false,
+            initializing: true,
+            filter_change_due: null,
+            days_until_filter_change: null,
+          }),
+          makeFilter({
+            unit_key: "slave_3",
+            name: "Bath",
+            available: false,
+            initializing: true,
+            filter_change_due: null,
+            days_until_filter_change: null,
+            days_entity_id: null,
+            filter_entity_id: null,
+          }),
+        ],
+      }),
+    );
+    const card = mountCard<MeltemFilterMaintenanceCard>(CARD_TAG, { show_header: true }, hass);
+    await vi.waitFor(() => {
+      expect(card.shadowRoot?.querySelector(".fm-filter-row")).not.toBeNull();
+    });
+
+    const root = card.shadowRoot!;
+    expect(root.querySelector(".mv-icon-badge.is-off")).not.toBeNull();
+    const headerChip = root.querySelector(".mv-card-header .mv-chip");
+    expect(headerChip?.textContent).toContain("Initializing…");
+    expect(headerChip?.classList.contains("is-error")).toBe(false);
+    expect(headerChip?.querySelector("ha-icon")?.getAttribute("icon")).toBe("mdi:progress-clock");
+
+    const statuses = Array.from(root.querySelectorAll(".fm-filter-status"));
+    expect(statuses).toHaveLength(2);
+    for (const status of statuses) {
+      expect(status.getAttribute("data-urgency")).toBe("initializing");
+      expect(status.textContent).toContain("Initializing…");
+    }
+
+    // Headerless fallback renders calm info alert instead of warning Unavailable.
+    card.setConfig({ show_header: false });
+    await card.updateComplete;
+    const fmAlert = root.querySelector(".fm-offline-alert .mv-alert-row.sev-info");
+    expect(fmAlert).not.toBeNull();
+    expect(fmAlert?.textContent).toContain("Initializing…");
+    expect(fmAlert?.querySelector("ha-icon")?.getAttribute("icon")).toBe("mdi:progress-clock");
+
+    // Gateway disconnect takes priority over initializing.
+    card.setConfig({ show_header: true });
+    push(
+      makePayload({
+        gateway_connected: false,
+        initializing: true,
+        filters: [
+          makeFilter({
+            unit_key: "slave_2",
+            name: "Living Room",
+            available: false,
+            initializing: true,
+            filter_change_due: null,
+            days_until_filter_change: null,
+          }),
+        ],
+      }),
+    );
+    await card.updateComplete;
+    expect(root.querySelector(".mv-card-header .mv-chip")?.textContent).toContain(
+      "Gateway offline",
+    );
+
+    // Available unit whose filter group is still warming stays calmly "Initializing…".
+    push(
+      makePayload({
+        gateway_connected: true,
+        initializing: true,
+        filters: [
+          makeFilter({
+            unit_key: "slave_2",
+            name: "Living Room",
+            available: true,
+            initializing: true,
+            filter_change_due: null,
+            days_until_filter_change: null,
+          }),
+        ],
+      }),
+    );
+    await card.updateComplete;
+    expect(root.querySelector(".mv-icon-badge.is-off")).not.toBeNull();
+    expect(root.querySelector(".mv-card-header .mv-chip")?.textContent).toContain("Initializing…");
+    const warmingStatus = root.querySelector(".fm-filter-status");
+    expect(warmingStatus?.getAttribute("data-urgency")).toBe("initializing");
+    expect(warmingStatus?.textContent).toContain("Initializing…");
+  });
 });

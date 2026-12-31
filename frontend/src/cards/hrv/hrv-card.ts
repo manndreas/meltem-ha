@@ -77,6 +77,7 @@ import {
   hrvCoreSubLabel,
   hrvExplanationText,
   hrvFlowModeBadge,
+  isHrvFlowInitializing,
   schematicAirflows,
 } from "./hrv-logic.ts";
 import { HRV_CARD_STYLES } from "./hrv-styles.ts";
@@ -863,6 +864,8 @@ export class MeltemHeatRecoveryCard extends MeltemWidgetCard<HrvCardConfig, Room
     const showUnitBadge = this._config.show_unit_badge !== false;
     const gatewayOffline = data.gateway_connected === false;
     const effectiveAvailable = data.available && !gatewayOffline;
+    const unitInitializing = !data.available && data.initializing === true && !gatewayOffline;
+    const flowInitializing = isHrvFlowInitializing(data);
     const badgeTone = computeHrvBadgeTone(data);
     const flowMode = computeHrvFlowMode(data);
     const { supply, extract } = schematicAirflows(data);
@@ -874,6 +877,7 @@ export class MeltemHeatRecoveryCard extends MeltemWidgetCard<HrvCardConfig, Room
       balancedFlow,
       common.m3h_unit,
       gatewayOffline,
+      flowInitializing,
     );
     const showNodeFlow = flowMode !== "balanced";
     const supplyRate = flowPlaybackRate(supply, data.max_airflow);
@@ -901,6 +905,7 @@ export class MeltemHeatRecoveryCard extends MeltemWidgetCard<HrvCardConfig, Room
             common,
             effectiveAvailable,
             gatewayOffline,
+            unitInitializing,
           )
         : "";
     const tempUnit = this._resolveTempUnit(entities);
@@ -936,12 +941,18 @@ export class MeltemHeatRecoveryCard extends MeltemWidgetCard<HrvCardConfig, Room
             ${
               showOfflineAlert
                 ? renderAlertRow({
-                    severity: "error",
-                    icon: "mdi:lan-disconnect",
-                    title: gatewayOffline ? common.gateway_offline : common.unavailable,
+                    severity: unitInitializing ? "info" : "error",
+                    icon: unitInitializing ? "mdi:progress-clock" : "mdi:lan-disconnect",
+                    title: gatewayOffline
+                      ? common.gateway_offline
+                      : unitInitializing
+                        ? common.initializing
+                        : common.unavailable,
                     detail: gatewayOffline
                       ? labels.status_gateway_offline
-                      : labels.status_unavailable,
+                      : unitInitializing
+                        ? common.initializing_detail
+                        : labels.status_unavailable,
                   })
                 : nothing
             }

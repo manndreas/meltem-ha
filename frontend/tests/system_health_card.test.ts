@@ -2165,4 +2165,213 @@ describe("MeltemSystemHealthCard rendering & diagnostics", () => {
     expect(queryAll(gwMixedCard, "#sh-unit-panel-slave_4 .sh-group-row")).toHaveLength(0);
     gwMixedCard.remove();
   });
+
+  it("renders calm startup initializing state for header, Units online KPI, unit dots, and collapsed read groups", async () => {
+    const initUnitA = makeUnit({
+      key: "slave_2",
+      name: "Wohnzimmer",
+      slave: 2,
+      available: false,
+      initializing: true,
+      connectivity: null,
+      data_health_stale: null,
+      read_groups: [
+        makeReadGroup({
+          group: "flow",
+          stale: null,
+          consecutive_failures: 0,
+          last_error: "Warmup",
+        }),
+        makeReadGroup({ group: "status", stale: null, consecutive_failures: 0, last_error: null }),
+      ],
+    });
+    const initUnitB = makeUnit({
+      key: "slave_3",
+      name: "Bad",
+      slave: 3,
+      available: false,
+      initializing: true,
+      connectivity: null,
+      data_health_stale: null,
+      read_groups: [makeReadGroup({ group: "flow", stale: null, consecutive_failures: 0 })],
+    });
+    const okUnit = makeUnit({
+      key: "slave_4",
+      name: "Büro",
+      slave: 4,
+      available: true,
+      initializing: false,
+      connectivity: true,
+    });
+    const offlineUnit = makeUnit({
+      key: "slave_5",
+      name: "Küche",
+      slave: 5,
+      available: false,
+      initializing: false,
+      connectivity: false,
+    });
+
+    const { hass, push } = makeSubHass(
+      makePayload({
+        language: "de",
+        gateway: makeSystemHealthGateway({
+          connected: true,
+          initializing: true,
+          configured_unit_count: 3,
+          available_unit_count: 1,
+          reported_device_count: null,
+        }),
+        units: [okUnit, initUnitA, initUnitB],
+      }),
+    );
+    const card = mountHealthCard({ show_header: true, language: "de" }, hass);
+    await vi.waitFor(() => {
+      expect(query(card, ".sh-kpi-grid")).not.toBeNull();
+    });
+
+    // Header badge: calm info "Initialisiert…" with progress-clock icon (NOT warn).
+    const headerChip = mustQuery(card, ".mv-card-header .mv-chip");
+    expect(headerChip.classList.contains("is-info")).toBe(true);
+    expect(headerChip.classList.contains("is-warn")).toBe(false);
+    expect(headerChip.textContent).toContain("Initialisiert…");
+    expect(mustQuery(headerChip, "ha-icon").getAttribute("icon")).toBe("mdi:progress-clock");
+
+    // Units online KPI tile stays calm muted (NOT amber is-warn).
+    const kpiTiles = queryAll(card, ".sh-kpi-grid .mv-kpi-tile");
+    expect(kpiTiles[0].textContent).toContain("1/3");
+    expect(kpiTiles[0].classList.contains("is-warn")).toBe(false);
+    expect(query(kpiTiles[0], ".sh-kpi-dot")).toBeNull();
+
+    // Initializing units render calm .sh-dot.initializing + neutral "Initialisiert…" chip and are NOT auto-expanded.
+    const summaries = queryAll<HTMLButtonElement>(card, ".sh-unit-summary");
+    const wohnzimmerSummary = summaries.find((s) => s.textContent?.includes("Wohnzimmer"));
+    expect(wohnzimmerSummary).toBeDefined();
+    expect(wohnzimmerSummary?.getAttribute("aria-expanded")).toBe("false");
+    expect(query(wohnzimmerSummary as Element, ".sh-dot.initializing")).not.toBeNull();
+    const statusChip = mustQuery(wohnzimmerSummary as Element, ".sh-unit-right .mv-chip");
+    expect(statusChip.textContent?.trim()).toBe("Initialisiert…");
+    expect(statusChip.classList.contains("is-error")).toBe(false);
+
+    // Expanding initializing unit shows collapsed read groups ("Initialisiert · 2 wartend") + Show details (2).
+    wohnzimmerSummary?.click();
+    await card.updateComplete;
+    const rgSummaryA = mustQuery(card, "#sh-unit-panel-slave_2 .sh-groups-head-right .mv-chip");
+    expect(rgSummaryA.textContent?.trim()).toBe("Initialisiert · 2 wartend");
+    expect(rgSummaryA.classList.contains("is-warn")).toBe(false);
+    expect(queryAll(card, "#sh-unit-panel-slave_2 .sh-group-row")).toHaveLength(0);
+    const detailsBtn = mustQuery<HTMLButtonElement>(
+      card,
+      "#sh-unit-panel-slave_2 .sh-groups-toggle",
+    );
+    expect(detailsBtn.textContent).toContain("Details anzeigen (2)");
+
+    // Expanding details reveals rows while suppressing redundant raw group errors.
+    detailsBtn.click();
+    await card.updateComplete;
+    expect(queryAll(card, "#sh-unit-panel-slave_2 .sh-group-row")).toHaveLength(2);
+    expect(mustQuery(card, "#sh-unit-panel-slave_2").textContent).not.toContain("Warmup");
+
+    // Singular waiting read group uses read_groups_initializing_one ("Initialisiert · 1 wartend").
+    const badSummary = queryAll<HTMLButtonElement>(card, ".sh-unit-summary").find((s) =>
+      s.textContent?.includes("Bad"),
+    );
+    badSummary?.click();
+    await card.updateComplete;
+    expect(
+      mustQuery(card, "#sh-unit-panel-slave_3 .sh-groups-head-right .mv-chip").textContent?.trim(),
+    ).toBe("Initialisiert · 1 wartend");
+
+    // Mixed initializing + 1 genuinely offline unit escalates header AND Units online KPI tile to warn.
+    push(
+      makePayload({
+        language: "en",
+        gateway: makeSystemHealthGateway({
+          connected: true,
+          initializing: true,
+          configured_unit_count: 3,
+          available_unit_count: 1,
+          reported_device_count: null,
+        }),
+        units: [okUnit, initUnitA, offlineUnit],
+      }),
+    );
+    card.setConfig({ show_header: true, language: "en" });
+    await card.updateComplete;
+    expect(mustQuery(card, ".mv-card-header .mv-chip.is-warn").textContent).toContain(
+      "Attention needed",
+    );
+    expect(queryAll(card, ".sh-kpi-grid .mv-kpi-tile")[0].classList.contains("is-warn")).toBe(true);
+
+    // Gateway disconnect overrides initializing across header and read-group summary.
+    push(
+      makePayload({
+        language: "en",
+        gateway: makeSystemHealthGateway({
+          connected: false,
+          initializing: true,
+          configured_unit_count: 2,
+          available_unit_count: 0,
+        }),
+        units: [initUnitA, initUnitB],
+      }),
+    );
+    await card.updateComplete;
+    expect(mustQuery(card, ".mv-card-header .mv-chip.is-error").textContent).toContain(
+      "Gateway offline",
+    );
+    expect(
+      mustQuery(card, "#sh-unit-panel-slave_2 .sh-groups-head-right .mv-chip").textContent?.trim(),
+    ).toContain("Gateway offline");
+
+    // Sub-backoff startup timeouts & early low success rate stay calmly "Initializing…".
+    push(
+      makePayload({
+        language: "en",
+        gateway: makeSystemHealthGateway({
+          connected: true,
+          initializing: true,
+          backoff_seconds: null,
+          consecutive_timeouts: 1,
+          request_success_rate: 50,
+          configured_unit_count: 2,
+          available_unit_count: 1,
+          reported_device_count: null,
+        }),
+        units: [
+          makeUnit({ key: "slave_2", name: "Living", available: true, initializing: false }),
+          initUnitB,
+        ],
+      }),
+    );
+    await card.updateComplete;
+    expect(mustQuery(card, ".mv-card-header .mv-chip.is-info").textContent).toContain(
+      "Initializing…",
+    );
+
+    // Gateway disconnect forces unit row out of "Initializing…" even with initializing=true.
+    push(
+      makePayload({
+        language: "en",
+        gateway: makeSystemHealthGateway({
+          connected: false,
+          initializing: true,
+          configured_unit_count: 1,
+          available_unit_count: 0,
+        }),
+        units: [
+          makeUnit({
+            key: "slave_2",
+            name: "Living",
+            available: false,
+            initializing: true,
+            connectivity: true,
+          }),
+        ],
+      }),
+    );
+    await card.updateComplete;
+    expect(mustQuery(card, ".sh-unit-right .mv-chip").textContent?.trim()).toBe("Offline");
+    card.remove();
+  });
 });

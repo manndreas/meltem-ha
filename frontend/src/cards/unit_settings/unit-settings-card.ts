@@ -2628,10 +2628,23 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
     `;
   }
 
+  private _isControlSettingsWarming(data: UnitSettingsPayload): boolean {
+    return (
+      data.available &&
+      data.initializing === true &&
+      data.gateway_connected !== false &&
+      !data.control_settings_available
+    );
+  }
+
   private _headerBadgeTone(data: UnitSettingsPayload): IconBadgeTone {
-    if (!this._isEffectiveAvailable(data)) return data.gateway_connected === false ? "off" : "warn";
+    if (!this._isEffectiveAvailable(data)) {
+      return data.gateway_connected === false || data.initializing === true ? "off" : "warn";
+    }
     const hasCurves = data.supports_humidity_control || data.supports_co2_control;
-    if (hasCurves && !data.control_settings_available) return "warn";
+    if (hasCurves && !data.control_settings_available && !this._isControlSettingsWarming(data)) {
+      return "warn";
+    }
     const anyCurveActive =
       (data.supports_humidity_control && isCurveModeActive("humidity", data.operation_mode)) ||
       (data.supports_co2_control && isCurveModeActive("co2", data.operation_mode));
@@ -2647,6 +2660,7 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
     const showProfileBadge = this._config.show_profile_badge === true;
     const gatewayOffline = data.gateway_connected === false;
     const effectiveAvailable = this._isEffectiveAvailable(data);
+    const isInitializing = !data.available && data.initializing === true && !gatewayOffline;
     const offlineChip = !effectiveAvailable
       ? gatewayOffline
         ? html`
@@ -2655,12 +2669,19 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
               <span>${this._common("gateway_offline")}</span>
             </span>
           `
-        : html`
-            <span class="mv-chip is-compact is-warn" title=${this._t("unit_offline")}>
-              <ha-icon icon="mdi:lan-disconnect" aria-hidden="true"></ha-icon>
-              <span>${this._common("unavailable")}</span>
-            </span>
-          `
+        : isInitializing
+          ? html`
+              <span class="mv-chip is-compact is-muted" title=${this._common("initializing_detail")}>
+                <ha-icon icon="mdi:progress-clock" aria-hidden="true"></ha-icon>
+                <span>${this._common("initializing")}</span>
+              </span>
+            `
+          : html`
+              <span class="mv-chip is-compact is-warn" title=${this._t("unit_offline")}>
+                <ha-icon icon="mdi:lan-disconnect" aria-hidden="true"></ha-icon>
+                <span>${this._common("unavailable")}</span>
+              </span>
+            `
       : nothing;
     const hasHeaderMeta = Boolean(
       !effectiveAvailable ||
@@ -2948,16 +2969,28 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
         : null;
 
     const showHeader = this._config.show_header !== false;
+    const unitInitializing =
+      !resolvedData.available &&
+      resolvedData.initializing === true &&
+      resolvedData.gateway_connected !== false;
+    const controlSettingsWarming = this._isControlSettingsWarming(resolvedData);
     const statusAlertContent = !effectiveAvailable
       ? showHeader
         ? nothing
-        : renderAlertRow({
-            severity: "error",
-            icon: "mdi:lan-disconnect",
-            title: this._t(
-              resolvedData.gateway_connected === false ? "gateway_offline" : "unit_offline",
-            ),
-          })
+        : unitInitializing
+          ? renderAlertRow({
+              severity: "info",
+              icon: "mdi:progress-clock",
+              title: this._common("initializing"),
+              detail: this._common("initializing_detail"),
+            })
+          : renderAlertRow({
+              severity: "error",
+              icon: "mdi:lan-disconnect",
+              title: this._t(
+                resolvedData.gateway_connected === false ? "gateway_offline" : "unit_offline",
+              ),
+            })
       : !resolvedData.can_manage
         ? renderAlertRow({
             severity: "info",
@@ -2965,7 +2998,7 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
             title: this._t("readonly_admin_hint"),
             titleClass: "us-mode-hint-text",
           })
-        : hasCurves && !resolvedData.control_settings_available
+        : hasCurves && !resolvedData.control_settings_available && !controlSettingsWarming
           ? renderAlertRow({
               severity: "warning",
               icon: "mdi:clock-alert-outline",

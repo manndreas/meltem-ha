@@ -339,6 +339,7 @@ def _empty_house_overview(lang: str, now_iso: str) -> HouseOverviewPayload:
         "entry_id": None,
         "gateway_device_id": None,
         "gateway_connected": None,
+        "initializing": False,
         "configured_unit_count": 0,
         "available_unit_count": 0,
         "pending_unit_count": 0,
@@ -387,6 +388,7 @@ def _empty_room_overview(lang: str, now_iso: str, entry_id: str | None) -> RoomO
         "max_airflow": 100,
         "navigation_path": "",
         "available": False,
+        "initializing": False,
         "gateway_connected": None,
         "supply_level": None,
         "extract_level": None,
@@ -461,6 +463,7 @@ def _empty_cross_ventilation_payload(lang: str, now_iso: str) -> CrossVentilatio
         "entry_id": None,
         "gateway_device_id": None,
         "gateway_connected": None,
+        "initializing": False,
         "max_common_airflow": 100,
         "outdoor_air_temperature": None,
         "active_cross_ventilation": empty_cross_ventilation(),
@@ -553,6 +556,13 @@ def build_house_overview_response(
                 "device_id": entity_index.unit_device_ids[room.key],
                 "max_airflow": profile_max_airflow(room.profile),
                 "available": ctrl.available,
+                "initializing": coordinator.room_initializing(room.key)
+                or (
+                    ctrl.available
+                    and ctrl.supply is None
+                    and ctrl.extract is None
+                    and coordinator.room_group_initializing(room.key, "flow")
+                ),
                 "supply_air_flow": ctrl.supply,
                 "extract_air_flow": ctrl.extract,
                 "air_change_rate": unit_ach,
@@ -605,6 +615,7 @@ def build_house_overview_response(
         "entry_id": coordinator.entry_id,
         "gateway_device_id": coordinator.gateway_device_id,
         "gateway_connected": gw_connected,
+        "initializing": coordinator.startup_in_progress,
         "configured_unit_count": len(units),
         "available_unit_count": available_count,
         "pending_unit_count": pending_unit_count,
@@ -718,6 +729,8 @@ def build_room_overview_response(
         if snap.flow_ok and room_vol is not None
         else None
     )
+    supply_measured = state.supply_air_flow if snap.flow_ok else None
+    extract_measured = state.extract_air_flow if snap.flow_ok else None
 
     return {
         "found": True,
@@ -731,11 +744,18 @@ def build_room_overview_response(
         "max_airflow": profile_max_airflow(room.profile),
         "navigation_path": room_view_path(room.key, rooms=coordinator.rooms, slave=room.slave),
         "available": available,
+        "initializing": coordinator.room_initializing(room.key)
+        or (
+            available
+            and supply_measured is None
+            and extract_measured is None
+            and coordinator.room_group_initializing(room.key, "flow")
+        ),
         "gateway_connected": gw_connected,
         "supply_level": supply_level,
         "extract_level": extract_level,
-        "supply_measured": state.supply_air_flow if snap.flow_ok else None,
-        "extract_measured": state.extract_air_flow if snap.flow_ok else None,
+        "supply_measured": supply_measured,
+        "extract_measured": extract_measured,
         "level_source": level_source,
         "airflow_linked": coordinator.airflow_linked(room.key),
         "operation_mode": operation_mode,
@@ -881,6 +901,7 @@ def build_cross_ventilation_response(
                 "device_id": entity_index.unit_device_ids[room.key],
                 "max_airflow": profile_max_airflow(room.profile),
                 "available": ctrl.available,
+                "initializing": coordinator.room_initializing(room.key),
                 "frost_protection_active": state.frost_protection_active if status_ok else None,
                 "supply_air_flow": ctrl.supply,
                 "extract_air_flow": ctrl.extract,
@@ -905,6 +926,7 @@ def build_cross_ventilation_response(
         "entry_id": coordinator.entry_id,
         "gateway_device_id": coordinator.gateway_device_id,
         "gateway_connected": gateway_connected(coordinator.client.transport_diagnostics()),
+        "initializing": coordinator.startup_in_progress,
         "max_common_airflow": max_common,
         "outdoor_air_temperature": avg_outdoor_temp(outdoor_temps),
         "active_cross_ventilation": detect_active_cross_ventilation(

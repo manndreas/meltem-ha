@@ -536,6 +536,7 @@ export function renderChartHeader(opts: ChartHeaderOptions): TemplateResult | ty
 
   const gatewayOffline = meta.gateway_connected === false;
   const effectiveAvailable = meta.available && !gatewayOffline;
+  const isInitializing = !meta.available && meta.initializing === true && !gatewayOffline;
   const offlineChip =
     meta.found && !effectiveAvailable
       ? gatewayOffline
@@ -545,24 +546,31 @@ export function renderChartHeader(opts: ChartHeaderOptions): TemplateResult | ty
               <span>${text.common("gateway_offline")}</span>
             </span>
           `
-        : html`
-            <span
-              class="mv-chip is-compact is-warn"
-              title=${text.t(
-                meta.scope === "house" ? "alert_house_unavailable" : "alert_unit_unavailable",
-              )}
-            >
-              <ha-icon icon="mdi:lan-disconnect" aria-hidden="true"></ha-icon>
-              <span>${text.t("live_paused")}</span>
-            </span>
-          `
+        : isInitializing
+          ? html`
+              <span class="mv-chip is-compact is-muted" title=${text.t("alert_initializing")}>
+                <ha-icon icon="mdi:progress-clock" aria-hidden="true"></ha-icon>
+                <span>${text.common("initializing")}</span>
+              </span>
+            `
+          : html`
+              <span
+                class="mv-chip is-compact is-warn"
+                title=${text.t(
+                  meta.scope === "house" ? "alert_house_unavailable" : "alert_unit_unavailable",
+                )}
+              >
+                <ha-icon icon="mdi:lan-disconnect" aria-hidden="true"></ha-icon>
+                <span>${text.t("live_paused")}</span>
+              </span>
+            `
       : null;
 
   const badgeTone: IconBadgeTone = !meta.found
     ? "off"
     : effectiveAvailable
       ? "primary"
-      : gatewayOffline
+      : gatewayOffline || isInitializing
         ? "off"
         : "warn";
 

@@ -112,8 +112,8 @@ const _OPTIONAL_DIAGNOSTIC_READ_GROUPS: ReadonlySet<string> = new Set([
   "fan_hours",
 ]);
 
-export type OverallHealthKind = "offline" | "attention" | "waiting" | "healthy";
-export type UnitHealthKind = "offline" | "fault" | "stale" | "ok" | "unknown";
+export type OverallHealthKind = "offline" | "attention" | "initializing" | "waiting" | "healthy";
+export type UnitHealthKind = "offline" | "fault" | "stale" | "initializing" | "ok" | "unknown";
 export type ReadGroupStateKind = "stale" | "retrying" | "unsupported" | "waiting" | "fresh";
 export type BadgeTone = "ok" | "warn" | "error" | "info" | "muted";
 
@@ -298,14 +298,15 @@ export function shouldSuppressUnitErrorCallout(
   unit: Readonly<SystemHealthUnitPayload>,
   gw: Readonly<SystemHealthGatewayPayload> | null | undefined,
 ): boolean {
+  const gwOffline = gw?.connected === false;
   if (
     gw?.connected === true &&
-    unitHealthStatus(unit) === "ok" &&
+    unitHealthStatus(unit, gwOffline) === "ok" &&
     isGatewayTransportErrorKind(unit.last_room_error_kind)
   ) {
     return true;
   }
-  if (gw?.connected !== false) return false;
+  if (!gwOffline) return false;
   if (isGatewayTransportErrorKind(unit.last_room_error_kind)) {
     return true;
   }
@@ -331,8 +332,10 @@ export function shouldShowReadGroupError(
 ): boolean {
   const grpErr = _hasNonEmptyText(grp.last_error) ? grp.last_error.trim() : "";
   if (!grpErr) return false;
-  if (gw?.connected === false) return false;
-  if (unitHealthStatus(unit) === "offline") return false;
+  const gwOffline = gw?.connected === false;
+  if (gwOffline) return false;
+  const unitStatus = unitHealthStatus(unit, gwOffline);
+  if (unitStatus === "offline" || unitStatus === "initializing") return false;
   const roomErr = _hasNonEmptyText(unit.last_room_error) ? unit.last_room_error.trim() : "";
   if (roomErr && grpErr === roomErr) return false;
   const jobErr = _hasNonEmptyText(gw?.last_job_error) ? gw.last_job_error.trim() : "";
@@ -373,8 +376,11 @@ export function unitWriteIssueTone(
  * Return true when a unit has an active connectivity, hardware fault, command
  * write issue, or stale-read condition warranting immediate triage attention.
  */
-export function unitNeedsAttention(unit: Readonly<SystemHealthUnitPayload>): boolean {
-  const status = unitHealthStatus(unit);
+export function unitNeedsAttention(
+  unit: Readonly<SystemHealthUnitPayload>,
+  gatewayOffline = false,
+): boolean {
+  const status = unitHealthStatus(unit, gatewayOffline);
   return (
     status === "offline" ||
     status === "fault" ||
@@ -389,13 +395,16 @@ export function unitNeedsAttention(unit: Readonly<SystemHealthUnitPayload>): boo
  * Map one unit to a sortable urgency tier (lower = higher priority):
  * `0` offline, `1` fault, `2` write issue, `3` stale, `4` waiting/unknown, `5` ok.
  */
-export function unitUrgencyRank(unit: Readonly<SystemHealthUnitPayload>): number {
-  const status = unitHealthStatus(unit);
+export function unitUrgencyRank(
+  unit: Readonly<SystemHealthUnitPayload>,
+  gatewayOffline = false,
+): number {
+  const status = unitHealthStatus(unit, gatewayOffline);
   if (status === "offline") return 0;
   if (status === "fault" || unitHasFault(unit)) return 1;
   if (unitHasWriteIssue(unit)) return 2;
   if (status === "stale" || unit.data_health_stale === true) return 3;
-  if (status === "unknown") return 4;
+  if (status === "unknown" || status === "initializing") return 4;
   return 5;
 }
 
@@ -406,8 +415,11 @@ export function unitUrgencyRank(unit: Readonly<SystemHealthUnitPayload>): number
  */
 export function sortUnitsByUrgency(
   units: readonly SystemHealthUnitPayload[],
+  gatewayOffline = false,
 ): SystemHealthUnitPayload[] {
-  return [...units].sort((a, b) => unitUrgencyRank(a) - unitUrgencyRank(b));
+  return [...units].sort(
+    (a, b) => unitUrgencyRank(a, gatewayOffline) - unitUrgencyRank(b, gatewayOffline),
+  );
 }
 
 /** Summarize gateway transport telemetry and unit health into the card's top-level status. */
@@ -417,12 +429,17 @@ export function overallSystemHealth(data: Readonly<SystemHealthPayload>): Overal
   if (gw.connected === false) return "offline";
 
   let hasWaitingUnit = false;
+  let hasInitializingUnit = false;
   for (const unit of data.units) {
     if (unitHasWriteIssue(unit)) {
       return "attention";
     }
-    const status = unitHealthStatus(unit);
+    const status = unitHealthStatus(unit, false);
     if (status === "ok") continue;
+    if (status === "initializing" && !unitHasFault(unit) && unit.data_health_stale !== true) {
+      hasInitializingUnit = true;
+      continue;
+    }
     if (status === "unknown" && !unitHasFault(unit) && unit.data_health_stale !== true) {
       hasWaitingUnit = true;
       continue;
@@ -436,15 +453,19 @@ export function overallSystemHealth(data: Readonly<SystemHealthPayload>): Overal
     _isFiniteNumber(gw.reported_device_count) &&
     _isFiniteNumber(gw.configured_unit_count) &&
     gw.reported_device_count !== gw.configured_unit_count;
+  const calmStartup = gw.initializing === true && !_isPositiveFinite(gw.backoff_seconds);
   if (
     _isPositiveFinite(gw.backoff_seconds) ||
-    _isPositiveFinite(gw.consecutive_timeouts) ||
+    (!calmStartup && _isPositiveFinite(gw.consecutive_timeouts)) ||
     _hasNonEmptyText(gw.last_job_error) ||
     gw.last_job_error_kind != null ||
-    hasLowSuccess ||
+    (!calmStartup && hasLowSuccess) ||
     hasCountMismatch
   ) {
     return "attention";
+  }
+  if (gw.initializing === true || hasInitializingUnit) {
+    return "initializing";
   }
   if (gw.connected === null || hasWaitingUnit) {
     return "waiting";
@@ -459,6 +480,7 @@ export function systemHealthBadgeTone(overall: OverallHealthKind): IconBadgeTone
       return "error";
     case "attention":
       return "warn";
+    case "initializing":
     case "waiting":
       return "info";
     case "healthy":
@@ -475,9 +497,13 @@ export function successRateTone(rate: number | null | undefined): BadgeTone {
 }
 
 /** Classify one unit's primary communication and fault state. */
-export function unitHealthStatus(unit: Readonly<SystemHealthUnitPayload>): UnitHealthKind {
+export function unitHealthStatus(
+  unit: Readonly<SystemHealthUnitPayload>,
+  gatewayOffline = false,
+): UnitHealthKind {
   if (unit.connectivity === false) return "offline";
   if (!unit.available) {
+    if (!gatewayOffline && unit.initializing === true) return "initializing";
     return unit.connectivity === null ? "unknown" : "offline";
   }
   if (unitHasFault(unit)) {

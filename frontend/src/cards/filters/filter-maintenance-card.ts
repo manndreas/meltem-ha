@@ -439,8 +439,15 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
         text: this._common("gateway_offline"),
       };
     }
-    const missing = summary.unavailable + summary.unknown;
+    const missing = summary.unavailable + summary.unknown + summary.initializing;
     if (missing === summary.total) {
+      if (summary.unavailable === 0 && summary.initializing > 0) {
+        return {
+          tone: "neutral",
+          icon: "mdi:progress-clock",
+          text: this._common("initializing"),
+        };
+      }
       return summary.unavailable === summary.total
         ? { tone: "neutral", icon: "mdi:alert-circle-outline", text: this._common("unavailable") }
         : { tone: "info", icon: "mdi:clock-outline", text: this._common("waiting") };
@@ -487,6 +494,10 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
   ): RowStatusSpec {
     if (urgency === "due") {
       const text = this._t("filter_due");
+      return { primary: text, secondary: null, accessibleText: text };
+    }
+    if (urgency === "initializing") {
+      const text = this._common("initializing");
       return { primary: text, secondary: null, accessibleText: text };
     }
     if (urgency === "unavailable" || urgency === "unknown") {
@@ -545,7 +556,8 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
       return html`<span class=${chipCls} data-urgency=${urgency}>${pillContent}</span>`;
     }
 
-    const isMuted = urgency === "unavailable" || urgency === "unknown";
+    const isMuted =
+      urgency === "initializing" || urgency === "unavailable" || urgency === "unknown";
     const readoutCls = isMuted
       ? "fm-status-readout is-muted fm-filter-status"
       : "fm-status-readout fm-filter-status";
@@ -557,7 +569,16 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
               ${!targetEntity ? html`<span class="mv-sr-only">${status.accessibleText}</span>` : nothing}
             </span>
           `
-        : html`<span class="fm-status-secondary">${status.primary}</span>`
+        : urgency === "initializing"
+          ? html`
+              <ha-icon
+                icon="mdi:progress-clock"
+                aria-hidden="true"
+                style="--mdc-icon-size:14px;align-self:center;color:var(--mv-subtle-muted)"
+              ></ha-icon>
+              <span class="fm-status-secondary">${status.primary}</span>
+            `
+          : html`<span class="fm-status-secondary">${status.primary}</span>`
       : status.secondary
         ? html`<span class="fm-status-primary">${status.primary}</span><span class="fm-status-sep"> · </span><span class="fm-status-secondary">${status.secondary}</span>`
         : html`<span class="fm-status-primary">${status.primary}</span>`;
@@ -706,15 +727,10 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
     showProfile: boolean,
   ): TemplateResult {
     const lang = this._lang();
-    const urgency = filterUrgency(item);
+    const gatewayOffline = data.gateway_connected === false;
+    const urgency = filterUrgency(item, gatewayOffline);
     const pct = filterBarPercent(item);
-    const status = this._buildRowStatus(
-      item,
-      urgency,
-      nowMs,
-      lang,
-      data.gateway_connected === false,
-    );
+    const status = this._buildRowStatus(item, urgency, nowMs, lang, gatewayOffline);
     const daysEntityId = _cleanEntityId(item.days_entity_id);
     const filterEntityId = _cleanEntityId(item.filter_entity_id);
     const opEntityId = _cleanEntityId(item.operating_hours_entity_id);
@@ -1167,17 +1183,37 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
       `;
     }
 
-    const summary = summarizeFilters(resolvedData.filters, this._optimisticAckUnits);
+    const gatewayOffline = resolvedData.gateway_connected === false;
+    const summary = summarizeFilters(
+      resolvedData.filters,
+      this._optimisticAckUnits,
+      gatewayOffline,
+    );
     const showProfile = hasMixedFilterProfiles(resolvedData.filters);
     const nowMs = this._widget.serverNowMs(Date.now());
-    const gatewayOffline = resolvedData.gateway_connected === false;
-    const headerlessAlertTitle =
+    const headerlessAlert =
       this._config.show_header === false && summary.total > 0
         ? gatewayOffline
-          ? this._common("gateway_offline")
-          : summary.unavailable === summary.total
-            ? this._common("unavailable")
-            : null
+          ? {
+              severity: "warning" as const,
+              icon: "mdi:lan-disconnect",
+              title: this._common("gateway_offline"),
+            }
+          : summary.unavailable === 0 &&
+              summary.initializing > 0 &&
+              summary.initializing + summary.unknown === summary.total
+            ? {
+                severity: "info" as const,
+                icon: "mdi:progress-clock",
+                title: this._common("initializing"),
+              }
+            : summary.unavailable === summary.total
+              ? {
+                  severity: "warning" as const,
+                  icon: "mdi:lan-disconnect",
+                  title: this._common("unavailable"),
+                }
+              : null
         : null;
 
     return html`
@@ -1190,19 +1226,11 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
           "fm-post-error",
         )}
         <div
-          class="mv-alert-stack fm-offline-alert ${headerlessAlertTitle ? "" : "is-empty"}"
+          class="mv-alert-stack fm-offline-alert ${headerlessAlert ? "" : "is-empty"}"
           role="status"
           aria-live="polite"
         >
-          ${
-            headerlessAlertTitle
-              ? renderAlertRow({
-                  severity: "warning",
-                  icon: "mdi:lan-disconnect",
-                  title: headerlessAlertTitle,
-                })
-              : nothing
-          }
+          ${headerlessAlert ? renderAlertRow(headerlessAlert) : nothing}
         </div>
         <div class="mv-sr-only" role="status" aria-live="polite" aria-atomic="true">
           ${this._statusAnnouncement}

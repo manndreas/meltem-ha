@@ -16,6 +16,7 @@ import {
   hrvCoreSubLabel,
   hrvExplanationText,
   hrvFlowModeBadge,
+  isHrvFlowInitializing,
   schematicAirflows,
 } from "../src/cards/hrv/hrv-logic.ts";
 import { CLIMATE_CHART_SELECT_UNIT_EVENT } from "../src/cards/shared.ts";
@@ -1488,5 +1489,106 @@ describe("MeltemHeatRecoveryCard DOM rendering & interactions", () => {
     expect(card.shadowRoot?.querySelector(".mv-alert-row")?.textContent).toContain(
       "Gateway offline",
     );
+  });
+
+  it("renders calm neutral Initializing state during startup warmup while prioritizing gateway disconnect", async () => {
+    const initData = makeHrvRoomPayload({
+      available: false,
+      initializing: true,
+      gateway_connected: true,
+      heat_recovery_efficiency: null,
+      heat_recovery_status: null,
+      supply_measured: null,
+      extract_measured: null,
+    });
+    expect(computeHrvCardTone(initData)).toBe("grey");
+    expect(computeHrvBadgeTone(initData)).toBe("off");
+    expect(
+      hrvFlowModeBadge(
+        "unavailable",
+        HRV_CARD_I18N.en,
+        COMMON_UI_I18N.en,
+        null,
+        "m³/h",
+        false,
+        true,
+      ),
+    ).toEqual({
+      label: COMMON_UI_I18N.en.initializing,
+      tone: "neutral",
+      icon: "mdi:progress-clock",
+    });
+    expect(hrvExplanationText(null, HRV_CARD_I18N.en, COMMON_UI_I18N.en, false, false, true)).toBe(
+      COMMON_UI_I18N.en.initializing_detail,
+    );
+
+    const { hass, push } = makeSubHass(initData);
+    const card = mountCard<MeltemHeatRecoveryCard>(
+      "mv-test-hrv-card",
+      { unit: "slave_2", show_header: true },
+      hass,
+    );
+    await vi.waitFor(() => {
+      expect(card.shadowRoot?.querySelector(".mv-icon-badge.is-off")).not.toBeNull();
+    });
+    const chip = card.shadowRoot?.querySelector(".mv-hrv-header-actions .mv-chip");
+    expect(chip?.textContent?.trim()).toBe("Initializing…");
+    expect(chip?.classList.contains("is-error")).toBe(false);
+    expect(chip?.querySelector("ha-icon")?.getAttribute("icon")).toBe("mdi:progress-clock");
+    const tip = card.shadowRoot?.querySelector("mv-tooltip") as { text?: string } | null;
+    expect(tip?.text).toBe(COMMON_UI_I18N.en.initializing_detail);
+
+    // Headerless fallback shows calm info alert instead of red error.
+    card.setConfig({ unit: "slave_2", show_header: false });
+    await card.updateComplete;
+    const infoAlert = card.shadowRoot?.querySelector(".mv-alert-row.sev-info");
+    expect(infoAlert).not.toBeNull();
+    expect(infoAlert?.textContent).toContain("Initializing…");
+    expect(infoAlert?.textContent).toContain(COMMON_UI_I18N.en.initializing_detail);
+    expect(infoAlert?.querySelector("ha-icon")?.getAttribute("icon")).toBe("mdi:progress-clock");
+
+    // Real gateway disconnect takes full priority over initializing.
+    card.setConfig({ unit: "slave_2", show_header: true });
+    push(
+      makeHrvRoomPayload({
+        available: false,
+        initializing: true,
+        gateway_connected: false,
+        heat_recovery_efficiency: null,
+        heat_recovery_status: null,
+        supply_measured: null,
+        extract_measured: null,
+      }),
+    );
+    await card.updateComplete;
+    expect(
+      card.shadowRoot?.querySelector(".mv-hrv-header-actions .mv-chip")?.textContent?.trim(),
+    ).toBe("Gateway offline");
+
+    // Available unit whose flow group is still warming renders calm neutral Initializing… chip (not red Unavailable).
+    const warmingFlowData = makeHrvRoomPayload({
+      available: true,
+      initializing: true,
+      gateway_connected: true,
+      heat_recovery_efficiency: null,
+      heat_recovery_status: "missing_readings",
+      supply_measured: null,
+      extract_measured: null,
+    });
+    expect(isHrvFlowInitializing(warmingFlowData)).toBe(true);
+    expect(isHrvFlowInitializing({ ...warmingFlowData, gateway_connected: false })).toBe(false);
+    expect(
+      isHrvFlowInitializing({ ...warmingFlowData, supply_measured: 40, extract_measured: 40 }),
+    ).toBe(false);
+    expect(computeHrvCardTone(warmingFlowData)).toBe("grey");
+    expect(computeHrvBadgeTone(warmingFlowData)).toBe("off");
+
+    push(warmingFlowData);
+    await card.updateComplete;
+    const warmingChip = card.shadowRoot?.querySelector(".mv-hrv-header-actions .mv-chip");
+    expect(card.shadowRoot?.querySelector(".mv-icon-badge.is-off")).not.toBeNull();
+    expect(warmingChip?.textContent?.trim()).toBe("Initializing…");
+    expect(warmingChip?.classList.contains("is-error")).toBe(false);
+    expect(warmingChip?.querySelector("ha-icon")?.getAttribute("icon")).toBe("mdi:progress-clock");
   });
 });

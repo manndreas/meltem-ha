@@ -208,6 +208,7 @@ class HouseUnitSummaryPayload(TypedDict):
     device_id: str | None
     max_airflow: int
     available: bool
+    initializing: bool
     supply_air_flow: int | None
     extract_air_flow: int | None
     air_change_rate: float | None
@@ -236,6 +237,7 @@ class HouseOverviewPayload(TypedDict):
     entry_id: str | None
     gateway_device_id: str | None
     gateway_connected: bool | None
+    initializing: bool
     configured_unit_count: int
     available_unit_count: int
     pending_unit_count: int
@@ -273,6 +275,7 @@ class RoomOverviewPayload(TypedDict):
     max_airflow: int
     navigation_path: str
     available: bool
+    initializing: bool
     gateway_connected: bool | None
     supply_level: int | None
     extract_level: int | None
@@ -344,6 +347,7 @@ class CrossVentilationUnitPayload(TypedDict):
     device_id: str | None
     max_airflow: int
     available: bool
+    initializing: bool
     frost_protection_active: bool | None
     supply_air_flow: int | None
     extract_air_flow: int | None
@@ -368,6 +372,7 @@ class CrossVentilationPayload(TypedDict):
     entry_id: str | None
     gateway_device_id: str | None
     gateway_connected: bool | None
+    initializing: bool
     max_common_airflow: int
     outdoor_air_temperature: float | None
     active_cross_ventilation: ActiveCrossVentilationPayload
@@ -405,6 +410,7 @@ class ClimateHistoryMetaPayload(TypedDict):
     name: str
     profile_label: str
     available: bool
+    initializing: bool
     gateway_connected: bool | None
     operation_mode: str | None
     humidity_starting_point: int | None
@@ -421,6 +427,7 @@ class ClimateMatrixUnitPayload(TypedDict):
     key: str
     name: str
     available: bool
+    initializing: bool
     operation_mode: str | None
     intensive_active: bool | None
     frost_protection_active: bool | None
@@ -450,6 +457,7 @@ class ClimateMatrixPayload(TypedDict):
     server_now_utc: str
     entry_id: str | None
     gateway_connected: bool | None
+    initializing: bool
     outdoor_air_temperature: float | None
     outdoor_temperature_entity_id: str | None
     units: list[ClimateMatrixUnitPayload]
@@ -507,6 +515,7 @@ class UnitSettingsPayload(TypedDict):
     profile_label: str
     max_airflow: int
     available: bool
+    initializing: bool
     gateway_connected: bool | None
     can_manage: bool
     operation_mode: str | None
@@ -574,6 +583,7 @@ class UnitSchedulePayload(TypedDict):
     profile: str
     profile_label: str
     available: bool
+    initializing: bool
     gateway_connected: bool | None
     can_manage: bool
     today_day_of_week: int
@@ -597,6 +607,7 @@ class DeviceConfigHubUnitPayload(TypedDict):
     profile: str
     profile_label: str
     available: bool
+    initializing: bool
     room_path: str
     entity_id: str | None
     low_airflow: int | None
@@ -625,6 +636,7 @@ class DeviceConfigHubPayload(TypedDict):
     server_now_utc: str
     entry_id: str | None
     gateway_connected: bool | None
+    initializing: bool
     can_manage: bool
     units: list[DeviceConfigHubUnitPayload]
 
@@ -671,6 +683,7 @@ class FilterMaintenanceItemPayload(TypedDict):
     profile_label: str
     series: UnitSeriesKind
     available: bool
+    initializing: bool
     filter_change_due: bool | None
     days_until_filter_change: int | None
     check_recommended: bool | None
@@ -697,6 +710,7 @@ class FilterMaintenancePayload(TypedDict):
     server_now_utc: str
     entry_id: str | None
     gateway_connected: bool | None
+    initializing: bool
     can_manage: bool
     check_threshold_days: int | None
     filters: list[FilterMaintenanceItemPayload]
@@ -732,6 +746,7 @@ class SystemHealthUnitPayload(TypedDict):
     device_url: str | None
     navigation_path: str
     available: bool
+    initializing: bool
     connectivity: bool | None
     data_health_stale: bool | None
     last_successful_update: str | None
@@ -752,6 +767,7 @@ class SystemHealthGatewayPayload(TypedDict):
     """In-memory gateway transport, link, and strictly opt-in diagnostic metrics."""
 
     connected: bool | None
+    initializing: bool
     connection_type: ConnectionKind
     configured_unit_count: int
     available_unit_count: int

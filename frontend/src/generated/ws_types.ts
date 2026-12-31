@@ -99,6 +99,7 @@ export interface HouseUnitSummaryPayload {
   device_id: string | null;
   max_airflow: number;
   available: boolean;
+  initializing: boolean;
   supply_air_flow: number | null;
   extract_air_flow: number | null;
   air_change_rate: number | null;
@@ -125,6 +126,7 @@ export interface HouseOverviewPayload {
   entry_id: string | null;
   gateway_device_id: string | null;
   gateway_connected: boolean | null;
+  initializing: boolean;
   configured_unit_count: number;
   available_unit_count: number;
   pending_unit_count: number;
@@ -160,6 +162,7 @@ export interface RoomOverviewPayload {
   max_airflow: number;
   navigation_path: string;
   available: boolean;
+  initializing: boolean;
   gateway_connected: boolean | null;
   supply_level: number | null;
   extract_level: number | null;
@@ -229,6 +232,7 @@ export interface CrossVentilationUnitPayload {
   device_id: string | null;
   max_airflow: number;
   available: boolean;
+  initializing: boolean;
   frost_protection_active: boolean | null;
   supply_air_flow: number | null;
   extract_air_flow: number | null;
@@ -251,6 +255,7 @@ export interface CrossVentilationPayload {
   entry_id: string | null;
   gateway_device_id: string | null;
   gateway_connected: boolean | null;
+  initializing: boolean;
   max_common_airflow: number;
   outdoor_air_temperature: number | null;
   active_cross_ventilation: ActiveCrossVentilationPayload;
@@ -282,6 +287,7 @@ export interface ClimateHistoryMetaPayload {
   name: string;
   profile_label: string;
   available: boolean;
+  initializing: boolean;
   gateway_connected: boolean | null;
   operation_mode: string | null;
   humidity_starting_point: number | null;
@@ -296,6 +302,7 @@ export interface ClimateMatrixUnitPayload {
   key: string;
   name: string;
   available: boolean;
+  initializing: boolean;
   operation_mode: string | null;
   intensive_active: boolean | null;
   frost_protection_active: boolean | null;
@@ -323,6 +330,7 @@ export interface ClimateMatrixPayload {
   server_now_utc: string;
   entry_id: string | null;
   gateway_connected: boolean | null;
+  initializing: boolean;
   outdoor_air_temperature: number | null;
   outdoor_temperature_entity_id: string | null;
   units: ClimateMatrixUnitPayload[];
@@ -372,6 +380,7 @@ export interface UnitSettingsPayload {
   profile_label: string;
   max_airflow: number;
   available: boolean;
+  initializing: boolean;
   gateway_connected: boolean | null;
   can_manage: boolean;
   operation_mode: string | null;
@@ -431,6 +440,7 @@ export interface UnitSchedulePayload {
   profile: string;
   profile_label: string;
   available: boolean;
+  initializing: boolean;
   gateway_connected: boolean | null;
   can_manage: boolean;
   today_day_of_week: number;
@@ -452,6 +462,7 @@ export interface DeviceConfigHubUnitPayload {
   profile: string;
   profile_label: string;
   available: boolean;
+  initializing: boolean;
   room_path: string;
   entity_id: string | null;
   low_airflow: number | null;
@@ -478,6 +489,7 @@ export interface DeviceConfigHubPayload {
   server_now_utc: string;
   entry_id: string | null;
   gateway_connected: boolean | null;
+  initializing: boolean;
   can_manage: boolean;
   units: DeviceConfigHubUnitPayload[];
 }
@@ -516,6 +528,7 @@ export interface FilterMaintenanceItemPayload {
   profile_label: string;
   series: UnitSeriesKind;
   available: boolean;
+  initializing: boolean;
   filter_change_due: boolean | null;
   days_until_filter_change: number | null;
   check_recommended: boolean | null;
@@ -540,6 +553,7 @@ export interface FilterMaintenancePayload {
   server_now_utc: string;
   entry_id: string | null;
   gateway_connected: boolean | null;
+  initializing: boolean;
   can_manage: boolean;
   check_threshold_days: number | null;
   filters: FilterMaintenanceItemPayload[];
@@ -569,6 +583,7 @@ export interface SystemHealthUnitPayload {
   device_url: string | null;
   navigation_path: string;
   available: boolean;
+  initializing: boolean;
   connectivity: boolean | null;
   data_health_stale: boolean | null;
   last_successful_update: string | null;
@@ -587,6 +602,7 @@ export interface SystemHealthUnitPayload {
 
 export interface SystemHealthGatewayPayload {
   connected: boolean | null;
+  initializing: boolean;
   connection_type: ConnectionKind;
   configured_unit_count: number;
   available_unit_count: number;

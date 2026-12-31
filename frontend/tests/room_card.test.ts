@@ -1428,4 +1428,87 @@ describe("<meltem-room-card> modes, power, KPIs & drill-down", () => {
       vi.useRealTimers();
     }
   });
+
+  it("renders calm startup initializing state across full, headerless, and tile layouts while keeping controls disabled and gateway-offline priority", async () => {
+    const initPayload = makeRoomPayload({
+      available: false,
+      initializing: true,
+      gateway_connected: true,
+      supply_level: null,
+      extract_level: null,
+      supply_measured: null,
+      extract_measured: null,
+      time_program_entity_id: "switch.living_time_program",
+      time_program_active: false,
+      alerts: [],
+    });
+
+    const { card, push } = await mountSubscribedRoomCard(initPayload, {
+      unit: "slave_2",
+      layout: "full",
+      show_header: true,
+    });
+
+    // 1. Full layout: calm grey tone, off icon badge, progress-clock rotor & muted neutral mode chip.
+    expect(queryRequired(card, "ha-card").classList.contains("tone-grey")).toBe(true);
+    expect(queryRequired(card, ".mv-room-icon-badge").classList.contains("is-off")).toBe(true);
+    expect(queryRequired(card, ".mv-fan-rotor").getAttribute("icon")).toBe("mdi:progress-clock");
+    const modeChip = queryRequired(card, ".mv-room-header-end .mv-chip");
+    expect(modeChip.classList.contains("is-error")).toBe(false);
+    expect(modeChip.classList.contains("is-muted")).toBe(true);
+    expect(modeChip.textContent).toContain("Initializing…");
+    expect(modeChip.querySelector("ha-icon")?.getAttribute("icon")).toBe("mdi:progress-clock");
+
+    // Hero readout shows muted em-dash + aria-hidden unit + sr-only "Initializing…".
+    expect(queryRequired(card, ".mv-hero-value").classList.contains("is-muted")).toBe(true);
+    expect(queryRequired(card, ".mv-hero-value .mv-sr-only").textContent?.trim()).toBe(
+      "Initializing…",
+    );
+    expect(queryRequired(card, ".mv-hero-unit").getAttribute("aria-hidden")).toBe("true");
+
+    // All interactive controls remain cleanly disabled.
+    expect(queryButton(card, ".mv-power-btn").disabled).toBe(true);
+    expect(queryButton(card, ".mv-schedule-chip").disabled).toBe(true);
+    for (const slider of querySliders(card)) {
+      expect(slider.disabled).toBe(true);
+    }
+    for (const btn of Array.from(
+      shadowOf(card).querySelectorAll<HTMLButtonElement>(".mv-preset-btn"),
+    )) {
+      expect(btn.disabled).toBe(true);
+    }
+
+    // 2. Headerless fallback (`show_header: false`): calm info alert row with progress-clock icon.
+    card.setConfig({ unit: "slave_2", layout: "full", show_header: false });
+    await card.updateComplete;
+    expect(shadowOf(card).querySelector(".mv-card-header")).toBeNull();
+    const infoAlert = queryRequired(card, ".mv-alert-row.sev-info");
+    expect(infoAlert.textContent).toContain("Initializing…");
+    expect(infoAlert.querySelector(".mv-alert-row-icon")?.getAttribute("icon")).toBe(
+      "mdi:progress-clock",
+    );
+    expect(shadowOf(card).querySelector(".mv-alert-row.sev-error")).toBeNull();
+
+    // 3. Tile layout: calm grey tone, muted Initializing… label, no alert badge.
+    card.setConfig({ unit: "slave_2", layout: "tile", show_header: true });
+    await card.updateComplete;
+    expect(queryRequired(card, "ha-card").classList.contains("tone-grey")).toBe(true);
+    expect(queryRequired(card, ".mv-tile-icon").classList.contains("is-off")).toBe(true);
+    expect(queryRequired(card, ".mv-fan-rotor").getAttribute("icon")).toBe("mdi:progress-clock");
+    const tileMode = queryRequired(card, ".mv-tile-mode-chip");
+    expect(tileMode.classList.contains("is-muted")).toBe(true);
+    expect(tileMode.classList.contains("is-error")).toBe(false);
+    expect(tileMode.textContent).toContain("Initializing…");
+    expect(shadowOf(card).querySelector(".mv-tile-alert")).toBeNull();
+
+    // 4. Gateway disconnect overrides initializing in both full and headerless layouts.
+    card.setConfig({ unit: "slave_2", layout: "full", show_header: false });
+    push(makeRoomPayload({ ...initPayload, gateway_connected: false }));
+    await card.updateComplete;
+    expect(queryRequired(card, "ha-card").classList.contains("tone-red")).toBe(true);
+    expect(queryRequired(card, ".mv-alert-row.sev-error").textContent).toContain("Gateway offline");
+    expect(queryRequired(card, ".mv-hero-value .mv-sr-only").textContent?.trim()).toBe(
+      "Gateway offline",
+    );
+  });
 });

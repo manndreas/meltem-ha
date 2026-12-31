@@ -297,6 +297,15 @@ export function isRoomEffectivelyAvailable(
   return data.available && data.gateway_connected !== false;
 }
 
+/** Return true when the unit is in calm post-restart startup warmup (not gateway-offline). */
+export function isRoomInitializing(
+  data: Pick<RoomOverviewPayload, "available" | "initializing"> & {
+    readonly gateway_connected?: boolean | null;
+  },
+): boolean {
+  return data.initializing === true && !data.available && data.gateway_connected !== false;
+}
+
 function _hasRoomErrorState(data: RoomOverviewPayload): boolean {
   return (
     !isRoomEffectivelyAvailable(data) ||
@@ -333,6 +342,9 @@ export function computeRoomCardTone(
   data: RoomOverviewPayload,
   layout: RoomCardLayout = "full",
 ): CardTone {
+  if (isRoomInitializing(data)) {
+    return "grey";
+  }
   if (_isQuietGatewayOffline(data, layout)) {
     return "grey";
   }
@@ -362,6 +374,9 @@ export function computeRoomBadgeTone(
   data: RoomOverviewPayload,
   layout: RoomCardLayout = "full",
 ): IconBadgeTone {
+  if (isRoomInitializing(data)) {
+    return "off";
+  }
   if (_isQuietGatewayOffline(data, layout)) {
     return "off";
   }
@@ -448,6 +463,9 @@ export function computeRoomFanVisual(
   hasCommittedTarget = false,
   layout: RoomCardLayout = "full",
 ): RoomFanVisual {
+  if (isRoomInitializing(data)) {
+    return { icon: "mdi:progress-clock", spinDurationS: null, playbackRate: 0 };
+  }
   if (_isQuietGatewayOffline(data, layout)) {
     return { icon: "mdi:lan-disconnect", spinDurationS: null, playbackRate: 0 };
   }
@@ -492,6 +510,13 @@ export function computeModeBadge(
         label: common.gateway_offline,
         tone: layout === "full" ? "error" : "neutral",
         icon: "mdi:lan-disconnect",
+      };
+    }
+    if (isRoomInitializing(data)) {
+      return {
+        label: common.initializing,
+        tone: "neutral",
+        icon: "mdi:progress-clock",
       };
     }
     return { label: common.unavailable, tone: "error", icon: "mdi:lan-disconnect" };

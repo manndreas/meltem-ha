@@ -102,6 +102,7 @@ import {
   intensivePresetMeta,
   isFrostSplitBlocked,
   isRoomEffectivelyAvailable,
+  isRoomInitializing,
   isRoomStopped,
   isTransientWriteStatus,
   loadRememberedAirflow,
@@ -1261,6 +1262,7 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
         icon: modeBadge.icon,
         label: modeBadge.label,
         tone: modeBadge.tone,
+        muted: isRoomInitializing(data),
         extraClass: modeMenuOptions.length > 0 ? "mv-mode-trigger" : undefined,
       });
     }
@@ -1535,7 +1537,9 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
                                   ${
                                     data.gateway_connected === false
                                       ? common.gateway_offline
-                                      : common.unavailable
+                                      : isRoomInitializing(data)
+                                        ? common.initializing
+                                        : common.unavailable
                                   }
                                 </span>
                               `
@@ -1946,6 +1950,7 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
           const entityId = _cleanEntityId(alert.entity_id);
           return renderAlertRow({
             severity: alert.severity,
+            icon: alert.code === "unit_initializing" ? "mdi:progress-clock" : undefined,
             title: stripUnitAlertPrefix(alert.title, unitName),
             detail: alert.detail,
             onClick: entityId ? () => dispatchMoreInfo(this, entityId) : undefined,
@@ -2311,7 +2316,9 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
                                       ${
                                         data.gateway_connected === false
                                           ? common.gateway_offline
-                                          : common.unavailable
+                                          : isRoomInitializing(data)
+                                            ? common.initializing
+                                            : common.unavailable
                                       }
                                     </span>
                                   `
@@ -2343,7 +2350,7 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
             : showModeChip
               ? html`
                   <span
-                    class="mv-chip is-compact mv-tile-mode-chip${chipToneClass(modeBadge.tone)}"
+                    class="mv-chip is-compact mv-tile-mode-chip${chipToneClass(modeBadge.tone)}${isRoomInitializing(data) ? " is-muted" : ""}"
                   >
                     <ha-icon icon=${modeBadge.icon} aria-hidden="true"></ha-icon>
                     <span class="mv-tile-mode-label">${modeBadge.label}</span>
@@ -2707,29 +2714,46 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
       view.kpiMode !== "none" &&
       view.effectiveAvailable &&
       (resolvedData.mold_risk === "elevated" || resolvedData.mold_risk === "high");
+    const roomInitializing = isRoomInitializing(resolvedData);
     let displayedAlerts: readonly AlertItemPayload[] = resolvedData.alerts.filter((alert) => {
       if (hasMoldRiskChip && alert.code === "unit_mold_risk") return false;
-      if (view.showHeader && alert.code === "unit_offline") return false;
+      if ((view.showHeader || roomInitializing) && alert.code === "unit_offline") return false;
       return true;
     });
-    if (
-      !view.showHeader &&
-      !view.effectiveAvailable &&
-      resolvedData.gateway_connected === false &&
-      !displayedAlerts.some((alert) => alert.code === "gateway_offline")
-    ) {
-      displayedAlerts = [
-        {
-          code: "gateway_offline",
-          severity: "error",
-          title: common.gateway_offline,
-          detail: "",
-          unit_key: resolvedData.unit_key,
-          entity_id: null,
-          navigation_path: null,
-        },
-        ...displayedAlerts,
-      ];
+    if (!view.showHeader && !view.effectiveAvailable) {
+      if (
+        resolvedData.gateway_connected === false &&
+        !displayedAlerts.some((alert) => alert.code === "gateway_offline")
+      ) {
+        displayedAlerts = [
+          {
+            code: "gateway_offline",
+            severity: "error",
+            title: common.gateway_offline,
+            detail: "",
+            unit_key: resolvedData.unit_key,
+            entity_id: null,
+            navigation_path: null,
+          },
+          ...displayedAlerts,
+        ];
+      } else if (
+        roomInitializing &&
+        !displayedAlerts.some((alert) => alert.code === "unit_initializing")
+      ) {
+        displayedAlerts = [
+          {
+            code: "unit_initializing",
+            severity: "info",
+            title: common.initializing,
+            detail: "",
+            unit_key: resolvedData.unit_key,
+            entity_id: null,
+            navigation_path: null,
+          },
+          ...displayedAlerts,
+        ];
+      }
     }
 
     return html`

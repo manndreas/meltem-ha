@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  areMissingTotalsInitializingOnly,
   buildDinTargetStages,
   collectIntensiveTargets,
   collectPresetModeTargets,
@@ -29,10 +30,12 @@ import {
   formatDinUnderVentBanner,
   HOUSE_QUICK_PRESETS,
   hasAnyHouseIntensive,
+  hasGenuinelyOfflineHouseUnit,
   hasIntensiveCapableUnits,
   hasSensorCapableUnits,
   houseCrossVentFavoritesStorageKey,
   housePresetLabel,
+  isHouseInitializingCalmly,
   loadHouseCrossVentFavorites,
   resolveDinEntityId,
   resolveHouseAirflowCap,
@@ -2147,5 +2150,207 @@ describe("house-logic pure helpers", () => {
         onlineCapableCount: 1,
       });
     }
+  });
+
+  it("handles startup initializing states calmly while preserving real offline and gateway-disconnect escalation", () => {
+    const readyUnit = makeHouseUnit({
+      key: "slave_2",
+      name: "Living",
+      available: true,
+      initializing: false,
+      supply_air_flow: 30,
+      extract_air_flow: 30,
+    });
+    const initUnitA = makeHouseUnit({
+      key: "slave_3",
+      name: "Bath",
+      available: false,
+      initializing: true,
+      supply_air_flow: null,
+      extract_air_flow: null,
+    });
+    const initUnitB = makeHouseUnit({
+      key: "slave_4",
+      name: "Office",
+      available: false,
+      initializing: true,
+      supply_air_flow: null,
+      extract_air_flow: null,
+    });
+    const offlineUnit = makeHouseUnit({
+      key: "slave_5",
+      name: "Kids",
+      available: false,
+      initializing: false,
+      supply_air_flow: null,
+      extract_air_flow: null,
+    });
+
+    // 1. Calm startup with 1/3 ready and 2 initializing.
+    const partialInit = makeHousePayload({
+      gateway_connected: true,
+      initializing: true,
+      configured_unit_count: 3,
+      available_unit_count: 1,
+      totals_complete: false,
+      total_supply_air_flow: null,
+      total_extract_air_flow: null,
+      total_airflow_balance: null,
+      unknown_units: ["Bath", "Office"],
+      units: [readyUnit, initUnitA, initUnitB],
+    });
+    expect(hasGenuinelyOfflineHouseUnit(partialInit)).toBe(false);
+    expect(isHouseInitializingCalmly(partialInit)).toBe(true);
+    expect(areMissingTotalsInitializingOnly(partialInit)).toBe(true);
+    expect(computeHouseCardTone(partialInit)).toBe("grey");
+    expect(computeHouseIconBadgeTone(partialInit)).toBe("off");
+    expect(computeHouseStatusPill(partialInit, enHouse, enCommon)).toEqual({
+      label: "1/3 ready",
+      tone: "muted",
+      icon: "mdi:progress-clock",
+    });
+    expect(computeHouseStatusPill(partialInit, deHouse, deCommon)).toEqual({
+      label: "1/3 bereit",
+      tone: "muted",
+      icon: "mdi:progress-clock",
+    });
+
+    // 2. Calm startup with 0/2 ready (all units still initializing): never red/error.
+    const zeroReadyInit = makeHousePayload({
+      gateway_connected: true,
+      initializing: true,
+      configured_unit_count: 2,
+      available_unit_count: 0,
+      totals_complete: false,
+      total_supply_air_flow: null,
+      total_extract_air_flow: null,
+      total_airflow_balance: null,
+      unknown_units: ["Bath", "Office"],
+      units: [initUnitA, initUnitB],
+    });
+    expect(computeHouseCardTone(zeroReadyInit)).toBe("grey");
+    expect(computeHouseIconBadgeTone(zeroReadyInit)).toBe("off");
+    expect(computeHouseStatusPill(zeroReadyInit, enHouse, enCommon)).toEqual({
+      label: "0/2 ready",
+      tone: "muted",
+      icon: "mdi:progress-clock",
+    });
+    expect(computeBalanceGauge(zeroReadyInit, enHouse, enCommon)).toMatchObject({
+      known: false,
+      deltaValue: "Initializing…",
+      directionLabel: "Initializing…",
+    });
+
+    // 3. Mixed startup (1 initializing + 1 genuinely offline) escalates to warn/units_online.
+    const mixedOffline = makeHousePayload({
+      gateway_connected: true,
+      initializing: true,
+      configured_unit_count: 3,
+      available_unit_count: 1,
+      totals_complete: false,
+      total_supply_air_flow: null,
+      total_extract_air_flow: null,
+      total_airflow_balance: null,
+      unknown_units: ["Bath", "Kids"],
+      units: [readyUnit, initUnitA, offlineUnit],
+    });
+    expect(hasGenuinelyOfflineHouseUnit(mixedOffline)).toBe(true);
+    expect(isHouseInitializingCalmly(mixedOffline)).toBe(false);
+    expect(areMissingTotalsInitializingOnly(mixedOffline)).toBe(false);
+    expect(computeHouseCardTone(mixedOffline)).toBe("amber");
+    expect(computeHouseIconBadgeTone(mixedOffline)).toBe("warn");
+    expect(computeHouseStatusPill(mixedOffline, enHouse, enCommon)).toEqual({
+      label: "1/3 online",
+      tone: "warn",
+      icon: "mdi:alert-outline",
+    });
+
+    // 4. Non-initializing unit missing flow prevents initializing-only classification.
+    const missingFlowOnReady = makeHousePayload({
+      gateway_connected: true,
+      initializing: true,
+      configured_unit_count: 2,
+      available_unit_count: 1,
+      totals_complete: false,
+      total_supply_air_flow: null,
+      total_extract_air_flow: null,
+      total_airflow_balance: null,
+      unknown_units: ["Living", "Bath"],
+      units: [
+        makeHouseUnit({
+          ...readyUnit,
+          supply_air_flow: null,
+          extract_air_flow: null,
+        }),
+        initUnitA,
+      ],
+    });
+    expect(areMissingTotalsInitializingOnly(missingFlowOnReady)).toBe(false);
+    expect(computeHouseCardTone(missingFlowOnReady)).toBe("amber");
+    expect(computeHouseIconBadgeTone(missingFlowOnReady)).toBe("warn");
+
+    // 5. Unknown unit name outside initializing set prevents initializing-only classification.
+    const foreignUnknownName = makeHousePayload({
+      ...partialInit,
+      unknown_units: ["Bath", "UnknownRoom"],
+    });
+    expect(areMissingTotalsInitializingOnly(foreignUnknownName)).toBe(false);
+
+    // 6. Gateway disconnect ALWAYS overrides initializing.
+    const gwOfflineInit = makeHousePayload({
+      ...zeroReadyInit,
+      gateway_connected: false,
+    });
+    expect(isHouseInitializingCalmly(gwOfflineInit)).toBe(false);
+    expect(areMissingTotalsInitializingOnly(gwOfflineInit)).toBe(false);
+    expect(computeHouseCardTone(gwOfflineInit)).toBe("red");
+    expect(computeHouseIconBadgeTone(gwOfflineInit)).toBe("error");
+    expect(computeHouseStatusPill(gwOfflineInit, enHouse, enCommon)).toEqual({
+      label: "Gateway offline",
+      tone: "error",
+      icon: "mdi:lan-disconnect",
+    });
+
+    // 7. When all units are already available even with initializing=true, header stays subtle online.
+    const allReadyStillFlagged = makeHousePayload({
+      gateway_connected: true,
+      initializing: true,
+      configured_unit_count: 1,
+      available_unit_count: 1,
+      units: [readyUnit],
+    });
+    expect(computeHouseStatusPill(allReadyStillFlagged, enHouse, enCommon)).toEqual({
+      label: "1/1 online",
+      tone: "subtle",
+      icon: "mdi:check-circle-outline",
+    });
+    expect(areMissingTotalsInitializingOnly(allReadyStillFlagged)).toBe(false);
+
+    // 8. Available unit still warming its flow group (supply/extract null, initializing=true) stays calm.
+    const availableFlowWarming = makeHousePayload({
+      gateway_connected: true,
+      initializing: true,
+      configured_unit_count: 2,
+      available_unit_count: 2,
+      totals_complete: false,
+      total_supply_air_flow: null,
+      total_extract_air_flow: null,
+      total_airflow_balance: null,
+      unknown_units: ["Bath"],
+      units: [
+        readyUnit,
+        makeHouseUnit({
+          key: "slave_3",
+          name: "Bath",
+          available: true,
+          initializing: true,
+          supply_air_flow: null,
+          extract_air_flow: null,
+        }),
+      ],
+    });
+    expect(areMissingTotalsInitializingOnly(availableFlowWarming)).toBe(true);
+    expect(computeHouseCardTone(availableFlowWarming)).toBe("grey");
+    expect(computeHouseIconBadgeTone(availableFlowWarming)).toBe("off");
   });
 });

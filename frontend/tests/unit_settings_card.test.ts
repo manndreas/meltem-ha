@@ -1238,4 +1238,84 @@ describe("MeltemUnitSettingsCard rendering & flat hairline layout", () => {
       "Meltem gateway is disconnected",
     );
   });
+
+  it("renders calm Initializing chip and headerless info notice during startup while disabling writes and prioritizing gateway disconnect", async () => {
+    const initPayload = sampleSettings({
+      available: false,
+      initializing: true,
+      gateway_connected: true,
+      can_manage: true,
+      language: "en",
+    });
+    const el = mountSettingsCard(
+      { unit: "slave_2", show_header: true, language: "en" },
+      makeMockHass({ callWS: async () => initPayload }),
+    );
+    await vi.waitFor(() => {
+      expect(el.shadowRoot?.querySelector(".mv-icon-badge.is-off")).not.toBeNull();
+    });
+    const chip = el.shadowRoot?.querySelector(".us-header-meta .mv-chip.is-muted");
+    expect(chip?.textContent).toContain("Initializing…");
+    expect(chip?.querySelector("ha-icon")?.getAttribute("icon")).toBe("mdi:progress-clock");
+    expect(requireEl<HTMLButtonElement>(el, '[data-action="refresh"]').disabled).toBe(true);
+    expect(requireEl<HTMLButtonElement>(el, '[data-action="copy"]').disabled).toBe(true);
+    expect(el.shadowRoot?.querySelector(".mv-alert-row")).toBeNull();
+
+    // Headerless fallback shows calm info alert instead of error.
+    el.setConfig({ unit: "slave_2", show_header: false, language: "en" });
+    await el.updateComplete;
+    const infoAlert = el.shadowRoot?.querySelector(".mv-alert-row.sev-info");
+    expect(infoAlert).not.toBeNull();
+    expect(infoAlert?.textContent).toContain("Initializing…");
+    expect(infoAlert?.querySelector("ha-icon")?.getAttribute("icon")).toBe("mdi:progress-clock");
+
+    // Gateway disconnect takes priority over initializing.
+    const gwEl = mountSettingsCard(
+      { unit: "slave_2", show_header: true, language: "en" },
+      makeMockHass({
+        callWS: async () =>
+          sampleSettings({
+            available: false,
+            initializing: true,
+            gateway_connected: false,
+            can_manage: true,
+            language: "en",
+          }),
+      }),
+    );
+    await vi.waitFor(() => {
+      expect(gwEl.shadowRoot?.querySelector(".us-header-meta .mv-chip.is-muted")).not.toBeNull();
+    });
+    expect(
+      gwEl.shadowRoot?.querySelector(".us-header-meta .mv-chip.is-muted")?.textContent,
+    ).toContain("Gateway offline");
+  });
+
+  it("keeps header tone calm and suppresses control-settings waiting alert while control_settings warms up on an available unit", async () => {
+    const warmingPayload = sampleSettings({
+      available: true,
+      initializing: true,
+      gateway_connected: true,
+      control_settings_available: false,
+      supports_humidity_control: true,
+      can_manage: true,
+      language: "en",
+    });
+    const { hass, push } = makeSubHass(warmingPayload);
+    const el = mountSettingsCard({ unit: "slave_2", show_header: true, language: "en" }, hass);
+    await vi.waitFor(() => {
+      expect(el.shadowRoot?.querySelector(".mv-card-header")).not.toBeNull();
+    });
+    // Calm header badge (not warn), no amber control_unavailable alert, controls stay enabled.
+    expect(el.shadowRoot?.querySelector(".mv-icon-badge.is-warn")).toBeNull();
+    expect(el.shadowRoot?.querySelector(".mv-alert-row.sev-warning")).toBeNull();
+    expect(el.shadowRoot?.querySelector(".us-header-meta .mv-chip.is-muted")).toBeNull();
+    expect(requireEl<HTMLButtonElement>(el, '[data-action="refresh"]').disabled).toBe(false);
+
+    // Once startup warming clears and control_settings is still unavailable, warn tone & banner appear.
+    push({ ...warmingPayload, initializing: false });
+    await el.updateComplete;
+    expect(el.shadowRoot?.querySelector(".mv-icon-badge.is-warn")).not.toBeNull();
+    expect(el.shadowRoot?.querySelector(".mv-alert-row.sev-warning")).not.toBeNull();
+  });
 });

@@ -471,24 +471,40 @@ describe("climate matrix pure logic", () => {
     ).toBeNull();
 
     // Summary aggregation: empty list, exact 1200 boundary, non-finite CO₂, offline vs high CO₂ precedence
-    expect(summarizeMatrix([])).toEqual({ total: 0, offline: 0, highCo2: 0, tone: "green" });
+    expect(summarizeMatrix([])).toEqual({
+      total: 0,
+      offline: 0,
+      initializing: 0,
+      highCo2: 0,
+      tone: "green",
+    });
     expect(summarizeMatrix([sampleUnit()])).toEqual({
       total: 1,
       offline: 0,
+      initializing: 0,
       highCo2: 0,
       tone: "green",
     });
     expect(summarizeMatrix(sampleMatrix().units)).toEqual({
       total: 3,
       offline: 0,
+      initializing: 0,
       highCo2: 1,
       tone: "amber",
     });
     expect(summarizeMatrix([sampleUnit({ available: false })])).toEqual({
       total: 1,
       offline: 1,
+      initializing: 0,
       highCo2: 0,
       tone: "red",
+    });
+    expect(summarizeMatrix([sampleUnit({ available: false, initializing: true })])).toEqual({
+      total: 1,
+      offline: 0,
+      initializing: 1,
+      highCo2: 0,
+      tone: "green",
     });
     expect(
       summarizeMatrix([
@@ -496,13 +512,13 @@ describe("climate matrix pure logic", () => {
         sampleUnit({ key: "slave_3", co2_extract_air: Number.NaN }),
         sampleUnit({ key: "slave_4", co2_extract_air: Number.POSITIVE_INFINITY }),
       ]),
-    ).toEqual({ total: 3, offline: 0, highCo2: 0, tone: "green" });
+    ).toEqual({ total: 3, offline: 0, initializing: 0, highCo2: 0, tone: "green" });
     expect(
       summarizeMatrix([
         sampleUnit({ available: false, co2_extract_air: 1800 }),
         sampleUnit({ key: "slave_3", available: true, co2_extract_air: 1201 }),
       ]),
-    ).toEqual({ total: 2, offline: 1, highCo2: 1, tone: "red" });
+    ).toEqual({ total: 2, offline: 1, initializing: 0, highCo2: 1, tone: "red" });
 
     // Dehumidification tooltip formatting
     const u = sampleUnit();
@@ -1673,5 +1689,64 @@ describe("meltem-climate-matrix-card element", () => {
     expect(offlineAlertRegion?.querySelector(".mv-alert-row.sev-error")?.textContent).toContain(
       "Gateway offline",
     );
+  });
+
+  it("renders calm Initializing header chip and neutral rows during startup without red offline tint", async () => {
+    const initUnit = sampleUnit({
+      key: "slave_2",
+      name: "Living room",
+      available: false,
+      initializing: true,
+    });
+    expect(
+      matrixModeBadge(initUnit, CLIMATE_MATRIX_CARD_I18N.en, COMMON_UI_I18N.en, false),
+    ).toEqual({
+      label: COMMON_UI_I18N.en.initializing,
+      tone: "neutral",
+      icon: "mdi:progress-clock",
+    });
+
+    const { hass, push } = makeSubHass(
+      sampleMatrix({
+        gateway_connected: true,
+        initializing: true,
+        units: [
+          initUnit,
+          sampleUnit({ key: "slave_3", name: "Office", available: false, initializing: true }),
+        ],
+      }),
+    );
+    const el = mountMatrixCard({ show_header: true, language: "en" }, hass);
+    await settle(el);
+
+    const root = el.shadowRoot!;
+    expect(root.querySelector(".mv-icon-badge.is-off")).not.toBeNull();
+    expect(root.querySelector(".cm-header-meta .mv-chip.is-error")).toBeNull();
+    const headerChip = root.querySelector(".cm-header-meta .mv-chip.is-muted");
+    expect(headerChip?.textContent).toContain("Initializing…");
+    expect(headerChip?.querySelector("ha-icon")?.getAttribute("icon")).toBe("mdi:progress-clock");
+
+    expect(root.querySelectorAll(".cm-row.is-offline")).toHaveLength(0);
+    expect(root.querySelectorAll(".cm-row.is-initializing")).toHaveLength(2);
+    const modeChips = Array.from(root.querySelectorAll(".cm-mode-chip"));
+    expect(modeChips).toHaveLength(2);
+    for (const chip of modeChips) {
+      expect(chip.classList.contains("is-error")).toBe(false);
+      expect(chip.textContent).toContain("Initializing…");
+    }
+
+    // Gateway disconnect still takes priority over initializing.
+    push(
+      sampleMatrix({
+        gateway_connected: false,
+        initializing: true,
+        units: [initUnit],
+      }),
+    );
+    await settle(el);
+    expect(root.querySelector(".cm-header-meta .mv-chip.is-error")?.textContent).toContain(
+      "Gateway offline",
+    );
+    expect(root.querySelectorAll(".cm-mode-chip")).toHaveLength(0);
   });
 });

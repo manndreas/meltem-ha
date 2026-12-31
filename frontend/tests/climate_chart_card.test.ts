@@ -673,4 +673,58 @@ describe("MeltemClimateChartCard rendering & data loading", () => {
       "Meltem gateway is disconnected",
     );
   });
+
+  it("renders calm Initializing chip and headerless info alert during startup while prioritizing gateway disconnect", async () => {
+    const el = mountCard<MeltemClimateChartCard>(
+      "mv-test-climate-chart-card",
+      { unit: "slave_2", show_header: true, language: "en" },
+      makeMockHass({
+        callWS: async (msg) => {
+          if (msg.type === "meltem_ventilation/climate_history_meta") {
+            return sampleMeta({ available: false, initializing: true, gateway_connected: true });
+          }
+          return {};
+        },
+      }),
+    );
+
+    await vi.waitFor(() => {
+      expect(el.shadowRoot?.querySelector(".mc-header-right .mv-chip.is-muted")).not.toBeNull();
+    });
+    const chip = el.shadowRoot?.querySelector(".mc-header-right .mv-chip.is-muted");
+    expect(chip?.textContent).toContain("Initializing…");
+    expect(chip?.querySelector("ha-icon")?.getAttribute("icon")).toBe("mdi:progress-clock");
+    expect(el.shadowRoot?.querySelector(".mv-icon-badge.is-off")).not.toBeNull();
+    expect(el.shadowRoot?.querySelector(".mv-alert-row")).toBeNull();
+
+    // Headerless mode shows calm info alert.
+    el.setConfig({ unit: "slave_2", show_header: false, language: "en" });
+    await el.updateComplete;
+    const alert = el.shadowRoot?.querySelector(".mv-alert-row.sev-info");
+    expect(alert).not.toBeNull();
+    expect(alert?.querySelector("ha-icon")?.getAttribute("icon")).toBe("mdi:progress-clock");
+    expect(alert?.querySelector(".mv-alert-row-title")?.textContent).toContain(
+      "Reading initial data after restart…",
+    );
+
+    // Gateway disconnect takes priority over initializing.
+    const gwEl = mountCard<MeltemClimateChartCard>(
+      "mv-test-climate-chart-card",
+      { unit: "slave_2", show_header: true, language: "en" },
+      makeMockHass({
+        callWS: async (msg) => {
+          if (msg.type === "meltem_ventilation/climate_history_meta") {
+            return sampleMeta({ available: false, initializing: true, gateway_connected: false });
+          }
+          return {};
+        },
+      }),
+    );
+    await vi.waitFor(() => {
+      expect(gwEl.shadowRoot?.querySelector(".mc-header-right .mv-chip.is-muted")).not.toBeNull();
+    });
+    expect(
+      gwEl.shadowRoot?.querySelector(".mc-header-right .mv-chip.is-muted")?.textContent,
+    ).toContain("Gateway offline");
+  });
 });

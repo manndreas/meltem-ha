@@ -308,6 +308,10 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
     background: var(--mv-warn-accent);
   }
 
+  .sh-dot.initializing {
+    background: var(--mv-subtle-muted);
+  }
+
   .sh-dot.fault,
   .sh-dot.offline {
     background: var(--mv-error-accent);

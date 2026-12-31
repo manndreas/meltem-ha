@@ -98,6 +98,15 @@ export function computeHrvFlowMode(data: Readonly<RoomOverviewPayload>): HrvFlow
   return "unbalanced";
 }
 
+/** Return true when HRV airflow is missing only because the unit or its flow group is still initializing. */
+export function isHrvFlowInitializing(data: Readonly<RoomOverviewPayload>): boolean {
+  return (
+    data.initializing === true &&
+    data.gateway_connected !== false &&
+    computeHrvFlowMode(data) === "unavailable"
+  );
+}
+
 /** Map flow mode to localized pill label, icon, and semantic tone. */
 export function hrvFlowModeBadge(
   mode: HrvFlowMode,
@@ -106,6 +115,7 @@ export function hrvFlowModeBadge(
   balancedFlow: number | null = null,
   m3hUnit = "",
   gatewayOffline = false,
+  initializing = false,
 ): HrvFlowModeBadge {
   switch (mode) {
     case "balanced": {
@@ -138,6 +148,9 @@ export function hrvFlowModeBadge(
     case "unavailable":
       if (gatewayOffline) {
         return { label: common.gateway_offline, tone: "neutral", icon: "mdi:lan-disconnect" };
+      }
+      if (initializing) {
+        return { label: common.initializing, tone: "neutral", icon: "mdi:progress-clock" };
       }
       return { label: common.unavailable, tone: "error", icon: "mdi:lan-disconnect" };
   }
@@ -182,7 +195,9 @@ export function computeDehumidifyDelta(data: Readonly<RoomOverviewPayload>): num
  * `grey` for stopped/missing flow, and `red` for offline units.
  */
 export function computeHrvCardTone(data: Readonly<RoomOverviewPayload>): CardTone {
-  if (!_isHrvEffectivelyAvailable(data)) return data.gateway_connected === false ? "grey" : "red";
+  if (!_isHrvEffectivelyAvailable(data)) {
+    return data.gateway_connected === false || data.initializing === true ? "grey" : "red";
+  }
   if (data.frost_protection_active === true) return "blue";
   const mode = computeHrvFlowMode(data);
   if (mode === "stopped" || mode === "unavailable") return "grey";
@@ -206,8 +221,13 @@ export function hrvExplanationText(
   common: CommonLabels,
   available = true,
   gatewayOffline = false,
+  initializing = false,
 ): string {
-  if (!available) return gatewayOffline ? labels.status_gateway_offline : labels.status_unavailable;
+  if (!available) {
+    if (gatewayOffline) return labels.status_gateway_offline;
+    if (initializing) return common.initializing_detail;
+    return labels.status_unavailable;
+  }
   switch (status) {
     case "ok":
       return labels.status_ok;

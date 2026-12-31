@@ -1359,4 +1359,211 @@ describe("system-health-logic pure helpers", () => {
       ),
     ).toBe(true);
   });
+
+  it("classifies startup initializing units and gateway health calmly without masking offline, fault, or stale states", () => {
+    const initUnit = makeUnit({
+      key: "slave_2",
+      available: false,
+      initializing: true,
+      connectivity: null,
+      data_health_stale: null,
+    });
+    const okUnit = makeUnit({ key: "slave_3", available: true, initializing: false });
+    const offlineUnit = makeUnit({
+      key: "slave_4",
+      available: false,
+      initializing: false,
+      connectivity: false,
+    });
+    const disconnectedInitUnit = makeUnit({
+      key: "slave_5",
+      available: false,
+      initializing: true,
+      connectivity: false,
+    });
+
+    expect(unitHealthStatus(initUnit)).toBe("initializing");
+    expect(unitHealthStatus(disconnectedInitUnit)).toBe("offline");
+    expect(unitNeedsAttention(initUnit)).toBe(false);
+    expect(unitUrgencyRank(initUnit)).toBe(4);
+    expect(systemHealthBadgeTone("initializing")).toBe("info");
+
+    // Suppresses per-group raw errors while a unit is initializing.
+    expect(
+      shouldShowReadGroupError(
+        makeReadGroup({ last_error: "Initial timeout" }),
+        initUnit,
+        makeSystemHealthGateway({ connected: true, initializing: true }),
+      ),
+    ).toBe(false);
+
+    // Overall health is "initializing" during calm startup warmup.
+    expect(
+      overallSystemHealth(
+        makePayload({
+          gateway: makeSystemHealthGateway({
+            connected: true,
+            initializing: true,
+            configured_unit_count: 2,
+            available_unit_count: 1,
+            reported_device_count: null,
+          }),
+          units: [okUnit, initUnit],
+        }),
+      ),
+    ).toBe("initializing");
+
+    // Any genuinely offline, faulted, or stale unit escalates to "attention".
+    expect(
+      overallSystemHealth(
+        makePayload({
+          gateway: makeSystemHealthGateway({ connected: true, initializing: true }),
+          units: [initUnit, offlineUnit],
+        }),
+      ),
+    ).toBe("attention");
+    expect(
+      overallSystemHealth(
+        makePayload({
+          gateway: makeSystemHealthGateway({ connected: true, initializing: true }),
+          units: [makeUnit({ ...initUnit, device_fault: true })],
+        }),
+      ),
+    ).toBe("attention");
+    expect(
+      overallSystemHealth(
+        makePayload({
+          gateway: makeSystemHealthGateway({ connected: true, initializing: true }),
+          units: [makeUnit({ ...initUnit, data_health_stale: true })],
+        }),
+      ),
+    ).toBe("attention");
+
+    // Gateway disconnect always takes priority over initializing.
+    expect(
+      overallSystemHealth(
+        makePayload({
+          gateway: makeSystemHealthGateway({ connected: false, initializing: true }),
+          units: [initUnit],
+        }),
+      ),
+    ).toBe("offline");
+
+    // During calm startup without backoff, sub-backoff timeouts and early low success rate stay "initializing".
+    expect(
+      overallSystemHealth(
+        makePayload({
+          gateway: makeSystemHealthGateway({
+            connected: true,
+            initializing: true,
+            backoff_seconds: null,
+            consecutive_timeouts: 1,
+            request_success_rate: 50,
+            last_job_error: null,
+            last_job_error_kind: null,
+            reported_device_count: null,
+          }),
+          units: [okUnit, initUnit],
+        }),
+      ),
+    ).toBe("initializing");
+
+    // Escalates immediately to "attention" during startup for backoff, job errors, or count mismatch.
+    expect(
+      overallSystemHealth(
+        makePayload({
+          gateway: makeSystemHealthGateway({
+            connected: true,
+            initializing: true,
+            backoff_seconds: 15,
+            reported_device_count: null,
+          }),
+          units: [okUnit],
+        }),
+      ),
+    ).toBe("attention");
+    expect(
+      overallSystemHealth(
+        makePayload({
+          gateway: makeSystemHealthGateway({
+            connected: true,
+            initializing: true,
+            last_job_error: "Modbus exception",
+            reported_device_count: null,
+          }),
+          units: [okUnit],
+        }),
+      ),
+    ).toBe("attention");
+    expect(
+      overallSystemHealth(
+        makePayload({
+          gateway: makeSystemHealthGateway({
+            connected: true,
+            initializing: true,
+            last_job_error_kind: "unit_timeout",
+            reported_device_count: null,
+          }),
+          units: [okUnit],
+        }),
+      ),
+    ).toBe("attention");
+    expect(
+      overallSystemHealth(
+        makePayload({
+          gateway: makeSystemHealthGateway({
+            connected: true,
+            initializing: true,
+            configured_unit_count: 2,
+            reported_device_count: 3,
+          }),
+          units: [okUnit, initUnit],
+        }),
+      ),
+    ).toBe("attention");
+
+    // After startup finishes, consecutive_timeouts or low success rate escalate to "attention".
+    expect(
+      overallSystemHealth(
+        makePayload({
+          gateway: makeSystemHealthGateway({
+            connected: true,
+            initializing: false,
+            consecutive_timeouts: 1,
+            reported_device_count: null,
+          }),
+          units: [okUnit],
+        }),
+      ),
+    ).toBe("attention");
+    expect(
+      overallSystemHealth(
+        makePayload({
+          gateway: makeSystemHealthGateway({
+            connected: true,
+            initializing: false,
+            request_success_rate: 50,
+            reported_device_count: null,
+          }),
+          units: [okUnit],
+        }),
+      ),
+    ).toBe("attention");
+
+    // gatewayOffline prevents unitHealthStatus from returning "initializing".
+    const staleConnInitUnit = makeUnit({
+      key: "slave_6",
+      available: false,
+      initializing: true,
+      connectivity: true,
+    });
+    expect(unitHealthStatus(initUnit, true)).toBe("unknown");
+    expect(unitHealthStatus(staleConnInitUnit, true)).toBe("offline");
+    expect(unitNeedsAttention(staleConnInitUnit, true)).toBe(true);
+    expect(unitUrgencyRank(staleConnInitUnit, true)).toBe(0);
+    expect(sortUnitsByUrgency([okUnit, staleConnInitUnit], true).map((u) => u.key)).toEqual([
+      "slave_6",
+      "slave_3",
+    ]);
+  });
 });

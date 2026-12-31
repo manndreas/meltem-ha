@@ -31,6 +31,8 @@ from custom_components.meltem_ventilation.polling import (
     JOB_GROUPS,
     READ_GROUP_INTERVAL_SECONDS,
     SILENT_ROOM_POLL_SECONDS,
+    STARTUP_UNREAD_RETRY_SECONDS,
+    STARTUP_UNREAD_RETRY_WINDOW_SECONDS,
     TRANSPORT_BACKOFF_AFTER_FAILURES,
     TRANSPORT_BACKOFF_MAX_SECONDS,
     TRANSPORT_BACKOFF_START_SECONDS,
@@ -186,20 +188,38 @@ class TestPollJob:
         assert flow_job.interval(elapsed_since_start=0.0) == FLOW_REFRESH_SECONDS
         assert hours_job.interval(elapsed_since_start=0.0) == OPERATING_HOURS_REFRESH_SECONDS
 
-        # Unread hourly jobs grow with uptime from UNREAD_GROUP_RETRY_SECONDS up to interval_seconds.
-        assert hours_job.interval(elapsed_since_start=-5.0, never_read=True) == (
-            UNREAD_GROUP_RETRY_SECONDS
+        # Unread hourly jobs retry quickly during the initial startup window, then grow with uptime.
+        assert (
+            hours_job.interval(elapsed_since_start=-5.0, never_read=True)
+            == STARTUP_UNREAD_RETRY_SECONDS
         )
-        assert hours_job.interval(elapsed_since_start=10.0, never_read=True) == (
-            UNREAD_GROUP_RETRY_SECONDS
+        assert (
+            hours_job.interval(elapsed_since_start=10.0, never_read=True)
+            == STARTUP_UNREAD_RETRY_SECONDS
         )
+        assert (
+            hours_job.interval(
+                elapsed_since_start=STARTUP_UNREAD_RETRY_WINDOW_SECONDS - 0.1, never_read=True
+            )
+            == STARTUP_UNREAD_RETRY_SECONDS
+        )
+        assert hours_job.interval(
+            elapsed_since_start=STARTUP_UNREAD_RETRY_WINDOW_SECONDS, never_read=True
+        ) == max(UNREAD_GROUP_RETRY_SECONDS, STARTUP_UNREAD_RETRY_WINDOW_SECONDS)
         assert hours_job.interval(elapsed_since_start=240.0, never_read=True) == 240.0
         assert hours_job.interval(elapsed_since_start=5000.0, never_read=True) == (
             OPERATING_HOURS_REFRESH_SECONDS
         )
 
+        # Silent rooms bypass fast startup retries and stay stretched to SILENT_ROOM_POLL_SECONDS.
+        assert (
+            hours_job.interval(elapsed_since_start=10.0, never_read=True, room_silent=True)
+            == SILENT_ROOM_POLL_SECONDS
+        )
+
         # Fast jobs stay at their own interval when unread, and stretch when silent.
         assert flow_job.interval(elapsed_since_start=10.0, never_read=True) == FLOW_REFRESH_SECONDS
+        assert flow_job.interval(elapsed_since_start=150.0, never_read=True) == FLOW_REFRESH_SECONDS
         assert flow_job.interval(elapsed_since_start=10.0, room_silent=True) == (
             SILENT_ROOM_POLL_SECONDS
         )
