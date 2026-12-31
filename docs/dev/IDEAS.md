@@ -15,7 +15,7 @@ and exploratory concepts.
 
 ## How to Use This Backlog
 
-- **IDs are permanent and monotonic** (`#1..#42`; *next free ID: `#43`*) so
+- **IDs are permanent and monotonic** (`#1..#43`; *next free ID: `#44`*) so
   cross-references in [TECHNICAL_DEBT.md](./TECHNICAL_DEBT.md),
   [HARDWARE_BACKLOG.md](./HARDWARE_BACKLOG.md), design plans, and git history
   stay valid. *(Items migrated from the retired `docs/dev/TODO.md` note their
@@ -63,6 +63,7 @@ and exploratory concepts.
 | **P4** | **#22** | Voice | Assist voice control for presets, intensive and cross-ventilation | `S`–`M` | `Low` | proposal 2026-12-28; built-in fan intents cover speed only |
 | **P4** | **#24** | Architecture | Support more than one gateway (drop `single_config_entry`) | `L` | `High` | proposal 2026-12-28; only for large installations; touches config flow, services, frontend panel |
 | **P4** | **#31** | Acoustics | Estimated sound level per airflow from datasheet values, shown at the custom-value slider and usable as a cap for quiet scenes (`#10`) | `S` | `Low` | datasheet range 11.6–48 dB(A) in `reference/models.md`; estimate only |
+| **P4** | **#43** | Frontend / Controls | Estimated remaining duration for Intensive ventilation (`~X min`) derived from observed `False → True` transition + Tag 12 `intensive_duration` | `S` | `Low` | hardware exposes no countdown register (`41103..41105` is static `[3, 227, 0]`); estimate-only with restart/re-trigger caveats |
 
 ---
 
@@ -788,3 +789,36 @@ and exploratory concepts.
   - Keep read-only display/history strictly separate from `#3` autonomous
     demand control; consider implementing once users validate the global
     `outdoor_temperature_entity` UX in v7.0.0.
+
+### 43. Estimated remaining duration for Intensive ventilation (`~X min`)
+
+- **Priority:** `P4` · **Effort:** `S` · **Risk:** `Low` · **Status:** open (added 2026-12-31)
+- **Background:**
+  - `M-WRG-II` / `M-WRG-GW` does **not** expose a live remaining-time register
+    for active Intensive ventilation (`41103..41105` stays static at
+    `[3, 227, 0]`, and `41008` / `41009` only report the active status bit).
+  - The configured duration is known once device settings are synced
+    (Tag 12 `intensive_duration`, `0–240 min`, where `0` disables the automatic
+    timeout).
+- **Proposed approach:**
+  - Track the timestamp of the observed `intensive_active: False → True`
+    transition (or the confirmed HA write that activated Intensive) in the
+    coordinator and expose an estimated `intensive_estimated_end_at` /
+    remaining minutes value in the room payload when `intensive_duration > 0`.
+  - Render explicitly as an approximation (e.g. `~12 min` / `ca. 12 Min.`) in
+    the Room Card while Intensive is active, omitting the label whenever no
+    reliable start timestamp is known.
+- **Known limitations (must be clearly communicated / handled):**
+  - **HA restart mid-Intensive:** if `intensive_active` is already `True` on
+    startup, the true start time is unknown unless persisted across restarts
+    (and even then a restart gap can miss a stop/restart).
+  - **Wall-keypad / remote re-trigger:** pressing the physical Intensive key
+    again while Intensive is already active resets the unit's internal timer
+    without producing a `False → True` edge on Modbus.
+  - **RF polling lag:** if started at the unit rather than via HA, the
+    observed start lags by up to one poll interval (~10–20 s).
+  - **`intensive_duration == 0`:** continuous Intensive mode has no countdown.
+- **Next step:**
+  - Re-evaluate after `v7.0.0` if users request a countdown indicator despite
+    the hardware limitations, or if future gateway firmware exposes a timer
+    register.
