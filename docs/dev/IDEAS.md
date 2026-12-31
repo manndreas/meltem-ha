@@ -989,12 +989,14 @@ and exploratory concepts.
 - **Idea:** Map the four DIN 1946-6 ventilation stages onto the four quick
   levels of every unit so that the preset buttons deliver *exactly* the
   planned volume flows:
+
   | DIN stage | Meltem preset | Device tag |
   | --- | --- | --- |
   | `FL` moisture protection | **Low** (Key 1) | `13` `keypad_low_airflow` |
   | `RL` reduced ventilation | **Medium** (Key 2) | `14` `keypad_medium_airflow` |
   | `NL` nominal ventilation | **High** (Key 3) | `15` `keypad_high_airflow` |
   | `IL` intensive ventilation | **Intensive** (Key 5 / intensive) | `11` `intensive_airflow` |
+
   Surfaced as an explicit action such as **"Use DIN stages as presets"**
   (name tbd), most naturally in **Settings → DIN 1946-6 & building physics**
   (and/or the Device overview), with the house card's DIN section linking to
