@@ -456,25 +456,26 @@ export const INTEGRATION_SETTINGS_STYLES = css`
   .ig-room-physics-list {
     display: flex;
     flex-direction: column;
-    border-top: 1px solid var(--mv-divider);
     min-width: 0;
   }
 
   .ig-room-physics-row {
     display: grid;
     grid-template-columns: minmax(110px, 1fr) minmax(96px, 120px) minmax(160px, 1.3fr);
-    align-items: start;
+    align-items: center;
     gap: 8px 12px;
     padding: 9px 2px;
-    border-bottom: 1px solid var(--mv-divider);
     min-width: 0;
+  }
+
+  .ig-room-physics-row + .ig-room-physics-row {
+    border-top: 1px solid color-mix(in srgb, var(--mv-divider) 65%, transparent);
   }
 
   .ig-room-physics-name {
     display: flex;
     flex-direction: column;
     gap: 2px;
-    padding-top: 7px;
     min-width: 0;
   }
 
