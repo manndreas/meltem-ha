@@ -285,7 +285,7 @@ describe("Meltem cards visual regression baselines", () => {
       width: 412,
       config: HOUSE_CONFIG,
       hass: () => makeBrowserHass(HOUSE_NORMAL_PAYLOAD()),
-      waitForSelector: ".mv-hf-walls",
+      waitForSelector: ".mv-hf-face-left",
     },
     {
       name: "house-normal-dark-880",
@@ -294,7 +294,7 @@ describe("Meltem cards visual regression baselines", () => {
       width: 880,
       config: HOUSE_CONFIG,
       hass: () => makeBrowserHass(HOUSE_NORMAL_PAYLOAD()),
-      waitForSelector: ".mv-hf-walls",
+      waitForSelector: ".mv-hf-face-left",
     },
     {
       name: "house-normal-light-1280",
@@ -303,7 +303,7 @@ describe("Meltem cards visual regression baselines", () => {
       width: 1280,
       config: HOUSE_CONFIG,
       hass: () => makeBrowserHass(HOUSE_NORMAL_PAYLOAD()),
-      waitForSelector: ".mv-hf-walls",
+      waitForSelector: ".mv-hf-face-left",
     },
     {
       name: "house-cross-vent-light-412",
@@ -454,13 +454,6 @@ describe("Meltem cards visual regression baselines", () => {
       },
       hass: () => makeBrowserHass(makeBrowserRoomPayload({ write_status: null })),
       waitForSelector: ".mv-hrv-svg",
-      beforeCapture: async (card) => {
-        await vi.waitFor(() => {
-          expect(
-            card.shadowRoot?.querySelector(".mv-hrv-svg")?.classList.contains("is-narrow"),
-          ).toBe(true);
-        });
-      },
     },
     {
       name: "hrv-dark-880",
@@ -475,13 +468,6 @@ describe("Meltem cards visual regression baselines", () => {
       },
       hass: () => makeBrowserHass(makeBrowserRoomPayload({ write_status: null })),
       waitForSelector: ".mv-hrv-svg",
-      beforeCapture: async (card) => {
-        await vi.waitFor(() => {
-          expect(
-            card.shadowRoot?.querySelector(".mv-hrv-svg")?.classList.contains("is-narrow"),
-          ).toBe(false);
-        });
-      },
     },
   ];
 

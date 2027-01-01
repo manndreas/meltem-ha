@@ -43,6 +43,9 @@ export interface HomeAssistant {
   readonly locale?: {
     readonly language?: string;
   };
+  readonly themes?: {
+    readonly darkMode?: boolean;
+  };
   readonly user?: {
     readonly is_admin?: boolean;
   };

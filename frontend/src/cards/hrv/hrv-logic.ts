@@ -32,6 +32,11 @@ export interface HrvCardConfig {
 export type HrvFlowMode =
   "balanced" | "unbalanced" | "supply_only" | "extract_only" | "stopped" | "unavailable";
 
+export type HrvCorePillTone = "good" | "low" | "idle";
+
+/** Seamless WAAPI `strokeDashoffset` cycle length matching laminar HRV dasharrays (`28 40` / `34 34`). */
+export const HRV_FLOW_DASH_PERIOD = 68;
+
 export interface SchematicAirflows {
   readonly supply: number | null;
   readonly extract: number | null;
@@ -109,37 +114,63 @@ export function hrvFlowModeBadge(
   mode: HrvFlowMode,
   labels: HrvLabels,
   common: CommonLabels,
-  balancedFlow: number | null = null,
+  supplyFlow: number | null = null,
   m3hUnit = "",
   gatewayOffline = false,
   initializing = false,
+  extractFlow: number | null = null,
 ): HrvFlowModeBadge {
+  const cleanUnit = m3hUnit.trim();
+  const roundedSupply =
+    supplyFlow !== null && Number.isFinite(supplyFlow) ? Math.round(supplyFlow) : null;
+  const roundedExtract =
+    extractFlow !== null && Number.isFinite(extractFlow) ? Math.round(extractFlow) : null;
+
   switch (mode) {
     case "balanced": {
-      const roundedFlow =
-        balancedFlow !== null && Number.isFinite(balancedFlow) ? Math.round(balancedFlow) : 0;
-      const cleanUnit = m3hUnit.trim();
-      const flowSuffix = roundedFlow > 0 && cleanUnit ? ` · ${roundedFlow}\u00a0${cleanUnit}` : "";
+      const flowSuffix =
+        roundedSupply !== null && roundedSupply > 0 && cleanUnit
+          ? ` · ${roundedSupply}\u00a0${cleanUnit}`
+          : "";
       return {
         label: `${common.balanced}${flowSuffix}`,
         tone: "ok",
         icon: "mdi:scale-balance",
       };
     }
-    case "unbalanced":
-      return { label: common.mode_unbalanced, tone: "info", icon: "mdi:scale-unbalanced" };
-    case "supply_only":
+    case "unbalanced": {
+      const flowSuffix =
+        roundedSupply !== null && roundedExtract !== null && cleanUnit
+          ? ` · ${roundedSupply}↑/${roundedExtract}↓\u00a0${cleanUnit}`
+          : "";
       return {
-        label: labels.state_supply_only,
+        label: `${common.mode_unbalanced}${flowSuffix}`,
+        tone: "warn",
+        icon: "mdi:scale-unbalanced",
+      };
+    }
+    case "supply_only": {
+      const flowSuffix =
+        roundedSupply !== null && roundedSupply > 0 && cleanUnit
+          ? ` · ${roundedSupply}\u00a0${cleanUnit}`
+          : "";
+      return {
+        label: `${labels.state_supply_only}${flowSuffix}`,
         tone: "info",
         icon: "mdi:home-import-outline",
       };
-    case "extract_only":
+    }
+    case "extract_only": {
+      const flowSuffix =
+        roundedExtract !== null && roundedExtract > 0 && cleanUnit
+          ? ` · ${roundedExtract}\u00a0${cleanUnit}`
+          : "";
       return {
-        label: labels.state_extract_only,
+        label: `${labels.state_extract_only}${flowSuffix}`,
         tone: "warn",
         icon: "mdi:home-export-outline",
       };
+    }
     case "stopped":
       return { label: labels.state_stopped, tone: "neutral", icon: "mdi:fan-off" };
     case "unavailable":
@@ -151,6 +182,12 @@ export function hrvFlowModeBadge(
       }
       return { label: common.unavailable, tone: "error", icon: "mdi:lan-disconnect" };
   }
+}
+
+/** Classify central HRV efficiency pill styling (`good` >= 60%, `low` < 60%, `idle` when absent). */
+export function computeHrvCorePillTone(eff: number | null): HrvCorePillTone {
+  if (typeof eff !== "number" || !Number.isFinite(eff)) return "idle";
+  return Math.round(eff) >= 60 ? "good" : "low";
 }
 
 function _computeActiveSupplyTempDelta(
@@ -237,7 +274,7 @@ export function hrvExplanationText(
   }
 }
 
-/** Short inline sub-label under `HRV —` so mild-weather or standby states explain themselves immediately. */
+/** Short inline sub-label when HRV is unavailable despite running fans (mild-weather `< 2 °C` spread). */
 export function hrvCoreSubLabel(
   status: HeatRecoveryStatusKind | null | undefined,
   labels: HrvLabels,
@@ -245,7 +282,6 @@ export function hrvCoreSubLabel(
 ): string {
   if (!available) return "";
   if (status === "temperature_spread_too_small") return labels.core_sub_spread_small;
-  if (status === "fans_stopped") return labels.core_sub_stopped;
   return "";
 }
 

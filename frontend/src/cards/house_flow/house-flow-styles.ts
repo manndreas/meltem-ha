@@ -1,64 +1,185 @@
 /**
- * Scoped stylesheet for the architectural house airflow graphic shared by
- * `meltem-house-control-card` and `meltem-cross-ventilation-card`.
+ * Scoped stylesheet for the isometric 2.5D glass-slate house airflow stage
+ * ("Iso Glass Stage") shared by `meltem-house-control-card` and
+ * `meltem-cross-ventilation-card`.
  *
- * Uses pure Material 3 design-system tokens so Light and Dark themes render
- * crisply without hardcoded surface or stream hex colors. Dash motion is driven
- * smoothly via WAAPI (`FlowAnimationController`) rather than CSS duration jumps.
+ * Harmonizes the Iso Glass Stage palette with Home Assistant's Light & Dark
+ * theme tokens (`MV_TOKENS`), resolves SVG gradient stop colors via CSS rules
+ * for WebKit/WKWebView parity, and drives laminar dash motion via WAAPI.
  */
 
 import { css } from "lit";
 
 export const MV_HOUSE_FLOW_STYLES = css`
   :host {
-    --mv-hf-interior: color-mix(
-      in srgb,
-      var(--primary-text-color, #212121) 4%,
-      var(--mv-surface-card)
-    );
-    --mv-hf-stroke: color-mix(
-      in srgb,
-      var(--primary-text-color, #212121) 34%,
-      var(--mv-surface-card)
-    );
-    --mv-hf-roof-back: color-mix(
-      in srgb,
-      var(--primary-text-color, #212121) 24%,
-      var(--mv-surface-card)
-    );
-    --mv-hf-roof-front: color-mix(
-      in srgb,
-      var(--primary-text-color, #212121) 46%,
-      var(--mv-surface-card)
-    );
-    --mv-hf-ground: color-mix(
-      in srgb,
-      var(--primary-text-color, #212121) 20%,
-      var(--mv-surface-card)
-    );
-    --mv-hf-duct-supply: color-mix(
-      in srgb,
-      var(--mv-supply-color) 16%,
-      var(--mv-surface-card)
-    );
-    --mv-hf-duct-extract: color-mix(
-      in srgb,
-      var(--mv-extract-color) 16%,
-      var(--mv-surface-card)
-    );
+    /* Light theme Iso Glass-Slate palette harmonized with MV_TOKENS (WCAG AA text & icon contrast) */
+    --mv-hf-supply: #0284c7;
+    --mv-hf-supply-text: #075985;
+    --mv-hf-supply-soft: color-mix(in srgb, var(--mv-supply-color) 11%, transparent);
+    --mv-hf-supply-border: color-mix(in srgb, var(--mv-supply-color) 32%, transparent);
+
+    --mv-hf-extract: #d9480f;
+    --mv-hf-extract-text: #9a3412;
+    --mv-hf-extract-soft: color-mix(in srgb, var(--mv-extract-color) 12%, transparent);
+    --mv-hf-extract-border: color-mix(in srgb, var(--mv-extract-color) 34%, transparent);
+
+    --mv-hf-balanced-strong: #475569;
+    --mv-hf-balanced-soft: color-mix(in srgb, var(--primary-text-color, #212121) 7%, transparent);
+    --mv-hf-balanced-border: var(--mv-divider);
+
+    --mv-hf-card-border: color-mix(in srgb, var(--primary-text-color, #212121) 8%, transparent);
+    --mv-hf-card-shadow: 0 2px 10px rgba(15, 23, 42, 0.06);
+
+    --mv-iso-roof-a: #cbd5e1;
+    --mv-iso-roof-b: #dce4ee;
+    --mv-iso-wall-left-a: #e7edf5;
+    --mv-iso-wall-left-b: #d9e2ec;
+    --mv-iso-wall-right-a: #d5dfe9;
+    --mv-iso-wall-right-b: #c7d2e0;
+    --mv-iso-edge: rgba(15, 23, 42, 0.24);
+    --mv-iso-highlight: rgba(15, 23, 42, 0.56);
+    --mv-iso-wire-back: rgba(15, 23, 42, 0.2);
+    --mv-iso-shadow: rgba(15, 23, 42, 0.12);
+    --mv-hf-vent-recess: var(--mv-surface-card);
+
+    --mv-hf-tree-a: #7aa899;
+    --mv-hf-tree-b: #5c8a7c;
+    --mv-hf-tree-stroke: rgba(15, 23, 42, 0.16);
+    --mv-hf-tree-trunk: #8c7b6c;
+    --mv-hf-sky-accent: rgba(100, 116, 139, 0.45);
+    --mv-hf-sky-sun: #f59e0b;
+
+    /* WCAG 1.4.11 >= 3.0:1 non-text contrast for pressure track, center tick, and fills */
+    --mv-hf-track-bg: color-mix(in srgb, var(--primary-text-color, #212121) 11%, var(--mv-surface-tonal));
+    --mv-hf-zero-tick: color-mix(in srgb, var(--primary-text-color, #212121) 60%, var(--mv-surface-tonal));
+    --mv-hf-bar-supply: #0369a1;
+    --mv-hf-bar-extract: #c2410c;
+    --mv-hf-sway-deg: 0deg;
+    --mv-hf-sway-dur: 6s;
   }
 
+  .is-dark {
+    --mv-hf-supply: #38bdf8;
+    --mv-hf-supply-text: #38bdf8;
+    --mv-hf-supply-soft: rgba(56, 189, 248, 0.13);
+    --mv-hf-supply-border: rgba(56, 189, 248, 0.34);
+
+    --mv-hf-extract: #fb923c;
+    --mv-hf-extract-text: #fb923c;
+    --mv-hf-extract-soft: rgba(251, 146, 60, 0.13);
+    --mv-hf-extract-border: rgba(251, 146, 60, 0.35);
+
+    --mv-hf-balanced-strong: #cbd5e1;
+    --mv-hf-balanced-soft: rgba(148, 163, 184, 0.12);
+    --mv-hf-balanced-border: rgba(148, 163, 184, 0.24);
+
+    --mv-hf-card-border: rgba(255, 255, 255, 0.08);
+    --mv-hf-card-shadow: 0 2px 12px rgba(0, 0, 0, 0.18);
+
+    --mv-iso-roof-a: #363e4a;
+    --mv-iso-roof-b: #252b34;
+    --mv-iso-wall-left-a: #29303a;
+    --mv-iso-wall-left-b: #20252d;
+    --mv-iso-wall-right-a: #21262e;
+    --mv-iso-wall-right-b: #191d24;
+    --mv-iso-edge: rgba(255, 255, 255, 0.25);
+    --mv-iso-highlight: rgba(255, 255, 255, 0.62);
+    --mv-iso-wire-back: rgba(255, 255, 255, 0.18);
+    --mv-iso-shadow: rgba(0, 0, 0, 0.36);
+    --mv-hf-vent-recess: #111418;
+
+    --mv-hf-tree-a: #3b5e58;
+    --mv-hf-tree-b: #28423e;
+    --mv-hf-tree-stroke: rgba(134, 214, 196, 0.28);
+    --mv-hf-tree-trunk: #5b534b;
+    --mv-hf-sky-accent: rgba(203, 213, 225, 0.5);
+    --mv-hf-sky-sun: #fbbf24;
+
+    --mv-hf-track-bg: rgba(255, 255, 255, 0.1);
+    --mv-hf-zero-tick: rgba(255, 255, 255, 0.56);
+    --mv-hf-bar-supply: #38bdf8;
+    --mv-hf-bar-extract: #fb923c;
+  }
+
+  /* ── Top Telemetry Row (2-Line Stack + Freestanding 28px Icons) ────────── */
+  .mv-hf-top-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .mv-hf-balance-pill {
+    appearance: none;
+    box-sizing: border-box;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 28px;
+    max-width: 100%;
+    margin: 0;
+    padding: 4px 11px;
+    border-radius: var(--mv-radius-pill);
+    border: 1px solid var(--mv-hf-balanced-border);
+    background: var(--mv-hf-balanced-soft);
+    color: var(--primary-text-color, #212121);
+    font-family: inherit;
+    font-size: var(--mv-font-xs);
+    font-weight: 600;
+    line-height: 1.15;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    transition:
+      background-color var(--mv-dur-normal) var(--mv-ease-standard),
+      border-color var(--mv-dur-normal) var(--mv-ease-standard),
+      color var(--mv-dur-normal) var(--mv-ease-standard);
+  }
+
+  button.mv-hf-balance-pill {
+    cursor: pointer;
+  }
+
+  button.mv-hf-balance-pill:hover:not(:disabled) {
+    filter: brightness(1.06);
+  }
+
+  button.mv-hf-balance-pill:focus-visible {
+    outline: var(--mv-focus-ring);
+    outline-offset: 2px;
+  }
+
+  .mv-hf-balance-pill.is-neg {
+    background: var(--mv-hf-extract-soft);
+    border-color: var(--mv-hf-extract-border);
+    color: var(--mv-hf-extract-text);
+  }
+
+  .mv-hf-balance-pill.is-pos {
+    background: var(--mv-hf-supply-soft);
+    border-color: var(--mv-hf-supply-border);
+    color: var(--mv-hf-supply-text);
+  }
+
+  .mv-hf-balance-pill.is-muted {
+    color: var(--mv-subtle-muted);
+  }
+
+  /* ── Central Isometric 2.5D SVG Stage ──────────────────────────────────── */
   .mv-hf-stage {
     position: relative;
-    display: block;
+    display: flex;
+    align-items: center;
+    justify-content: center;
     width: 100%;
+    height: 124px;
     min-width: 0;
   }
 
   .mv-hf-svg {
     display: block;
     width: 100%;
-    height: auto;
+    height: 100%;
     overflow: visible;
   }
 
@@ -66,62 +187,37 @@ export const MV_HOUSE_FLOW_STYLES = css`
     transform: scaleX(-1);
   }
 
-  .mv-hf-ground {
-    stroke: var(--mv-hf-ground);
-    stroke-width: 1.3;
-    stroke-linecap: round;
+  /* Resolve gradient stops via CSS so WebKit/WKWebView evaluates custom properties reliably. */
+  .mv-hf-stop-roof-a {
+    stop-color: var(--mv-iso-roof-a);
   }
 
-  .mv-hf-body-fill {
-    fill: var(--mv-hf-interior);
+  .mv-hf-stop-roof-b {
+    stop-color: var(--mv-iso-roof-b);
   }
 
-  .mv-hf-wash {
-    pointer-events: none;
+  .mv-hf-stop-left-a {
+    stop-color: var(--mv-iso-wall-left-a);
   }
 
-  .mv-hf-walls {
-    fill: none;
-    stroke: var(--mv-hf-stroke);
-    stroke-width: 1.6;
-    stroke-linejoin: round;
+  .mv-hf-stop-left-b {
+    stop-color: var(--mv-iso-wall-left-b);
   }
 
-  .mv-hf-roof-back {
-    fill: none;
-    stroke: var(--mv-hf-roof-back);
-    stroke-width: 4.2;
-    stroke-linecap: round;
-    stroke-linejoin: round;
+  .mv-hf-stop-right-a {
+    stop-color: var(--mv-iso-wall-right-a);
   }
 
-  .mv-hf-roof-front {
-    fill: none;
-    stroke: var(--mv-hf-roof-front);
-    stroke-width: 2.4;
-    stroke-linecap: round;
-    stroke-linejoin: round;
+  .mv-hf-stop-right-b {
+    stop-color: var(--mv-iso-wall-right-b);
   }
 
-  .mv-hf-svg.is-unbalanced .mv-hf-walls {
-    stroke: color-mix(in srgb, var(--warning-color, #ffa600) 48%, var(--mv-hf-stroke));
-  }
-
-  .mv-hf-svg.is-unbalanced .mv-hf-roof-back {
-    stroke: color-mix(in srgb, var(--warning-color, #ffa600) 28%, var(--mv-hf-roof-back));
-  }
-
-  .mv-hf-svg.is-unbalanced .mv-hf-roof-front {
-    stroke: var(--mv-warn-accent);
-  }
-
-  /* Resolve gradient stop colors via CSS so WebKit/WKWebView evaluates custom properties reliably. */
   .mv-hf-stop-supply {
-    stop-color: var(--mv-supply-accent);
+    stop-color: var(--mv-hf-supply);
   }
 
   .mv-hf-stop-mid {
-    stop-color: var(--mv-recovery-accent);
+    stop-color: var(--mv-hf-balanced-strong);
   }
 
   .mv-hf-svg.is-unbalanced .mv-hf-stop-mid {
@@ -129,254 +225,337 @@ export const MV_HOUSE_FLOW_STYLES = css`
   }
 
   .mv-hf-stop-extract {
-    stop-color: var(--mv-extract-accent);
+    stop-color: var(--mv-hf-extract);
   }
 
-  .mv-hf-wash-supply {
-    stop-color: var(--mv-supply-color);
-    stop-opacity: 0.09;
+  .mv-hf-stop-tree-a {
+    stop-color: var(--mv-hf-tree-a);
   }
 
-  .mv-hf-wash-mid {
-    stop-color: var(--mv-recovery-color);
-    stop-opacity: 0.03;
+  .mv-hf-stop-tree-b {
+    stop-color: var(--mv-hf-tree-b);
   }
 
-  .mv-hf-svg.is-unbalanced .mv-hf-wash-mid {
-    stop-color: var(--warning-color, #ffa600);
-    stop-opacity: 0.08;
+  /* Sky Accent: Light shows soft sun; Dark shows crescent moon & stars. */
+  .mv-hf-sky-dark {
+    display: none;
+    fill: var(--mv-hf-sky-accent);
   }
 
-  .mv-hf-wash-extract {
-    stop-color: var(--mv-extract-color);
-    stop-opacity: 0.09;
+  .mv-hf-sky-light {
+    display: block;
+    fill: var(--mv-hf-sky-sun);
   }
 
-  /* Recessed wall ducts with exterior louvers. */
-  .mv-hf-port {
-    stroke-width: 1.4;
+  .mv-hf-svg.is-dark .mv-hf-sky-dark {
+    display: block;
   }
 
-  .mv-hf-port.is-supply {
-    fill: var(--mv-hf-duct-supply);
-    stroke: var(--mv-supply-accent);
+  .mv-hf-svg.is-dark .mv-hf-sky-light {
+    display: none;
   }
 
-  .mv-hf-port.is-extract {
-    fill: var(--mv-hf-duct-extract);
-    stroke: var(--mv-extract-accent);
+  /* Tree & Shadow */
+  .mv-hf-shadow {
+    fill: var(--mv-iso-shadow);
   }
 
-  .mv-hf-port.is-idle {
-    fill: var(--mv-hf-interior);
-    stroke: var(--mv-hf-stroke);
-    opacity: 0.55;
-  }
-
-  .mv-hf-louver {
-    stroke-width: 1.6;
-    stroke-linecap: round;
-    opacity: 0.9;
-  }
-
-  .mv-hf-louver.is-supply {
-    stroke: var(--mv-supply-accent);
-  }
-
-  .mv-hf-louver.is-extract {
-    stroke: var(--mv-extract-accent);
-  }
-
-  .mv-hf-louver.is-idle {
-    stroke: var(--mv-hf-stroke);
-    opacity: 0.35;
-  }
-
-  .mv-hf-guide {
+  .mv-hf-tree-trunk {
     fill: none;
+    stroke: var(--mv-hf-tree-trunk);
     stroke-linecap: round;
-    opacity: 0.18;
   }
 
-  .mv-hf-guide.is-supply {
-    stroke: var(--mv-supply-accent);
+  .mv-hf-tree-foliage {
+    stroke: var(--mv-hf-tree-stroke);
   }
 
-  .mv-hf-guide.is-extract {
-    stroke: var(--mv-extract-accent);
+  @keyframes mvTreeSway {
+    0%,
+    100% {
+      transform: rotate(0deg);
+    }
+    50% {
+      transform: rotate(var(--mv-hf-sway-deg, 1.8deg));
+    }
   }
 
-  .mv-hf-flow-line {
+  .mv-hf-tree-sway {
+    transform-box: fill-box;
+    transform-origin: 50% 95%;
+    animation: mvTreeSway var(--mv-hf-sway-dur, 4.2s) ease-in-out infinite;
+  }
+
+  .mv-hf-svg.is-paused .mv-hf-tree-sway {
+    animation-play-state: paused;
+  }
+
+  /* 2.5D Glass House Shell */
+  .mv-hf-face-left,
+  .mv-hf-face-right {
+    stroke: var(--mv-iso-edge);
+    stroke-width: 1.25;
+    stroke-linejoin: round;
+    fill-opacity: 1;
+    transition: fill-opacity 0.3s ease;
+  }
+
+  .mv-hf-face-roof {
+    stroke: var(--mv-iso-highlight);
+    stroke-width: 1.25;
+    stroke-linejoin: round;
+    fill-opacity: 1;
+    transition: fill-opacity 0.3s ease;
+  }
+
+  .mv-hf-roof-hi {
     fill: none;
-    stroke-linecap: round;
-    stroke-dasharray: 7 5;
-  }
-
-  .mv-hf-flow-line.is-supply {
-    stroke: var(--mv-supply-accent);
-  }
-
-  .mv-hf-flow-line.is-extract {
-    stroke: var(--mv-extract-accent);
-  }
-
-  .mv-hf-flow-line.mv-hf-inner-stream {
-    stroke-width: 1.3;
-    opacity: 0.62;
-  }
-
-  .mv-hf-flow-line.is-interior {
-    stroke-width: 2.1;
-  }
-
-  .mv-hf-svg.is-cross-vent-variant .mv-hf-flow-line.is-interior {
-    stroke-width: 2.3;
-  }
-
-  .mv-hf-idle {
-    fill: none;
-    stroke: var(--mv-hf-stroke);
-    stroke-width: 1.7;
-    stroke-linecap: round;
-    stroke-dasharray: 4 5;
-    opacity: 0.45;
-  }
-
-  .mv-hf-idle.is-interior {
-    stroke-width: 1.7;
-  }
-
-  .mv-hf-arrow {
-    fill: none;
+    stroke: var(--mv-iso-highlight);
     stroke-width: 1.5;
     stroke-linecap: round;
     stroke-linejoin: round;
   }
 
-  .mv-hf-arrow.is-supply {
-    stroke: var(--mv-supply-accent);
+  .mv-hf-svg.is-xray .mv-hf-face-left {
+    fill-opacity: 0.34;
   }
 
-  .mv-hf-arrow.is-extract {
-    stroke: var(--mv-extract-accent);
+  .mv-hf-svg.is-xray .mv-hf-face-right {
+    fill-opacity: 0.32;
   }
 
-  .mv-hf-arrow.is-idle {
-    stroke: var(--mv-hf-stroke);
-    opacity: 0.45;
+  .mv-hf-svg.is-xray .mv-hf-face-roof {
+    fill-opacity: 0.52;
   }
 
-  .mv-hf-interior-halo {
+  .mv-hf-wire-back {
+    stroke: var(--mv-iso-wire-back);
+    stroke-width: 1;
+    stroke-dasharray: 2.5 2.5;
     fill: none;
-    stroke-width: 5.5;
+  }
+
+  .mv-hf-interior-glow {
+    fill: none;
     stroke-linecap: round;
-    opacity: 0.14;
   }
 
-  .mv-hf-chevron {
+  .mv-hf-amb-glow,
+  .mv-hf-recess-glow,
+  .mv-hf-ribbon,
+  .mv-hf-guide {
+    transition: opacity 0.7s var(--mv-ease-standard);
+  }
+
+  .mv-hf-vent-recess {
+    fill: var(--mv-hf-vent-recess);
+  }
+
+  .mv-hf-recess-glow.is-supply {
+    fill: var(--mv-hf-supply);
+  }
+
+  .mv-hf-recess-glow.is-extract {
+    fill: var(--mv-hf-extract);
+  }
+
+  /* Laminar Airflow Streams */
+  .mv-hf-ribbon path,
+  .mv-hf-guide path,
+  .mv-hf-flow-line {
     fill: none;
-    stroke: var(--mv-recovery-accent);
-    stroke-width: 1.7;
+    stroke-linecap: round;
+  }
+
+  .mv-hf-flow-line {
+    transition:
+      opacity 0.7s var(--mv-ease-standard),
+      stroke-width 0.7s var(--mv-ease-standard);
+  }
+
+  .mv-hf-ribbon.is-supply path,
+  .mv-hf-guide.is-supply path,
+  .mv-hf-flow-line.is-supply {
+    stroke: var(--mv-hf-supply);
+  }
+
+  .mv-hf-ribbon.is-extract path,
+  .mv-hf-guide.is-extract path,
+  .mv-hf-flow-line.is-extract {
+    stroke: var(--mv-hf-extract);
+  }
+
+  .mv-hf-guide {
+    opacity: 0.75;
+  }
+
+  .mv-hf-guide.is-idle {
+    opacity: 0;
+  }
+
+  /* Front Louver Frames */
+  .mv-hf-vent {
+    fill: none;
+    stroke-width: 1.35;
     stroke-linecap: round;
     stroke-linejoin: round;
+    transition: stroke 0.5s var(--mv-ease-standard);
   }
 
-  .mv-hf-chevron.is-unbalanced {
-    stroke: var(--mv-warn-accent);
+  .mv-hf-vent.is-supply {
+    stroke: var(--mv-hf-supply);
   }
 
-  .mv-hf-chevron.is-idle {
-    stroke: var(--mv-hf-stroke);
-    opacity: 0.45;
+  .mv-hf-vent.is-extract {
+    stroke: var(--mv-hf-extract);
   }
 
-  /* Crisp upright HTML overlay centered in the widened house cavity, clearing inner streams and cross-vent arc. */
-  .mv-hf-overlay {
-    position: absolute;
-    top: 41%;
-    bottom: 9%;
-    inset-inline: 27%;
-    box-sizing: border-box;
+  .mv-hf-vent.is-idle {
+    stroke: var(--mv-iso-edge);
+  }
+
+  .mv-hf-vent line {
+    stroke-width: 1.15;
+    opacity: 0.88;
+  }
+
+  /* ── Bottom Pressure Balance Bar (− | track + center tick + dot | +) ───── */
+  .mv-hf-bottom-bar {
     display: flex;
-    flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 3px;
-    text-align: center;
-    pointer-events: none;
+    gap: 10px;
+    padding-top: 2px;
   }
 
-  .mv-hf-svg.is-cross-vent-variant + .mv-hf-overlay {
-    top: 40%;
-    inset-inline: 26%;
-  }
-
-  .mv-hf-val-row {
+  .mv-hf-sign {
+    width: 10px;
+    height: 10px;
     display: inline-flex;
-    align-items: baseline;
+    align-items: center;
     justify-content: center;
-    gap: 2px;
-    max-width: 100%;
-    font-variant-numeric: tabular-nums;
-    line-height: 1.1;
-  }
-
-  .mv-hf-val {
-    font-size: var(--mv-font-m);
-    font-weight: 700;
-    letter-spacing: -0.015em;
-    color: var(--primary-text-color, #212121);
-    white-space: nowrap;
-  }
-
-  .mv-hf-val.is-muted {
     color: var(--mv-subtle-muted);
+    flex-shrink: 0;
   }
 
-  .mv-hf-unit {
-    font-size: var(--mv-font-xs);
-    font-weight: 600;
-    color: var(--mv-subtle-muted);
-    white-space: nowrap;
+  .mv-hf-sign svg {
+    display: block;
   }
 
-  .mv-hf-dir {
-    box-sizing: border-box;
-    font-size: var(--mv-font-xs);
-    font-weight: 600;
-    line-height: 1.15;
-    color: var(--mv-subtle-muted);
-    max-width: 100%;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .mv-hf-dir.is-balanced,
-  .mv-hf-dir.is-imbalance,
-  .mv-hf-dir.is-cross,
-  .mv-hf-dir.is-off {
-    padding: 2px 7px;
+  .mv-balance-track {
+    display: block;
+    position: relative;
+    width: 66%;
+    min-width: 150px;
+    height: 4px;
     border-radius: var(--mv-radius-pill);
+    background: var(--mv-hf-track-bg);
+    overflow: visible;
   }
 
-  .mv-hf-dir.is-balanced {
-    background: var(--mv-tint-ok);
-    color: var(--primary-text-color, #212121);
+  .mv-balance-center {
+    display: block;
+    position: absolute;
+    inset-inline-start: 50%;
+    top: 50%;
+    width: 1.5px;
+    height: 10px;
+    transform: translate(-50%, -50%);
+    background: var(--mv-hf-zero-tick);
+    border-radius: 1px;
+    z-index: 2;
   }
 
-  .mv-hf-dir.is-imbalance {
-    background: var(--mv-tint-warn);
-    color: var(--primary-text-color, #212121);
+  :host(:dir(rtl)) .mv-balance-center {
+    transform: translate(50%, -50%);
   }
 
-  .mv-hf-dir.is-cross {
-    background: var(--mv-tint-info);
-    color: var(--primary-text-color, #212121);
+  .mv-balance-fill {
+    display: block;
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    border-radius: var(--mv-radius-pill);
+    transition: width var(--mv-dur-slow) var(--mv-ease-standard);
   }
 
-  .mv-hf-dir.is-off {
-    background: var(--mv-surface-recessed);
-    color: var(--mv-subtle-muted);
+  .mv-balance-fill.dir-negative {
+    inset-inline-end: 50%;
+    background: var(--mv-hf-bar-extract);
+  }
+
+  .mv-balance-fill.dir-positive {
+    inset-inline-start: 50%;
+    background: var(--mv-hf-bar-supply);
+  }
+
+  .mv-balance-marker {
+    display: block;
+    position: absolute;
+    top: 50%;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    transform: translate(-50%, -50%);
+    background: var(--mv-hf-balanced-strong);
+    z-index: 3;
+    transition:
+      inset-inline-start var(--mv-dur-slow) var(--mv-ease-standard),
+      background-color var(--mv-dur-normal) var(--mv-ease-standard),
+      box-shadow var(--mv-dur-normal) var(--mv-ease-standard);
+  }
+
+  :host(:dir(rtl)) .mv-balance-marker {
+    transform: translate(50%, -50%);
+  }
+
+  .mv-balance-marker.dir-negative {
+    background: var(--mv-hf-bar-extract);
+  }
+
+  .mv-balance-marker.dir-negative.is-glow {
+    box-shadow: 0 0 8px var(--mv-hf-bar-extract);
+  }
+
+  .mv-balance-marker.dir-positive {
+    background: var(--mv-hf-bar-supply);
+  }
+
+  .mv-balance-marker.dir-positive.is-glow {
+    box-shadow: 0 0 8px var(--mv-hf-bar-supply);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .mv-hf-tree-sway {
+      animation: none;
+    }
+
+    .mv-hf-face-left,
+    .mv-hf-face-right,
+    .mv-hf-face-roof,
+    .mv-hf-amb-glow,
+    .mv-hf-recess-glow,
+    .mv-hf-ribbon,
+    .mv-hf-guide,
+    .mv-hf-flow-line,
+    .mv-hf-vent,
+    .mv-hf-balance-pill,
+    .mv-balance-fill,
+    .mv-balance-marker {
+      transition: none;
+    }
+  }
+
+  @media (forced-colors: active) {
+    .mv-hf-balance-pill,
+    .mv-balance-track {
+      border: 1px solid CanvasText;
+    }
+
+    .mv-balance-center,
+    .mv-balance-fill,
+    .mv-balance-marker {
+      background: CanvasText;
+    }
   }
 `;

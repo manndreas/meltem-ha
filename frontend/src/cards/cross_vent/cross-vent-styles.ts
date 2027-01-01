@@ -537,79 +537,57 @@ export const CROSS_VENT_CARD_STYLES = css`
   }
 
   .mv-cv-stage {
-    display: grid;
-    grid-template-columns: minmax(68px, 1fr) clamp(206px, 56cqi, 264px) minmax(68px, 1fr);
-    grid-template-areas: "supply house extract";
-    align-items: center;
-    gap: 6px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
     min-width: 0;
   }
 
-  /* Seamless 24-unit dash cycle driven via WAAPI FlowAnimationController. */
-  .mv-cv-stage .mv-hf-flow-line {
-    stroke-dasharray: 7 5;
-    animation: none;
+  .mv-cv-stage .mv-hf-balance-pill {
+    gap: 4px;
+  }
+
+  .mv-cv-balance-prefix {
+    display: inline;
   }
 
   .mv-cv-stage-side {
     display: flex;
-    flex-direction: column;
-    gap: 2px;
+    align-items: center;
+    gap: 10px;
     min-width: 0;
-  }
-
-  .mv-cv-stage-side.is-supply {
-    grid-area: supply;
-    align-items: flex-start;
-    text-align: start;
   }
 
   .mv-cv-stage-side.is-extract {
-    grid-area: extract;
-    align-items: flex-end;
+    justify-content: flex-end;
     text-align: end;
   }
 
-  .mv-cv-stage-label {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    font-size: var(--mv-font-xs);
-    font-weight: 600;
-    line-height: 1.2;
-    color: var(--mv-subtle-muted);
-    --mdc-icon-size: 18px;
-    min-width: 0;
-    max-width: 100%;
-  }
-
-  .mv-cv-stage-label > span {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .mv-cv-stage-side.is-extract .mv-cv-stage-label {
-    flex-direction: row-reverse;
-  }
-
-  .mv-cv-stage-label ha-icon {
+  .mv-cv-stage-icon {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 18px;
-    height: 18px;
-    line-height: 1;
+    width: 28px;
+    height: 28px;
+    --mdc-icon-size: 28px;
     flex-shrink: 0;
   }
 
-  .mv-cv-stage-label.is-supply ha-icon {
-    color: var(--mv-supply-accent);
+  .mv-cv-stage-icon ha-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    height: 100%;
+    line-height: 1;
   }
 
-  .mv-cv-stage-label.is-extract ha-icon {
-    color: var(--mv-extract-accent);
+  .mv-cv-stage-icon.is-supply {
+    color: var(--mv-hf-supply);
+  }
+
+  .mv-cv-stage-icon.is-extract {
+    color: var(--mv-hf-extract);
   }
 
   :host(:dir(rtl))
@@ -617,44 +595,59 @@ export const CROSS_VENT_CARD_STYLES = css`
     transform: scaleX(-1);
   }
 
+  .mv-cv-stage-stack {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 2px;
+    min-width: 0;
+  }
+
   .mv-cv-stage-val-row {
     display: inline-flex;
     align-items: baseline;
     gap: 3px;
     font-variant-numeric: tabular-nums;
-    line-height: 1.15;
+    line-height: 1.1;
+  }
+
+  .mv-cv-stage-side.is-extract .mv-cv-stage-val-row {
+    justify-content: flex-end;
   }
 
   .mv-cv-stage-val {
-    font-size: var(--mv-font-l);
+    font-size: var(--mv-font-hero, 1.5rem);
     font-weight: 700;
-    letter-spacing: -0.015em;
+    line-height: 1.15;
+    letter-spacing: -0.02em;
     color: var(--primary-text-color, #212121);
     white-space: nowrap;
   }
 
   .mv-cv-stage-unit {
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     font-weight: 600;
+    line-height: 1.15;
     color: var(--mv-subtle-muted);
     white-space: nowrap;
   }
 
+  .mv-cv-stage-label {
+    font-size: var(--mv-font-xs);
+    font-weight: 500;
+    line-height: 1.15;
+    color: var(--mv-subtle-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
   .mv-cv-stage-house {
-    grid-area: house;
     display: flex;
     align-items: center;
     justify-content: center;
     width: 100%;
     min-width: 0;
-  }
-
-  .mv-cv-stage-house .mv-hf-stage {
-    max-width: 264px;
-  }
-
-  .mv-cv-stage-house .mv-hf-overlay {
-    bottom: 11%;
   }
 
   .mv-cv-preview-chips {
@@ -828,17 +821,35 @@ export const CROSS_VENT_CARD_STYLES = css`
   }
 
   @container mv-cv-preview (max-width: 380px) {
-    .mv-cv-stage {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      grid-template-areas:
-        "house house"
-        "supply extract";
-      gap: 6px 10px;
+    .mv-cv-stage-side {
+      gap: 6px;
     }
 
-    .mv-cv-stage-house {
-      justify-self: center;
-      max-width: 264px;
+    .mv-cv-stage-icon {
+      width: 22px;
+      height: 22px;
+      --mdc-icon-size: 22px;
+    }
+
+    .mv-cv-stage-val {
+      font-size: var(--mv-font-kpi, 1.25rem);
+    }
+
+    .mv-cv-stage-unit {
+      font-size: var(--mv-font-xs);
+    }
+
+    .mv-cv-balance-prefix {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+    }
+
+    .mv-cv-stage-house .mv-hf-stage {
+      height: 108px;
     }
   }
 

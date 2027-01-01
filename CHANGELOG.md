@@ -18,16 +18,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   You can show or hide the dashboard live under **Settings** → **Dashboard &
   room order** (or **Configure** → **Dashboard settings**), or add any of the
   12 cards individually from the Card Picker:
-  - **Whole-house control (`custom:meltem-house-control-card`):** Live house
-    airflow and balance graphic using Meltem supply/extract icons and
-    direction-aligned balance bar, outdoor temperature (with optional external
-    outdoor sensor fallback) and filter status, unified whole-house **Mode**
-    dropdown (**Low**, **Medium**, **High**, **Auto**, plus operating modes),
-    distinct deep-orange **Intensive** indicator, desktop popouts for coupled or
-    split **Custom** airflow and **All off** confirmation, quick-launch
-    **Cross-ventilation** favorites, and interactive DIN 1946-6 stage cards
-    (highlighting all fulfilled stages with one-click balanced target
-    application and concise inline stage explanations).
+  - **Whole-house control (`custom:meltem-house-control-card`):** Isometric
+    whole-house airflow and balance visualization with smooth laminar intake
+    and exhaust streams, translucent cross-ventilation pass-through view,
+    theme-adaptive sky and foliage accents, net-balance badge and pressure bar,
+    outdoor temperature (with optional external outdoor sensor fallback) and
+    filter status, unified whole-house **Mode** dropdown (**Low**, **Medium**,
+    **High**, **Auto**, plus operating modes), distinct deep-orange
+    **Intensive** indicator, desktop popouts for coupled or split **Custom**
+    airflow and **All off** confirmation, quick-launch **Cross-ventilation**
+    favorites, and interactive DIN 1946-6 stage cards (highlighting all
+    fulfilled stages with one-click balanced target application and concise
+    inline stage explanations).
   - **Room control (`custom:meltem-room-card`):** Adjust supply and extract
     airflow directly in `m³/h`, switch between **Linked** and **Split**
     airflow, inline one-tap balance equalization, unified **Mode / Quick mode /
@@ -38,12 +40,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     toggle, and live room climate and command confirmation (`full`, `compact`,
     and `tile` layouts).
   - **Cross-ventilation studio (`custom:meltem-cross-ventilation-card`):**
-    Assign rooms to supply or extract, preview house balance with smart
-    suggestions and frost/offline protection, save browser favorites, and
-    return to balanced or sensor-controlled ventilation in one tap.
+    Assign rooms to supply or extract, preview house balance in the isometric
+    cross-ventilation stage with smart suggestions and frost/offline
+    protection, save browser favorites, and return to balanced or
+    sensor-controlled ventilation in one tap.
   - **Heat recovery (`custom:meltem-heat-recovery-card`):** Live 4-airstream
-    heat-exchanger schematic showing efficiency, temperature gain, and
-    dehumidification status.
+    heat-exchanger schematic with hexagonal core, laminar airstreams aligned
+    directly to outdoor, exhaust, extract, and supply temperatures, central
+    efficiency indicator, split-flow status badge when unbalanced, temperature
+    gain, and dehumidification status.
   - **Climate history & room overview (`custom:meltem-climate-chart-card`,
     `custom:meltem-climate-matrix-card`):** Interactive `6h` / `24h` / `7d` /
     `30d` / `1y` (`365d`) charts for airflow (whole-house totals + per-room

@@ -3,15 +3,20 @@ import { describe, expect, it, vi } from "vitest";
 
 import {
   computeCrossVentPressureSummary,
+  computeFlowRatio,
   computeHouseFlowAnimationRates,
   computeImbalanceStrokeWidths,
+  computePressureBalanceBar,
+  computeTreeSway,
   formatCrossVentSideBreakdown,
   HOUSE_FLOW_DASH_PERIOD,
+  HOUSE_FLOW_INTERIOR_DASH_PERIOD,
 } from "../src/cards/house_flow/house-flow-logic.ts";
 import {
   type HouseFlowSvgOptions,
   nextHouseFlowSvgUid,
   renderHouseFlowSvg,
+  renderPressureBalanceBar,
   syncHouseFlowAnimations,
 } from "../src/cards/house_flow/house-flow-svg.ts";
 import { makeHouseUnit } from "./helpers/fixtures.ts";
@@ -27,8 +32,9 @@ function renderSvgToDom(opts: HouseFlowSvgOptions): SVGSVGElement {
 }
 
 describe("shared flow motion & house-flow pure helpers", () => {
-  it("computes continuous WAAPI playback rates for active, asymmetric, one-sided, invalid-cap, and inactive flows", () => {
-    expect(HOUSE_FLOW_DASH_PERIOD).toBe(24);
+  it("computes continuous WAAPI playback rates, flow ratios, tree sway, and pressure bar geometry", () => {
+    expect(HOUSE_FLOW_DASH_PERIOD).toBe(80);
+    expect(HOUSE_FLOW_INTERIOR_DASH_PERIOD).toBe(40);
     expect(
       computeHouseFlowAnimationRates({
         supplyFlow: 100,
@@ -103,32 +109,83 @@ describe("shared flow motion & house-flow pure helpers", () => {
     expect(bothInvalidCap.supplyRate).toBeCloseTo(1.425, 3);
     expect(bothInvalidCap.extractRate).toBeCloseTo(1.425, 3);
     expect(bothInvalidCap.interiorRate).toBeCloseTo(1.425, 3);
+
+    // Flow ratios clamp cleanly to [0, 1].
+    expect(computeFlowRatio(null, 300)).toBe(0);
+    expect(computeFlowRatio(0, 300)).toBe(0);
+    expect(computeFlowRatio(-5, 300)).toBe(0);
+    expect(computeFlowRatio(150, 300)).toBe(0.5);
+    expect(computeFlowRatio(400, 300)).toBe(1);
+    expect(computeFlowRatio(50, 0)).toBe(0.5);
+
+    // Tree sway scales with extract ratio and freezes at 0.
+    expect(computeTreeSway(0)).toEqual({ deg: "0deg", dur: "6s" });
+    expect(computeTreeSway(Number.NaN)).toEqual({ deg: "0deg", dur: "6s" });
+    expect(computeTreeSway(1)).toEqual({ deg: "3.80deg", dur: "2.40s" });
+    expect(computeTreeSway(0.5)).toEqual({ deg: "2.30deg", dur: "3.80s" });
+
+    // Pressure balance bar computes center-anchored negative, positive, balanced, and unknown geometry.
+    expect(computePressureBalanceBar(null)).toEqual({
+      known: false,
+      direction: "balanced",
+      fillStartPct: 50,
+      fillWidthPct: 0,
+      markerPct: 50,
+    });
+    expect(computePressureBalanceBar(0)).toEqual({
+      known: true,
+      direction: "balanced",
+      fillStartPct: 50,
+      fillWidthPct: 0,
+      markerPct: 50,
+    });
+    expect(computePressureBalanceBar(-5, 140)).toEqual({
+      known: true,
+      direction: "negative",
+      fillStartPct: 46,
+      fillWidthPct: 4,
+      markerPct: 46,
+    });
+    expect(computePressureBalanceBar(70, 140)).toEqual({
+      known: true,
+      direction: "positive",
+      fillStartPct: 50,
+      fillWidthPct: 25,
+      markerPct: 75,
+    });
+    expect(computePressureBalanceBar(200, 0)).toEqual({
+      known: true,
+      direction: "positive",
+      fillStartPct: 50,
+      fillWidthPct: 50,
+      markerPct: 100,
+    });
   });
 
   it("computes asymmetric stroke widths only when unbalanced with distinct finite flows", () => {
     expect(computeImbalanceStrokeWidths(80, 60, false)).toEqual({
-      supplyWidth: 2.4,
-      extractWidth: 2.4,
-    });
-    expect(computeImbalanceStrokeWidths(80, 60, true)).toEqual({
-      supplyWidth: 3.1,
+      supplyWidth: 2.0,
       extractWidth: 2.0,
     });
+    expect(computeImbalanceStrokeWidths(80, 60, true)).toEqual({
+      supplyWidth: 2.5,
+      extractWidth: 1.7,
+    });
     expect(computeImbalanceStrokeWidths(40, 80, true)).toEqual({
-      supplyWidth: 2.0,
-      extractWidth: 3.1,
+      supplyWidth: 1.7,
+      extractWidth: 2.5,
     });
     expect(computeImbalanceStrokeWidths(60, 60, true)).toEqual({
-      supplyWidth: 2.4,
-      extractWidth: 2.4,
+      supplyWidth: 2.0,
+      extractWidth: 2.0,
     });
     expect(computeImbalanceStrokeWidths(null, 60, true)).toEqual({
-      supplyWidth: 2.4,
-      extractWidth: 2.4,
+      supplyWidth: 2.0,
+      extractWidth: 2.0,
     });
     expect(computeImbalanceStrokeWidths(80, Number.NaN, true)).toEqual({
-      supplyWidth: 2.4,
-      extractWidth: 2.4,
+      supplyWidth: 2.0,
+      extractWidth: 2.0,
     });
   });
 
@@ -206,203 +263,189 @@ describe("shared flow motion & house-flow pure helpers", () => {
   });
 });
 
-describe("architectural house airflow SVG renderer", () => {
+describe("isometric 2.5D glass house SVG & pressure bar renderer", () => {
   it("allocates strictly monotonic SVG UIDs", () => {
     const a = nextHouseFlowSvgUid();
     const b = nextHouseFlowSvgUid();
     expect(b).toBeGreaterThan(a);
   });
 
-  it("renders redesigned overview house with double roof beam, wall ducts, louvers, conditional inner streams, WAAPI tags, and zero <text> or hardcoded colors", () => {
+  it("renders isometric 2.5D house in normal active, idle, and dark states with 3-strand laminar waves and zero <text>", () => {
     const uid = nextHouseFlowSvgUid();
     const svgEl = renderSvgToDom({
       uid,
       variant: "overview",
+      dark: true,
       crossVent: false,
       unbalanced: false,
       supplyActive: true,
       extractActive: true,
       interiorActive: true,
-      supplyWidth: 2.4,
-      extractWidth: 2.4,
+      supplyRatio: 0.4,
+      extractRatio: 0.5,
+      supplyWidth: 2.0,
+      extractWidth: 2.0,
       paused: false,
     });
 
-    expect(svgEl.getAttribute("viewBox")).toBe("0 0 240 110");
+    expect(svgEl.getAttribute("viewBox")).toBe("0 0 420 132");
     expect(svgEl.getAttribute("direction")).toBe("ltr");
     expect(svgEl.getAttribute("aria-hidden")).toBe("true");
     expect(svgEl.querySelectorAll("text")).toHaveLength(0);
-    expect(svgEl.outerHTML).not.toMatch(/#[0-9a-fA-F]{3,6}\b/);
-    expect(svgEl.querySelector("defs")).toBeNull();
-    expect(svgEl.querySelector(".mv-hf-roof-back")).not.toBeNull();
-    expect(svgEl.querySelector(".mv-hf-roof-front")).not.toBeNull();
-    expect(svgEl.querySelectorAll("rect.mv-hf-port")).toHaveLength(2);
-    expect(svgEl.querySelectorAll("line.mv-hf-louver")).toHaveLength(2);
-    expect(svgEl.querySelector(".mv-hf-interior-halo")).toBeNull();
+    expect(svgEl.classList.contains("is-dark")).toBe(true);
+    expect(svgEl.classList.contains("is-xray")).toBe(false);
+    expect(svgEl.classList.contains("is-paused")).toBe(false);
+    expect(svgEl.querySelector(".mv-hf-face-left")).not.toBeNull();
+    expect(svgEl.querySelector(".mv-hf-face-right")).not.toBeNull();
+    expect(svgEl.querySelector(".mv-hf-face-roof")).not.toBeNull();
+    expect(svgEl.querySelector(".mv-hf-wire-back")).toBeNull();
+    expect(svgEl.querySelectorAll(".mv-hf-vent")).toHaveLength(2);
 
-    // Active normal overview shows outer + compact inward fanning streams without CSS duration styles.
     const supplyFlows = svgEl.querySelectorAll(".mv-hf-flow-line.is-supply");
     const extractFlows = svgEl.querySelectorAll(".mv-hf-flow-line.is-extract");
-    expect(supplyFlows).toHaveLength(2);
-    expect(extractFlows).toHaveLength(2);
-    expect(svgEl.querySelectorAll(".mv-hf-inner-stream")).toHaveLength(2);
+    expect(supplyFlows).toHaveLength(3);
+    expect(extractFlows).toHaveLength(3);
+    expect(svgEl.querySelectorAll(".mv-hf-flow-line.is-interior")).toHaveLength(0);
     for (const el of [...supplyFlows, ...extractFlows]) {
       expect(el.getAttribute("style")).toBeNull();
       expect(el.getAttribute("data-mv-flow-stream")).toBeTruthy();
+      expect(el.getAttribute("data-mv-flow-strand")).toBeTruthy();
     }
-    expect(svgEl.classList.contains("is-paused")).toBe(false);
 
-    // At 0 m³/h (idle), inward fanning streams are hidden cleanly.
+    // Idle state omits ribbons, glows, and animated waves cleanly.
     const idleSvg = renderSvgToDom({
       uid: nextHouseFlowSvgUid(),
       variant: "overview",
+      dark: false,
       crossVent: false,
       unbalanced: false,
       supplyActive: false,
       extractActive: false,
       interiorActive: false,
-      supplyWidth: 2.4,
-      extractWidth: 2.4,
+      supplyRatio: Number.NaN,
+      extractRatio: 0,
+      supplyWidth: 2.0,
+      extractWidth: 2.0,
       paused: false,
     });
+    expect(idleSvg.classList.contains("is-dark")).toBe(false);
     expect(idleSvg.querySelectorAll(".mv-hf-flow-line")).toHaveLength(0);
-    expect(idleSvg.querySelectorAll(".mv-hf-inner-stream")).toHaveLength(0);
-    expect(idleSvg.querySelectorAll(".mv-hf-idle")).toHaveLength(2);
-    expect(idleSvg.querySelectorAll(".mv-hf-port.is-idle")).toHaveLength(2);
-    expect(idleSvg.querySelectorAll(".mv-hf-louver.is-idle")).toHaveLength(2);
+    expect(idleSvg.querySelectorAll(".mv-hf-ribbon")).toHaveLength(0);
+    expect(idleSvg.querySelectorAll(".mv-hf-guide.is-idle")).toHaveLength(2);
+    expect(idleSvg.querySelectorAll(".mv-hf-vent.is-idle")).toHaveLength(2);
   });
 
-  it("renders overview cross-vent house with unique gradient IDs, CSS stop classes, wash, arched interior streamline, no inner fanning streams, and paused class", () => {
+  it("renders X-ray cross-vent house with unique gradient IDs, back wireframe, interior streamlines, and studio variant", () => {
     const uidA = nextHouseFlowSvgUid();
     const uidB = nextHouseFlowSvgUid();
     const svgA = renderSvgToDom({
       uid: uidA,
       variant: "overview",
+      dark: false,
       crossVent: true,
       unbalanced: false,
       supplyActive: true,
       extractActive: true,
       interiorActive: true,
-      supplyWidth: 2.4,
-      extractWidth: 2.4,
+      supplyRatio: 0.5,
+      extractRatio: 0.5,
+      supplyWidth: 2.0,
+      extractWidth: 2.0,
       paused: true,
     });
     const svgB = renderSvgToDom({
       uid: uidB,
-      variant: "overview",
+      variant: "cross_vent",
+      dark: true,
       crossVent: true,
-      unbalanced: false,
+      unbalanced: true,
       supplyActive: true,
       extractActive: true,
       interiorActive: true,
-      supplyWidth: 2.4,
-      extractWidth: 2.4,
+      supplyRatio: 0.8,
+      extractRatio: 0.4,
+      supplyWidth: 2.5,
+      extractWidth: 1.7,
       paused: false,
     });
 
-    expect(svgA.querySelectorAll("text")).toHaveLength(0);
-    expect(svgA.querySelectorAll(".mv-hf-inner-stream")).toHaveLength(0);
+    expect(svgA.classList.contains("is-xray")).toBe(true);
     expect(svgA.classList.contains("is-paused")).toBe(true);
-    expect(svgA.querySelector(`#mv-hf-grad-${uidA}`)).not.toBeNull();
-    expect(svgA.querySelector(`#mv-hf-wash-${uidA}`)).not.toBeNull();
-    expect(svgA.querySelector(".mv-hf-stop-supply")).not.toBeNull();
-    expect(svgA.querySelector(".mv-hf-stop-mid")).not.toBeNull();
-    expect(svgA.querySelector(".mv-hf-stop-extract")).not.toBeNull();
-    expect(svgA.querySelector(".mv-hf-wash-supply")).not.toBeNull();
-    expect(svgA.querySelector(".mv-hf-wash-mid")).not.toBeNull();
-    expect(svgA.querySelector(".mv-hf-wash-extract")).not.toBeNull();
-    expect(svgB.querySelector(`#mv-hf-grad-${uidB}`)).not.toBeNull();
-    expect(uidA).not.toBe(uidB);
+    expect(svgA.querySelector(".mv-hf-wire-back")).not.toBeNull();
+    expect(svgA.querySelectorAll(".mv-hf-flow-line.is-interior")).toHaveLength(3);
+    expect(svgA.querySelector(`#mv-hf-cv-${uidA}`)).not.toBeNull();
+    expect(svgB.querySelector(`#mv-hf-cv-${uidB}`)).not.toBeNull();
+    expect(svgB.classList.contains("is-cross-vent-variant")).toBe(true);
+    expect(svgB.classList.contains("is-unbalanced")).toBe(true);
     expect(svgA.querySelector(".mv-hf-flow-line.is-interior")?.getAttribute("stroke")).toBe(
-      `url(#mv-hf-grad-${uidA})`,
+      `url(#mv-hf-cv-${uidA})`,
     );
-    expect(svgA.querySelector(".mv-hf-wash")?.getAttribute("fill")).toBe(
-      `url(#mv-hf-wash-${uidA})`,
-    );
-    expect(svgA.querySelector(".mv-hf-chevron")).not.toBeNull();
 
-    // One-sided active cross-vent keeps supply animated while extract & interior render idle.
+    // One-sided cross-vent without interior flow hides X-ray interior lines cleanly.
     const oneSidedSvg = renderSvgToDom({
       uid: nextHouseFlowSvgUid(),
       variant: "overview",
+      dark: false,
       crossVent: true,
       unbalanced: true,
       supplyActive: true,
       extractActive: false,
       interiorActive: false,
-      supplyWidth: 3.1,
-      extractWidth: 2.0,
+      supplyRatio: 0.5,
+      extractRatio: 0,
+      supplyWidth: 2.5,
+      extractWidth: 1.7,
       paused: false,
     });
-    expect(oneSidedSvg.querySelectorAll(".mv-hf-flow-line.is-supply")).toHaveLength(1);
+    expect(oneSidedSvg.classList.contains("is-xray")).toBe(false);
+    expect(oneSidedSvg.querySelectorAll(".mv-hf-flow-line.is-supply")).toHaveLength(3);
     expect(oneSidedSvg.querySelectorAll(".mv-hf-flow-line.is-extract")).toHaveLength(0);
     expect(oneSidedSvg.querySelectorAll(".mv-hf-flow-line.is-interior")).toHaveLength(0);
-    expect(oneSidedSvg.querySelector(".mv-hf-chevron.is-idle")).not.toBeNull();
   });
 
-  it("renders wide cross-vent studio variant in balanced, unbalanced, and idle states", () => {
-    const uid = nextHouseFlowSvgUid();
-    const unbalancedSvg = renderSvgToDom({
-      uid,
-      variant: "cross_vent",
-      crossVent: true,
-      unbalanced: true,
-      supplyActive: true,
-      extractActive: true,
-      interiorActive: true,
-      supplyWidth: 3.1,
-      extractWidth: 2.0,
-      paused: false,
-    });
+  it("renders pressure balance bar in balanced, negative, and positive states", () => {
+    const host = document.createElement("div");
 
-    expect(unbalancedSvg.getAttribute("viewBox")).toBe("0 0 264 106");
-    expect(unbalancedSvg.querySelectorAll("text")).toHaveLength(0);
-    expect(unbalancedSvg.classList.contains("is-cross-vent-variant")).toBe(true);
-    expect(unbalancedSvg.classList.contains("is-unbalanced")).toBe(true);
-    expect(
-      unbalancedSvg.querySelector(".mv-hf-flow-line.is-supply")?.getAttribute("stroke-width"),
-    ).toBe("3.1");
-    expect(
-      unbalancedSvg.querySelector(".mv-hf-flow-line.is-extract")?.getAttribute("stroke-width"),
-    ).toBe("2");
-    expect(unbalancedSvg.querySelector(".mv-hf-chevron.is-unbalanced")).not.toBeNull();
+    render(renderPressureBalanceBar(computePressureBalanceBar(-25, 140), true), host);
+    expect(host.querySelector(".mv-balance-marker.dir-negative.is-glow")).not.toBeNull();
+    expect(host.querySelector(".mv-balance-fill.dir-negative")?.getAttribute("style")).not.toBe(
+      "width: 0%;",
+    );
+    expect(host.querySelector(".mv-balance-fill.dir-positive")?.getAttribute("style")).toBe(
+      "width: 0%;",
+    );
 
-    // Idle cross-vent state renders static muted lines and zero animated flow lines.
-    const idleSvg = renderSvgToDom({
-      uid: nextHouseFlowSvgUid(),
-      variant: "cross_vent",
-      crossVent: true,
-      unbalanced: false,
-      supplyActive: false,
-      extractActive: false,
-      interiorActive: false,
-      supplyWidth: 2.4,
-      extractWidth: 2.4,
-      paused: false,
-    });
-    expect(idleSvg.querySelectorAll(".mv-hf-flow-line")).toHaveLength(0);
-    expect(idleSvg.querySelectorAll(".mv-hf-idle")).toHaveLength(3);
-    expect(idleSvg.querySelectorAll(".mv-hf-arrow.is-idle")).toHaveLength(2);
-    expect(idleSvg.querySelectorAll(".mv-hf-port.is-idle")).toHaveLength(2);
-    expect(idleSvg.querySelector(".mv-hf-chevron.is-idle")).not.toBeNull();
+    render(renderPressureBalanceBar(computePressureBalanceBar(40, 140), true), host);
+    expect(host.querySelector(".mv-balance-marker.dir-positive.is-glow")).not.toBeNull();
+    expect(host.querySelector(".mv-balance-fill.dir-positive")?.getAttribute("style")).not.toBe(
+      "width: 0%;",
+    );
+
+    render(renderPressureBalanceBar(computePressureBalanceBar(0, 140), false), host);
+    expect(host.querySelector(".mv-balance-marker.dir-balanced")).not.toBeNull();
+    expect(host.querySelector(".mv-balance-marker.is-glow")).toBeNull();
   });
 
-  it("syncs WAAPI dash streams by stream attribute, tolerates unknown streams and null roots, and prunes inactive elements", () => {
+  it("syncs staggered WAAPI dash streams by stream & strand attributes, tolerates unknown streams/strands and null roots, and prunes inactive elements", () => {
     const svgEl = renderSvgToDom({
       uid: nextHouseFlowSvgUid(),
       variant: "overview",
+      dark: false,
       crossVent: true,
       unbalanced: false,
       supplyActive: true,
       extractActive: true,
       interiorActive: true,
-      supplyWidth: 2.4,
-      extractWidth: 2.4,
+      supplyRatio: 0.5,
+      extractRatio: 0.5,
+      supplyWidth: 2.0,
+      extractWidth: 2.0,
       paused: false,
     });
     const extraUnknown = document.createElementNS("http://www.w3.org/2000/svg", "path");
     extraUnknown.setAttribute("class", "mv-hf-flow-line");
     extraUnknown.setAttribute("data-mv-flow-stream", "other");
+    extraUnknown.setAttribute("data-mv-flow-strand", "99");
     svgEl.appendChild(extraUnknown);
 
     const sync = vi.fn();
@@ -412,8 +455,11 @@ describe("architectural house airflow SVG renderer", () => {
       { sync, prune },
       { supplyRate: 1.2, extractRate: 1.8, interiorRate: 1.1 },
     );
-    expect(sync).toHaveBeenCalledTimes(4);
-    expect(sync.mock.calls.map((c) => c[1])).toEqual([1.2, 1.1, 1.8, 0]);
+    // 3 interior + 3 supply + 3 extract + 1 unknown = 10
+    expect(sync).toHaveBeenCalledTimes(10);
+    expect(sync.mock.calls.map((c) => c[1])).toEqual([
+      1.1, 1.1, 1.1, 1.2, 1.2, 1.2, 1.8, 1.8, 1.8, 0,
+    ]);
     expect(prune).toHaveBeenCalledTimes(1);
 
     // Null root still prunes safely with an empty active set.

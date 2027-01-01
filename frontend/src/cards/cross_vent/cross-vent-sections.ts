@@ -28,11 +28,13 @@ import {
 } from "../chrome.ts";
 import {
   computeCrossVentPressureSummary,
+  computeFlowRatio,
   computeHouseFlowAnimationRates,
   computeImbalanceStrokeWidths,
+  computePressureBalanceBar,
   type HouseFlowAnimationRates,
 } from "../house_flow/house-flow-logic.ts";
-import { renderHouseFlowSvg } from "../house_flow/house-flow-svg.ts";
+import { renderHouseFlowSvg, renderPressureBalanceBar } from "../house_flow/house-flow-svg.ts";
 import { type CardTone, interpolateTemplate, isSensorCapableUnit } from "../shared.ts";
 import type { CrossVentFavoritesController } from "./cross-vent-favorites.ts";
 import {
@@ -967,6 +969,7 @@ export function renderCrossVentPreview(opts: {
   readonly roles: Readonly<Record<string, CrossVentRole>>;
   readonly favs: CrossVentFavoritesController;
   readonly svgUid: number;
+  readonly dark: boolean;
   readonly animPaused: boolean;
   readonly neutralUnbalancedUnits: readonly string[];
   readonly saveBarOpen: boolean;
@@ -980,6 +983,7 @@ export function renderCrossVentPreview(opts: {
     roles,
     favs,
     svgUid,
+    dark,
     animPaused,
     neutralUnbalancedUnits,
     saveBarOpen,
@@ -1029,11 +1033,19 @@ export function renderCrossVentPreview(opts: {
     extractMax,
     active: data.gateway_connected !== false,
   });
+  const supplyActive = flowRates.supplyRate > 0;
+  const extractActive = flowRates.extractRate > 0;
+  const supplyRatio = computeFlowRatio(plan.totalSupply, supplyMax);
+  const extractRatio = computeFlowRatio(plan.totalExtract, extractMax);
   const { supplyWidth, extractWidth } = computeImbalanceStrokeWidths(
     plan.totalSupply,
     plan.totalExtract,
     unbalanced,
   );
+  const pressureScale = Math.max(40, Math.round(Math.max(supplyMax, extractMax, 100) * 0.6));
+  const pressureBar = computePressureBalanceBar(pressure.delta, pressureScale);
+  const pillToneClass =
+    pressure.kind === "underpressure" ? "is-neg" : pressure.kind === "overpressure" ? "is-pos" : "";
   const pillSrText = (
     unitName: string,
     roleLabel: string,
@@ -1053,64 +1065,82 @@ export function renderCrossVentPreview(opts: {
     );
   };
 
+  const previewClasses = ["mv-cv-preview", dark ? "is-dark" : "", unbalanced ? "is-unbalanced" : ""]
+    .filter(Boolean)
+    .join(" ");
+
   return {
     flowRates,
     template: html`
-      <div
-        class="mv-cv-preview ${unbalanced ? "is-unbalanced" : ""}"
-        role="region"
-        aria-label=${labels.preview_heading}
-      >
+      <div class=${previewClasses} role="region" aria-label=${labels.preview_heading}>
         <div class="mv-cv-preview-head">
           <span class="mv-cv-section-label">${labels.preview_heading}</span>
         </div>
 
         <div class="mv-cv-stage">
-          <div class="mv-cv-stage-side is-supply">
-            <span class="mv-cv-stage-label is-supply">
-              <ha-icon icon="mdi:home-import-outline" aria-hidden="true"></ha-icon>
-              <span>${common.supply}</span>
-            </span>
-            <span class="mv-cv-stage-val-row">
-              <span class="mv-cv-stage-val">${plan.totalSupply}</span>
-              <span class="mv-cv-stage-unit">${common.m3h_unit}</span>
-            </span>
+          <div class="mv-hf-top-row">
+            <div class="mv-cv-stage-side is-supply">
+              <span class="mv-cv-stage-icon is-supply" aria-hidden="true">
+                <ha-icon icon="mdi:home-import-outline" aria-hidden="true"></ha-icon>
+              </span>
+              <span class="mv-cv-stage-stack">
+                <span class="mv-cv-stage-val-row">
+                  <span class="mv-cv-stage-val">${plan.totalSupply}</span>
+                  <span class="mv-cv-stage-unit">${common.m3h_unit}</span>
+                </span>
+                <span class="mv-cv-stage-label is-supply">${common.supply}</span>
+              </span>
+            </div>
+
+            <div class="mv-hf-balance-pill ${pillToneClass}" title=${pressureLabel}>
+              ${
+                pressure.kind === "balanced"
+                  ? html`
+                      <span class="mv-cv-balance-prefix">${common.balanced}</span>
+                      <span>0\u00a0${common.m3h_unit}</span>
+                    `
+                  : html`
+                      <span class="mv-sr-only">${pressureLabel}: </span>
+                      <span>${pressure.deltaText}\u00a0${common.m3h_unit}</span>
+                    `
+              }
+            </div>
+
+            <div class="mv-cv-stage-side is-extract">
+              <span class="mv-cv-stage-stack">
+                <span class="mv-cv-stage-val-row">
+                  <span class="mv-cv-stage-val">${plan.totalExtract}</span>
+                  <span class="mv-cv-stage-unit">${common.m3h_unit}</span>
+                </span>
+                <span class="mv-cv-stage-label is-extract">${common.extract}</span>
+              </span>
+              <span class="mv-cv-stage-icon is-extract" aria-hidden="true">
+                <ha-icon icon="mdi:home-export-outline" aria-hidden="true"></ha-icon>
+              </span>
+            </div>
           </div>
 
           <div class="mv-cv-stage-house">
-            <span class="mv-hf-stage">
+            <div class="mv-hf-stage">
               ${renderHouseFlowSvg({
                 uid: svgUid,
                 variant: "cross_vent",
+                dark,
                 crossVent: true,
                 unbalanced,
-                supplyActive: flowRates.supplyRate > 0,
-                extractActive: flowRates.extractRate > 0,
+                supplyActive,
+                extractActive,
                 interiorActive: flowRates.interiorRate > 0,
+                supplyRatio,
+                extractRatio,
                 supplyWidth,
                 extractWidth,
                 paused: animPaused,
               })}
-              <span class="mv-hf-overlay">
-                <span class="mv-hf-val-row">
-                  <span class="mv-hf-val">${pressure.deltaText}</span>
-                  <span class="mv-hf-unit">${common.m3h_unit}</span>
-                </span>
-                <span class="mv-hf-dir" title=${pressureLabel}>${pressureLabel}</span>
-              </span>
-            </span>
+            </div>
           </div>
 
-          <div class="mv-cv-stage-side is-extract">
-            <span class="mv-cv-stage-label is-extract">
-              <ha-icon icon="mdi:home-export-outline" aria-hidden="true"></ha-icon>
-              <span>${common.extract}</span>
-            </span>
-            <span class="mv-cv-stage-val-row">
-              <span class="mv-cv-stage-val">${plan.totalExtract}</span>
-              <span class="mv-cv-stage-unit">${common.m3h_unit}</span>
-            </span>
-          </div>
+          ${renderPressureBalanceBar(pressureBar, supplyActive || extractActive)}
         </div>
 
         <div class="mv-cv-preview-chips">

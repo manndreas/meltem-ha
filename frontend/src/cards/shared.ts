@@ -697,3 +697,41 @@ export async function callHaService(
       : `Unable to call Home Assistant service ${cleanDomain}.${cleanService}`,
   );
 }
+
+function _parseCssRgb(raw: string): readonly [number, number, number] | null {
+  const s = raw.trim().toLowerCase();
+  const hex = /^#([0-9a-f]{3}|[0-9a-f]{6})$/.exec(s);
+  if (hex) {
+    const h = hex[1];
+    const full = h.length === 3 ? `${h[0]}${h[0]}${h[1]}${h[1]}${h[2]}${h[2]}` : h;
+    return [
+      Number.parseInt(full.slice(0, 2), 16),
+      Number.parseInt(full.slice(2, 4), 16),
+      Number.parseInt(full.slice(4, 6), 16),
+    ];
+  }
+  const rgb = /^rgba?\(\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)/.exec(s);
+  return rgb ? [Number(rgb[1]), Number(rgb[2]), Number(rgb[3])] : null;
+}
+
+/** Detect whether the host card is rendered in a dark Home Assistant theme. */
+export function detectDarkTheme(
+  host: Element | null | undefined,
+  hass?: HomeAssistant | null,
+): boolean {
+  if (typeof hass?.themes?.darkMode === "boolean") {
+    return hass.themes.darkMode;
+  }
+  const win = _resolveTargetWindow(host);
+  if (host && win && typeof win.getComputedStyle === "function") {
+    const st = win.getComputedStyle(host);
+    const bg =
+      st.getPropertyValue("--ha-card-background").trim() ||
+      st.getPropertyValue("--card-background-color").trim();
+    const rgb = bg ? _parseCssRgb(bg) : null;
+    if (rgb) {
+      return 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2] < 128;
+    }
+  }
+  return Boolean(win?.matchMedia?.("(prefers-color-scheme: dark)").matches);
+}

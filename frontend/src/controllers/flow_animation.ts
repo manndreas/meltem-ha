@@ -32,6 +32,8 @@ export interface FlowTrackOptions {
   readonly durationMs: number;
   /** Optional keyframe timing function (defaults to `"linear"`). */
   readonly easing?: string;
+  /** Optional initial phase delay in ms (negative offsets stagger multi-strand streamlines). */
+  readonly delayMs?: number;
 }
 
 export interface FlowAnimationControllerOptions {
@@ -50,11 +52,13 @@ export const FAN_SPIN_TRACK: FlowTrackOptions = {
 export function createDashFlowTrack(
   dashPeriod: number,
   durationMs: number = FLOW_BASE_DURATION_MS,
+  delayMs = 0,
 ): FlowTrackOptions {
   return {
     keyframes: [{ strokeDashoffset: dashPeriod }, { strokeDashoffset: 0 }],
     durationMs,
     easing: "linear",
+    delayMs,
   };
 }
 
@@ -141,11 +145,13 @@ export class FlowAnimationController implements ReactiveController {
       entry.currentRate = initialRate;
       return;
     }
-    const anim = el.animate(entry.track.keyframes, {
+    const timing: KeyframeAnimationOptions = {
       duration: entry.track.durationMs,
       iterations: Number.POSITIVE_INFINITY,
       easing: entry.track.easing ?? "linear",
-    });
+      ...(entry.track.delayMs ? { delay: entry.track.delayMs } : {}),
+    };
+    const anim = el.animate(entry.track.keyframes, timing);
     _applyPlaybackRate(anim, initialRate);
     // Suppress unhandled AbortError rejections from strict DOM test shims on cancel().
     anim.finished?.catch?.(() => {});
