@@ -22,6 +22,7 @@ import { html, nothing, type PropertyValues, type TemplateResult } from "lit";
 
 import "../../components/airflow_slider.ts";
 import "../../components/tooltip.ts";
+import { CardWidthController } from "../../controllers/card_width.ts";
 import { DeviceConfigUnitSyncController } from "../../controllers/device_config_unit_sync.ts";
 import { EscapeController } from "../../controllers/escape.ts";
 import { OutsidePointerController } from "../../controllers/outside_pointer.ts";
@@ -219,6 +220,7 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
     _copyDone: { state: true },
     _copyTotal: { state: true },
     _actionError: { state: true },
+    _cardWidth: { state: true },
   };
 
   private readonly _uid = `us${++_cardInstanceCounter}`;
@@ -252,6 +254,7 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
   declare private _copyDone: number;
   declare private _copyTotal: number;
   declare private _actionError: string | null;
+  declare private _cardWidth: number;
 
   constructor() {
     super({
@@ -274,6 +277,13 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
     this._copyDone = 0;
     this._copyTotal = 0;
     this._actionError = null;
+    this._cardWidth = 0;
+    new CardWidthController(this, (width) => {
+      const snapped = Math.max(0, Math.floor(width / 16) * 16);
+      if (snapped !== this._cardWidth) {
+        this._cardWidth = snapped;
+      }
+    });
     this._escape = new EscapeController(this);
     this._outsidePointer = new OutsidePointerController(this);
     this._popoutPosition = new PopoutPositionController(this);
@@ -525,7 +535,7 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
         return Boolean(anchor && path.includes(anchor));
       },
     );
-    this._popoutPosition.sync(this._copyOpen, () => [
+    this._popoutPosition.sync(this._copyOpen && this._config.hide_toolbar_actions !== true, () => [
       {
         panel: this.shadowRoot?.querySelector<HTMLElement>(".us-copy-panel"),
         preferredPlacement: "below",
@@ -559,6 +569,7 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
       show_profile_badge: cleanOptionalBoolean(raw.show_profile_badge),
       default_expand_curves: cleanOptionalBoolean(raw.default_expand_curves),
       sync_selected_unit: cleanOptionalBoolean(raw.sync_selected_unit),
+      hide_toolbar_actions: cleanOptionalBoolean(raw.hide_toolbar_actions),
       active_section: parseUnitSettingsSection(raw.active_section),
       language: cleanConfigString(raw.language),
     };
@@ -1150,6 +1161,36 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
     }
   }
 
+  /** Trigger a manual settings refresh from an enclosing Settings workspace menu. */
+  public triggerRefresh(): void {
+    const data = this._widget.data;
+    if (
+      !data?.found ||
+      !data.can_manage ||
+      !this._isEffectiveAvailable(data) ||
+      this._refreshing ||
+      this._saving
+    ) {
+      return;
+    }
+    void this._refreshSettings();
+  }
+
+  /** Toggle the copy-to-other-units drawer from an enclosing Settings workspace menu. */
+  public toggleCopyPanel(): void {
+    const data = this._widget.data;
+    if (
+      !data?.found ||
+      !data.can_manage ||
+      data.copy_targets.length === 0 ||
+      !this._isEffectiveAvailable(data) ||
+      this._copying
+    ) {
+      return;
+    }
+    this._toggleCopyPanel(data);
+  }
+
   private async _refreshSettings(): Promise<void> {
     const hass = this._widget.hass;
     const data = this._widget.data;
@@ -1390,6 +1431,7 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
       startingProgram: this._startingProgram,
       expandedSections: this._expandedSections,
       effectiveAvailable,
+      curveWidth: this._cardWidth > 0 ? Math.max(240, Math.min(740, this._cardWidth - 36)) : 280,
       t: (key, vars) => this._t(key, vars),
       common: (key) => this._common(key),
       fieldLabel: (key) => this._fieldLabel(key),
@@ -1507,102 +1549,123 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
     singleSectionMode: boolean,
   ): TemplateResult | typeof nothing {
     const allOpen = sections.length > 0 && sections.every((id) => this._expandedSections.has(id));
-    const showSync = data.device_settings_total_count > 0;
+    const isUnsynced =
+      data.device_settings_total_count > 0 &&
+      data.device_settings_synced_count < data.device_settings_total_count;
+    const syncTone = this._refreshing ? "is-info" : isUnsynced ? "is-warn" : "";
+    const syncIcon = this._refreshing ? "mdi:progress-clock" : "mdi:alert-outline";
     const syncText = this._refreshing
       ? this._t("refreshing")
-      : showSync
-        ? this._t(
-            data.device_settings_synced_count < data.device_settings_total_count
-              ? "sync_status_pending"
-              : "sync_status_synced",
-            {
-              synced: data.device_settings_synced_count,
-              total: data.device_settings_total_count,
-            },
-          )
+      : isUnsynced
+        ? this._t("sync_status_pending", {
+            synced: data.device_settings_synced_count,
+            total: data.device_settings_total_count,
+          })
         : "";
+    const hideActions = this._config.hide_toolbar_actions === true;
     const showToggleAll = !singleSectionMode && sections.length > 0;
-    const showRefresh = data.can_manage;
-    const showCopy = data.can_manage && data.copy_targets.length > 0;
+    const showRefresh = data.can_manage && !hideActions;
+    const showCopy = data.can_manage && data.copy_targets.length > 0 && !hideActions;
+    const showInlineCopyPanel =
+      hideActions && data.can_manage && data.copy_targets.length > 0 && this._copyOpen;
     const effectiveAvailable = this._isEffectiveAvailable(data);
-    if (!syncText && !showToggleAll && !showRefresh && !showCopy) return nothing;
+    if (!syncText && !showToggleAll && !showRefresh && !showCopy && !showInlineCopyPanel) {
+      return nothing;
+    }
+
+    const copyPanel = renderUnitSettingsCopyPanel({
+      panelId: `${this._uid}-copy-panel`,
+      data,
+      copyOpen: this._copyOpen,
+      copying: this._copying,
+      copyTargets: this._copyTargets,
+      copyGroupIds: this._copyGroupIds,
+      copyDone: this._copyDone,
+      copyTotal: this._copyTotal,
+      effectiveAvailable,
+      t: (key, vars) => this._t(key, vars),
+      common: (key) => this._common(key),
+      onClose: () => this._closeCopyPanel(!hideActions),
+      onToggleSelectAll: () => this._toggleSelectAllCopyTargets(data),
+      onToggleTarget: (key) => this._toggleCopyTarget(key),
+      onToggleGroup: (groupId) => this._toggleCopyGroup(groupId),
+      onCancelCopy: () => this._cancelCopy(),
+      onRunCopy: () => void this._runSequentialCopy(),
+    });
 
     return html`
       <div class="us-toolbar">
-        ${syncText ? html`<span class="us-sync-status">${syncText}</span>` : nothing}
-        <span class="us-toolbar-actions">
-          ${
-            showToggleAll
-              ? html`
-                  <button
-                    type="button"
-                    class="mv-chip us-toolbar-btn"
-                    data-action="toggle-all"
-                    aria-expanded=${allOpen ? "true" : "false"}
-                    @click=${() => this._toggleAllSections(sections)}
-                  >
-                    ${this._t(allOpen ? "collapse_all" : "expand_all")}
-                  </button>
-                `
+        ${
+          syncText
+            ? html`<span class="mv-chip is-compact ${syncTone} us-sync-status">
+                <ha-icon icon=${syncIcon} aria-hidden="true"></ha-icon>
+                <span>${syncText}</span>
+              </span>`
+            : nothing
+        }
+        ${
+          showToggleAll || showRefresh || showCopy
+            ? html`
+                <span class="us-toolbar-actions">
+                  ${
+                    showToggleAll
+                      ? html`
+                          <button
+                            type="button"
+                            class="mv-chip us-toolbar-btn"
+                            data-action="toggle-all"
+                            aria-expanded=${allOpen ? "true" : "false"}
+                            @click=${() => this._toggleAllSections(sections)}
+                          >
+                            ${this._t(allOpen ? "collapse_all" : "expand_all")}
+                          </button>
+                        `
+                      : nothing
+                  }
+                  ${
+                    showRefresh
+                      ? html`
+                          <button
+                            type="button"
+                            class="mv-chip us-toolbar-btn"
+                            data-action="refresh"
+                            aria-busy=${this._refreshing ? "true" : nothing}
+                            ?disabled=${!effectiveAvailable || this._refreshing || this._saving}
+                            @click=${() => void this._refreshSettings()}
+                          >
+                            <ha-icon icon="mdi:refresh" aria-hidden="true"></ha-icon>
+                            <span>${this._t("refresh_btn")}</span>
+                          </button>
+                        `
+                      : nothing
+                  }
+                  ${
+                    showCopy
+                      ? html`
+                          <span class="us-copy-anchor" data-menu="copy">
+                            <button
+                              type="button"
+                              class="mv-chip us-toolbar-btn ${this._copyOpen ? "is-active" : ""}"
+                              data-action="copy"
+                              aria-expanded=${this._copyOpen ? "true" : "false"}
+                              aria-controls=${this._copyOpen ? `${this._uid}-copy-panel` : nothing}
+                              ?disabled=${!effectiveAvailable || this._copying}
+                              @click=${() => this._toggleCopyPanel(data)}
+                            >
+                              <ha-icon icon="mdi:content-copy" aria-hidden="true"></ha-icon>
+                              <span>${this._t("copy_btn")}</span>
+                            </button>
+                            ${copyPanel}
+                          </span>
+                        `
+                      : nothing
+                  }
+                </span>
+              `
+            : showInlineCopyPanel
+              ? html`<span class="us-copy-anchor is-inline" data-menu="copy">${copyPanel}</span>`
               : nothing
-          }
-          ${
-            showRefresh
-              ? html`
-                  <button
-                    type="button"
-                    class="mv-chip us-toolbar-btn"
-                    data-action="refresh"
-                    aria-busy=${this._refreshing ? "true" : nothing}
-                    ?disabled=${!effectiveAvailable || this._refreshing || this._saving}
-                    @click=${() => void this._refreshSettings()}
-                  >
-                    <ha-icon icon="mdi:refresh" aria-hidden="true"></ha-icon>
-                    <span>${this._t("refresh_btn")}</span>
-                  </button>
-                `
-              : nothing
-          }
-          ${
-            showCopy
-              ? html`
-                  <span class="us-copy-anchor" data-menu="copy">
-                    <button
-                      type="button"
-                      class="mv-chip us-toolbar-btn ${this._copyOpen ? "is-active" : ""}"
-                      data-action="copy"
-                      aria-expanded=${this._copyOpen ? "true" : "false"}
-                      aria-controls=${this._copyOpen ? `${this._uid}-copy-panel` : nothing}
-                      ?disabled=${!effectiveAvailable || this._copying}
-                      @click=${() => this._toggleCopyPanel(data)}
-                    >
-                      <ha-icon icon="mdi:content-copy" aria-hidden="true"></ha-icon>
-                      <span>${this._t("copy_btn")}</span>
-                    </button>
-                    ${renderUnitSettingsCopyPanel({
-                      panelId: `${this._uid}-copy-panel`,
-                      data,
-                      copyOpen: this._copyOpen,
-                      copying: this._copying,
-                      copyTargets: this._copyTargets,
-                      copyGroupIds: this._copyGroupIds,
-                      copyDone: this._copyDone,
-                      copyTotal: this._copyTotal,
-                      effectiveAvailable,
-                      t: (key, vars) => this._t(key, vars),
-                      common: (key) => this._common(key),
-                      onClose: () => this._closeCopyPanel(true),
-                      onToggleSelectAll: () => this._toggleSelectAllCopyTargets(data),
-                      onToggleTarget: (key) => this._toggleCopyTarget(key),
-                      onToggleGroup: (groupId) => this._toggleCopyGroup(groupId),
-                      onCancelCopy: () => this._cancelCopy(),
-                      onRunCopy: () => void this._runSequentialCopy(),
-                    })}
-                  </span>
-                `
-              : nothing
-          }
-        </span>
+        }
       </div>
     `;
   }

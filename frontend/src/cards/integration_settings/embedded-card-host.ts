@@ -68,6 +68,10 @@ export class MvEmbeddedCardHost extends LitElement {
   private _appliedConfig: Readonly<Record<string, unknown>> | null = null;
   private _mountGen = 0;
 
+  get mountedElement(): LovelaceCardElement | null {
+    return this._mountedEl;
+  }
+
   override disconnectedCallback(): void {
     this._mountGen += 1;
     super.disconnectedCallback();

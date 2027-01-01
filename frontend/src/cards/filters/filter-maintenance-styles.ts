@@ -74,7 +74,7 @@ export const FILTER_MAINTENANCE_CARD_STYLES = css`
     background: transparent;
     color: var(--primary-text-color);
     font-family: inherit;
-    font-size: var(--mv-font-s);
+    font-size: var(--mv-font-m);
     font-weight: 600;
     line-height: 1.25;
     cursor: pointer;
@@ -96,7 +96,7 @@ export const FILTER_MAINTENANCE_CARD_STYLES = css`
     min-width: 0;
     max-width: 100%;
     min-height: 24px;
-    font-size: var(--mv-font-s);
+    font-size: var(--mv-font-m);
     font-weight: 600;
     line-height: 1.25;
     color: var(--primary-text-color);
@@ -164,7 +164,7 @@ export const FILTER_MAINTENANCE_CARD_STYLES = css`
   }
 
   .fm-status-primary {
-    font-size: var(--mv-font-s);
+    font-size: var(--mv-font-m);
     font-weight: 600;
     line-height: 1.25;
     color: var(--primary-text-color);
@@ -172,13 +172,13 @@ export const FILTER_MAINTENANCE_CARD_STYLES = css`
   }
 
   .fm-status-sep {
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     color: var(--mv-subtle-muted);
     user-select: none;
   }
 
   .fm-status-secondary {
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     font-weight: 400;
     line-height: 1.25;
     color: var(--mv-subtle-muted);
@@ -228,7 +228,7 @@ export const FILTER_MAINTENANCE_CARD_STYLES = css`
     justify-content: space-between;
     gap: 4px 10px;
     min-height: 28px;
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     line-height: 1.25;
     color: var(--mv-subtle-muted);
     font-variant-numeric: tabular-nums;
@@ -250,7 +250,7 @@ export const FILTER_MAINTENANCE_CARD_STYLES = css`
   }
 
   .fm-profile-tag {
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     font-weight: 600;
     color: var(--mv-subtle-muted);
   }
@@ -276,7 +276,7 @@ export const FILTER_MAINTENANCE_CARD_STYLES = css`
     background: transparent;
     color: var(--mv-subtle-muted);
     font-family: inherit;
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     font-weight: inherit;
     line-height: 1.25;
     font-variant-numeric: tabular-nums;
@@ -326,7 +326,7 @@ export const FILTER_MAINTENANCE_CARD_STYLES = css`
     background: transparent;
     color: var(--mv-subtle-muted);
     font-family: inherit;
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     font-weight: 600;
     line-height: 1.2;
     font-variant-numeric: tabular-nums;
@@ -375,12 +375,12 @@ export const FILTER_MAINTENANCE_CARD_STYLES = css`
     padding: 8px 10px;
     border-radius: var(--mv-radius-s);
     background: var(--mv-surface-tonal);
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     line-height: var(--mv-lh-normal);
   }
 
   .fm-history-heading {
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     font-weight: 600;
     line-height: var(--mv-lh-tight);
     color: var(--primary-text-color);
@@ -430,7 +430,7 @@ export const FILTER_MAINTENANCE_CARD_STYLES = css`
     border-inline-start: 3px solid var(--mv-supply-accent);
     background: var(--mv-tint-info);
     color: var(--primary-text-color);
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     line-height: var(--mv-lh-tight);
   }
 
@@ -459,7 +459,7 @@ export const FILTER_MAINTENANCE_CARD_STYLES = css`
   }
 
   .fm-check-strip-label {
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     font-weight: 600;
     line-height: var(--mv-lh-tight);
     color: var(--primary-text-color);
@@ -469,7 +469,7 @@ export const FILTER_MAINTENANCE_CARD_STYLES = css`
   .fm-ack-btn {
     min-height: 28px;
     padding: 4px 11px;
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     background: var(--mv-surface-card);
     box-shadow: inset 0 0 0 1px var(--mv-supply-accent);
     flex-shrink: 0;
@@ -486,7 +486,7 @@ export const FILTER_MAINTENANCE_CARD_STYLES = css`
     align-items: flex-start;
     gap: 6px;
     padding: 2px 0;
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     line-height: var(--mv-lh-normal);
     color: var(--mv-subtle-muted);
   }
@@ -540,7 +540,7 @@ export const FILTER_MAINTENANCE_CARD_STYLES = css`
     margin-inline: -6px;
     border-radius: var(--mv-radius-s);
     color: var(--primary-text-color);
-    font-size: var(--mv-font-s);
+    font-size: var(--mv-font-m);
     font-weight: 600;
     line-height: var(--mv-lh-tight);
     cursor: pointer;
@@ -633,7 +633,7 @@ export const FILTER_MAINTENANCE_CARD_STYLES = css`
     margin-inline: auto -6px;
     border-radius: var(--mv-radius-s);
     color: var(--mv-primary-ink);
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     font-weight: 600;
     line-height: 1.25;
     text-decoration: none;
@@ -675,7 +675,7 @@ export const FILTER_MAINTENANCE_CARD_STYLES = css`
     padding: 0;
     border-radius: 0;
     background: transparent;
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     line-height: var(--mv-lh-tight);
   }
 
@@ -698,7 +698,7 @@ export const FILTER_MAINTENANCE_CARD_STYLES = css`
   }
 
   .fm-guide-subheading {
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     font-weight: 700;
     line-height: var(--mv-lh-tight);
     color: var(--primary-text-color);
@@ -710,7 +710,7 @@ export const FILTER_MAINTENANCE_CARD_STYLES = css`
     display: flex;
     flex-direction: column;
     gap: 3px;
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     line-height: var(--mv-lh-normal);
     color: var(--mv-subtle-muted);
   }
@@ -732,7 +732,7 @@ export const FILTER_MAINTENANCE_CARD_STYLES = css`
     padding: 9px 0;
     border-radius: 0;
     background: transparent;
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     line-height: var(--mv-lh-normal);
   }
 
@@ -767,7 +767,7 @@ export const FILTER_MAINTENANCE_CARD_STYLES = css`
     background: var(--mv-surface-recessed);
     color: var(--primary-text-color);
     font-family: var(--code-font-family, ui-monospace, SFMono-Regular, Menlo, monospace);
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     font-weight: 600;
     line-height: 1.25;
     font-variant-numeric: tabular-nums;
@@ -820,7 +820,7 @@ export const FILTER_MAINTENANCE_CARD_STYLES = css`
     border-radius: var(--mv-radius-pill);
     background: var(--mv-surface-tonal);
     color: var(--mv-subtle-muted);
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     font-weight: 600;
   }
 
@@ -858,7 +858,7 @@ export const FILTER_MAINTENANCE_CARD_STYLES = css`
     border-radius: var(--mv-radius-pill);
     background: var(--mv-surface-tonal);
     color: var(--primary-text-color);
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     font-weight: 500;
     white-space: nowrap;
   }

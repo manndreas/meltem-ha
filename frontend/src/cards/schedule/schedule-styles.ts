@@ -34,7 +34,7 @@ export const SCHEDULE_STYLES = css`
 
   .sc-subtitle {
     margin: -4px 0 0;
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-m);
     line-height: var(--mv-lh-normal);
     color: var(--mv-subtle-muted);
     font-variant-numeric: tabular-nums;
@@ -49,7 +49,7 @@ export const SCHEDULE_STYLES = css`
   }
 
   .sc-master-label {
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-m);
     font-weight: 600;
     color: var(--primary-text-color, #212121);
     white-space: nowrap;
@@ -76,7 +76,7 @@ export const SCHEDULE_STYLES = css`
 
   .sc-readonly-note {
     margin: 0;
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-m);
     line-height: var(--mv-lh-normal);
     color: var(--mv-subtle-muted);
     overflow-wrap: anywhere;
@@ -98,7 +98,7 @@ export const SCHEDULE_STYLES = css`
     align-items: center;
     gap: 8px;
     padding-inline: 8px;
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     line-height: 1.2;
     color: var(--mv-subtle-muted);
     font-variant-numeric: tabular-nums;
@@ -162,7 +162,7 @@ export const SCHEDULE_STYLES = css`
     align-items: center;
     gap: 5px;
     min-width: 0;
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     font-weight: 700;
     line-height: 1.2;
   }
@@ -198,7 +198,7 @@ export const SCHEDULE_STYLES = css`
     min-width: 3px;
     padding-inline: 2px;
     border-right: 1px solid var(--mv-surface-card);
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     font-weight: 700;
     line-height: 1;
     font-variant-numeric: tabular-nums;
@@ -275,7 +275,7 @@ export const SCHEDULE_STYLES = css`
     align-items: center;
     justify-content: flex-end;
     gap: 2px;
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     font-weight: 600;
     color: var(--mv-subtle-muted);
     font-variant-numeric: tabular-nums;
@@ -303,7 +303,7 @@ export const SCHEDULE_STYLES = css`
     align-items: center;
     gap: 4px 12px;
     padding: 4px 8px 0;
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     color: var(--mv-subtle-muted);
   }
 
@@ -352,14 +352,14 @@ export const SCHEDULE_STYLES = css`
 
   .sc-detail-heading {
     margin: 0;
-    font-size: var(--mv-font-m);
+    font-size: var(--mv-font-l);
     font-weight: 700;
     line-height: var(--mv-lh-tight);
     color: var(--primary-text-color, #212121);
   }
 
   .sc-detail-count {
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     color: var(--mv-subtle-muted);
     font-variant-numeric: tabular-nums;
   }
@@ -375,7 +375,7 @@ export const SCHEDULE_STYLES = css`
     display: flex;
     align-items: flex-start;
     gap: 6px;
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     line-height: var(--mv-lh-normal);
     color: var(--mv-subtle-muted);
     overflow-wrap: anywhere;
@@ -417,7 +417,7 @@ export const SCHEDULE_STYLES = css`
   }
 
   .sc-point-time {
-    font-size: var(--mv-font-m);
+    font-size: var(--mv-font-l);
     font-weight: 700;
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
@@ -425,7 +425,7 @@ export const SCHEDULE_STYLES = css`
   }
 
   .sc-point-mode {
-    font-size: var(--mv-font-s);
+    font-size: var(--mv-font-m);
     font-weight: 500;
     color: var(--primary-text-color, #212121);
     overflow-wrap: anywhere;
@@ -487,7 +487,7 @@ export const SCHEDULE_STYLES = css`
     flex: 1 1 auto;
     min-width: 0;
     margin: 0;
-    font-size: var(--mv-font-m);
+    font-size: var(--mv-font-l);
     font-weight: 700;
     line-height: var(--mv-lh-tight);
     color: var(--primary-text-color, #212121);
@@ -524,7 +524,7 @@ export const SCHEDULE_STYLES = css`
 
   .sc-field-label {
     padding: 0;
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-m);
     font-weight: 600;
     color: var(--mv-subtle-muted);
   }
@@ -559,7 +559,7 @@ export const SCHEDULE_STYLES = css`
     background: var(--mv-surface-card);
     color: var(--primary-text-color, #212121);
     font-family: inherit;
-    font-size: var(--mv-font-m);
+    font-size: var(--mv-font-l);
     font-weight: 600;
     font-variant-numeric: tabular-nums;
     transition: border-color var(--mv-dur-normal) var(--mv-ease-standard);
@@ -581,7 +581,7 @@ export const SCHEDULE_STYLES = css`
   }
 
   .sc-slider-val {
-    font-size: var(--mv-font-s);
+    font-size: var(--mv-font-m);
     font-weight: 700;
     font-variant-numeric: tabular-nums;
     color: var(--primary-text-color, #212121);
@@ -610,7 +610,7 @@ export const SCHEDULE_STYLES = css`
     padding: 8px 10px;
     border-radius: var(--mv-radius-s);
     background: var(--mv-surface-card);
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     font-weight: 600;
     font-variant-numeric: tabular-nums;
   }

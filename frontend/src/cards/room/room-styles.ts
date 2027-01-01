@@ -118,7 +118,7 @@ export const ROOM_CARD_STYLES = css`
 
   .mv-room-profile {
     display: block;
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     font-weight: 500;
     line-height: 1.25;
     color: var(--mv-subtle-muted);
@@ -159,7 +159,7 @@ export const ROOM_CARD_STYLES = css`
     padding-inline: 12px 10px;
     justify-content: space-between;
     gap: 6px;
-    font-size: var(--mv-font-s);
+    font-size: var(--mv-font-m);
   }
 
   .mv-mode-trigger.is-open {
@@ -179,7 +179,7 @@ export const ROOM_CARD_STYLES = css`
   }
 
   .mv-mode-trigger-meta {
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     font-weight: 500;
     color: var(--mv-subtle-muted);
     font-variant-numeric: tabular-nums;
@@ -228,12 +228,12 @@ export const ROOM_CARD_STYLES = css`
   }
 
   .mv-mode-menu {
-    min-width: min(236px, 100%);
+    min-width: max(248px, 100%);
   }
 
   .mv-room-menu-heading {
     padding: 5px 10px 3px;
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     font-weight: 700;
     line-height: 1.2;
     letter-spacing: 0.04em;
@@ -279,7 +279,7 @@ export const ROOM_CARD_STYLES = css`
   .mv-room-menu-footer-link {
     justify-content: space-between;
     color: var(--mv-primary-ink);
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     font-weight: 600;
     text-decoration: none;
     --mdc-icon-size: 16px;
@@ -331,7 +331,7 @@ export const ROOM_CARD_STYLES = css`
   }
 
   .mv-hero-label {
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     font-weight: 600;
     line-height: 1.25;
     color: var(--mv-subtle-muted);
@@ -366,12 +366,12 @@ export const ROOM_CARD_STYLES = css`
   }
 
   .mv-hero-value.is-muted {
-    font-size: var(--mv-font-l);
+    font-size: var(--mv-font-xl);
     color: var(--mv-subtle-muted);
   }
 
   .mv-hero-unit {
-    font-size: var(--mv-font-s);
+    font-size: var(--mv-font-m);
     font-weight: 600;
     line-height: 1.15;
     color: var(--mv-subtle-muted);
@@ -558,7 +558,7 @@ export const ROOM_CARD_STYLES = css`
     align-items: center;
     gap: 6px;
     height: 30px;
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     font-weight: 600;
     line-height: 1.2;
     color: var(--primary-text-color, #212121);
@@ -593,7 +593,7 @@ export const ROOM_CARD_STYLES = css`
     display: flex;
     align-items: center;
     gap: 6px;
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     font-weight: 500;
     line-height: 1.3;
     color: var(--mv-subtle-muted);
@@ -715,7 +715,7 @@ export const ROOM_CARD_STYLES = css`
     background: transparent;
     color: var(--primary-text-color, #212121);
     font-family: inherit;
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     line-height: 1.2;
     --mdc-icon-size: 14px;
     transition: background-color var(--mv-dur-normal) var(--mv-ease-standard);
@@ -907,7 +907,7 @@ export const ROOM_CARD_STYLES = css`
   }
 
   .mv-tile-name {
-    font-size: var(--mv-font-m);
+    font-size: var(--mv-font-l);
     font-weight: 600;
     line-height: 1.25;
     color: var(--primary-text-color, #212121);
@@ -929,7 +929,7 @@ export const ROOM_CARD_STYLES = css`
     display: inline-flex;
     align-items: baseline;
     gap: 3px;
-    font-size: var(--mv-font-s);
+    font-size: var(--mv-font-m);
     font-weight: 700;
     line-height: 1.2;
     color: var(--primary-text-color, #212121);
@@ -955,7 +955,7 @@ export const ROOM_CARD_STYLES = css`
   }
 
   .mv-tile-unit {
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     font-weight: 600;
     color: var(--mv-subtle-muted);
   }
@@ -1052,7 +1052,7 @@ export const ROOM_CARD_STYLES = css`
   }
 
   .mv-tile-alert-count {
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     font-weight: 700;
     line-height: 1;
     color: var(--primary-text-color, #212121);

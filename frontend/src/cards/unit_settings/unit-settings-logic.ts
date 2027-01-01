@@ -54,6 +54,7 @@ export interface UnitSettingsCardConfig {
   readonly show_profile_badge?: boolean;
   readonly default_expand_curves?: boolean;
   readonly sync_selected_unit?: boolean;
+  readonly hide_toolbar_actions?: boolean;
   readonly active_section?: UnitSettingsSectionId;
   readonly language?: string;
 }
@@ -124,11 +125,11 @@ interface RangePairSpec {
 }
 
 const _CURVE_W = 300;
+const _CURVE_MIN_W = 240;
 const _CURVE_H = 132;
-const _CURVE_PAD_LEFT = 50;
-const _CURVE_PAD_RIGHT = 52;
-const _CURVE_PAD_TOP = 15;
-const _CURVE_PAD_BOTTOM = 26;
+const _CURVE_PAD_X = 52;
+const _CURVE_PAD_TOP = 16;
+const _CURVE_PAD_BOTTOM = 28;
 const _MIN_RAMP_PX = 10;
 
 const _VOC_ENABLED_KEY = "two_sensor_voc_enabled";
@@ -825,10 +826,21 @@ export function buildControlCurveGeometry(
   minPct: number | null,
   maxPct: number | null,
   liveValue: number | null,
+  viewWidth = _CURVE_W,
+  viewHeight = _CURVE_H,
 ): CurveSvgGeometry {
   const spec = ownGet(_CURVE_SPECS, kind) ?? _CURVE_SPECS.humidity;
-  const plotW = _CURVE_W - _CURVE_PAD_LEFT - _CURVE_PAD_RIGHT;
-  const plotH = _CURVE_H - _CURVE_PAD_TOP - _CURVE_PAD_BOTTOM;
+  const width = Math.max(
+    _CURVE_MIN_W,
+    Math.round(Number.isFinite(viewWidth) ? viewWidth : _CURVE_W),
+  );
+  const height = Math.max(
+    _CURVE_H,
+    Math.round(Number.isFinite(viewHeight) ? viewHeight : _CURVE_H),
+  );
+  const padX = width < 300 ? 44 : _CURVE_PAD_X;
+  const plotW = width - padX - padX;
+  const plotH = height - _CURVE_PAD_TOP - _CURVE_PAD_BOTTOM;
   const domainSpan = spec.xDomainMax - spec.xDomainMin;
 
   const start = _finiteOrNull(startPoint) ?? spec.defaultStart;
@@ -836,23 +848,22 @@ export function buildControlCurveGeometry(
   const hi = _clamp(_finiteOrNull(maxPct) ?? 80, lo, 100);
 
   const xOf = (v: number): number =>
-    _CURVE_PAD_LEFT +
-    ((_clamp(v, spec.xDomainMin, spec.xDomainMax) - spec.xDomainMin) / domainSpan) * plotW;
+    padX + ((_clamp(v, spec.xDomainMin, spec.xDomainMax) - spec.xDomainMin) / domainSpan) * plotW;
   const yOf = (pct: number): number => _CURVE_PAD_TOP + (1 - _clamp(pct, 0, 100) / 100) * plotH;
 
   const clampedRampEndVal = Math.max(
     start,
     Math.min(spec.xDomainMax - spec.rampMargin, start + spec.rampWidth),
   );
-  const x0 = _CURVE_PAD_LEFT;
+  const x0 = padX;
   const x1 = xOf(start);
-  const x3 = _CURVE_W - _CURVE_PAD_RIGHT;
+  const x3 = width - padX;
   const xRampIdeal = xOf(clampedRampEndVal);
   const x2 = Math.min(x3, Math.max(x1 + _MIN_RAMP_PX, xRampIdeal));
   const rampEndVal =
     x2 === xRampIdeal
       ? clampedRampEndVal
-      : Math.max(start, spec.xDomainMin + ((x2 - _CURVE_PAD_LEFT) / plotW) * domainSpan);
+      : Math.max(start, spec.xDomainMin + ((x2 - padX) / plotW) * domainSpan);
 
   const yMin = yOf(lo);
   const yMax = yOf(hi);
@@ -881,10 +892,10 @@ export function buildControlCurveGeometry(
   }
 
   return {
-    width: _CURVE_W,
-    height: _CURVE_H,
-    padLeft: _CURVE_PAD_LEFT,
-    padRight: _CURVE_PAD_RIGHT,
+    width,
+    height,
+    padLeft: padX,
+    padRight: padX,
     padTop: _CURVE_PAD_TOP,
     padBottom: _CURVE_PAD_BOTTOM,
     xDomainMin: spec.xDomainMin,

@@ -761,15 +761,24 @@ describe("integration-settings-workspace", () => {
     );
     expect(container.querySelectorAll(".ig-ws-status-dot.tone-error").length).toBe(3);
 
-    // Room detail pane with open-room button, mobile nav selects, and schedule subpage
+    // Room detail pane with overflow actions menu, mobile nav selects, and schedule subpage
     const onSelectNode = vi.fn();
     const onSelectRoomSubpage = vi.fn();
+    const onToggleRoomMenu = vi.fn();
+    const onCloseRoomMenu = vi.fn();
+    const onRefreshUnit = vi.fn();
+    const onCopyUnit = vi.fn();
     const ctxRoom = makeWorkspaceCtx({
       activeNode: "room:living",
       roomSubpage: "keypad",
+      roomMenuOpen: true,
       roomNavigationEnabled: true,
       onSelectNode,
       onSelectRoomSubpage,
+      onToggleRoomMenu,
+      onCloseRoomMenu,
+      onRefreshUnit,
+      onCopyUnit,
     });
     render(renderSettingsWorkspace(ctxRoom), container);
 
@@ -784,14 +793,28 @@ describe("integration-settings-workspace", () => {
     mobileSub.dispatchEvent(new Event("change"));
     expect(onSelectRoomSubpage).toHaveBeenCalledWith("schedule");
 
-    // Click open device link & open room button -> both dispatch location-changed
+    // Click overflow menu trigger and all 4 menu actions (refresh, copy, device page, open room)
+    container.querySelector<HTMLButtonElement>(".ig-ws-room-menu-btn")!.click();
+    expect(onToggleRoomMenu).toHaveBeenCalledTimes(1);
+
+    const menuItems = Array.from(
+      container.querySelectorAll<HTMLElement>(".ig-ws-room-menu .mv-menu-item"),
+    );
+    expect(menuItems).toHaveLength(4);
+    menuItems[0].click();
+    expect(onRefreshUnit).toHaveBeenCalledTimes(1);
+
+    menuItems[1].click();
+    expect(onCopyUnit).toHaveBeenCalledTimes(1);
+
     const navEvents = captureEvents(window, "location-changed");
-    const openDeviceLink = container.querySelector<HTMLAnchorElement>(".ig-ws-open-device-btn")!;
+    const openDeviceLink = menuItems[2] as HTMLAnchorElement;
     expect(openDeviceLink.getAttribute("href")).toBe("/config/devices/device/dev_living");
     openDeviceLink.click();
     expect(window.location.pathname).toBe("/config/devices/device/dev_living");
-    container.querySelector<HTMLButtonElement>(".ig-ws-open-room-btn")!.click();
+    menuItems[3].click();
     expect(navEvents.events.length).toBeGreaterThanOrEqual(2);
+    expect(onCloseRoomMenu).toHaveBeenCalledTimes(4);
 
     // Render room detail pane for schedule subpage with entryId = null and room without floor/profile/device_url
     render(
@@ -820,8 +843,7 @@ describe("integration-settings-workspace", () => {
       ),
       container,
     );
-    expect(container.querySelector(".ig-ws-open-device-btn")).toBeNull();
-    expect(container.querySelector(".ig-ws-open-room-btn")).toBeNull();
+    expect(container.querySelector(".ig-ws-room-menu-btn")).toBeNull();
     expect(container.querySelector("mv-embedded-card-host")).not.toBeNull();
   });
 });

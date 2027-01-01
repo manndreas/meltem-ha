@@ -13,6 +13,7 @@
 
 import { html, nothing, type TemplateResult } from "lit";
 
+import { OutsidePointerController } from "../../controllers/outside_pointer.ts";
 import { WidgetDataController } from "../../controllers/widget_data.ts";
 import { extractHaErrorMessage } from "../../errors.ts";
 import { COMMON_UI_I18N, type CommonUiI18nKey } from "../../generated/i18n/common.ts";
@@ -34,6 +35,7 @@ import {
   MV_CARD_CHROME_STYLES,
   MV_CHIP_STYLES,
   MV_DISCLOSURE_STYLES,
+  MV_MENU_STYLES,
   MV_TOKENS,
 } from "../../styles/tokens.ts";
 import { showToast } from "../../toast.ts";
@@ -60,6 +62,7 @@ import {
 } from "../chrome.ts";
 import { cardMeta } from "../meta.ts";
 import { resolveCardLang, tCard } from "../shared.ts";
+import type { MvEmbeddedCardHost } from "./embedded-card-host.ts";
 import {
   buildSettingsPatch,
   computeDraftChanges,
@@ -146,6 +149,7 @@ export class MeltemIntegrationSettingsCard extends MeltemWidgetCard<
     MV_BUTTON_STYLES,
     MV_CHIP_STYLES,
     MV_DISCLOSURE_STYLES,
+    MV_MENU_STYLES,
     MV_SWITCH_STYLES,
     INTEGRATION_SETTINGS_STYLES,
   ];
@@ -158,11 +162,13 @@ export class MeltemIntegrationSettingsCard extends MeltemWidgetCard<
     _reloadRecommended: { state: true },
     _activeNode: { state: true },
     _roomSubpage: { state: true },
+    _roomMenuOpen: { state: true },
     _devicesExpanded: { state: true },
   };
 
   private readonly _uid = `ig${++_instanceCounter}`;
   private readonly _hubWidget: WidgetDataController<DeviceConfigHubPayload>;
+  private readonly _outsidePointer: OutsidePointerController;
   private _saveGen = 0;
   private _lastPayload: IntegrationSettingsPayload | null = null;
   private _savedOverride: IntegrationSettingsPayload | null = null;
@@ -175,6 +181,7 @@ export class MeltemIntegrationSettingsCard extends MeltemWidgetCard<
   declare private _reloadRecommended: boolean;
   declare private _activeNode: WorkspaceNodeId;
   declare private _roomSubpage: WorkspaceRoomSubpage;
+  declare private _roomMenuOpen: boolean;
   declare private _devicesExpanded: boolean;
 
   constructor() {
@@ -189,6 +196,7 @@ export class MeltemIntegrationSettingsCard extends MeltemWidgetCard<
       getParams: () => this._wsParams(),
       getWatchKey: () => "",
     });
+    this._outsidePointer = new OutsidePointerController(this);
     this._draft = null;
     this._expandedSections = new Set();
     this._saving = false;
@@ -196,6 +204,7 @@ export class MeltemIntegrationSettingsCard extends MeltemWidgetCard<
     this._reloadRecommended = false;
     this._activeNode = "dashboard";
     this._roomSubpage = "keypad";
+    this._roomMenuOpen = false;
     this._devicesExpanded = true;
   }
 
@@ -254,8 +263,23 @@ export class MeltemIntegrationSettingsCard extends MeltemWidgetCard<
   }
 
   override disconnectedCallback(): void {
+    this._roomMenuOpen = false;
+    this._outsidePointer.stop();
     this._detachWorkspaceWindowListener();
     super.disconnectedCallback();
+  }
+
+  protected override updated(): void {
+    this._outsidePointer.sync(
+      this._roomMenuOpen,
+      () => {
+        this._roomMenuOpen = false;
+      },
+      (path) => {
+        const anchor = this.shadowRoot?.querySelector(".ig-ws-room-menu-anchor");
+        return Boolean(anchor && path.includes(anchor));
+      },
+    );
   }
 
   protected override _normalizeConfig(raw: Record<string, unknown>): IntegrationSettingsCardConfig {
@@ -378,13 +402,33 @@ export class MeltemIntegrationSettingsCard extends MeltemWidgetCard<
   }
 
   private _selectWorkspaceNode(node: WorkspaceNodeId): void {
+    this._roomMenuOpen = false;
     this._activeNode = node;
     _writeStorageString(_WS_NAV_STORAGE_KEY, node, this);
   }
 
   private _selectRoomSubpage(page: WorkspaceRoomSubpage): void {
+    this._roomMenuOpen = false;
     this._roomSubpage = page;
     _writeStorageString(_WS_ROOM_TAB_STORAGE_KEY, page, this);
+  }
+
+  private _triggerEmbeddedUnitAction(action: "refresh" | "copy"): void {
+    const embedHost = this.shadowRoot?.querySelector<MvEmbeddedCardHost>("mv-embedded-card-host");
+    const mounted = embedHost?.mountedElement;
+    if (!mounted) return;
+    // In production the bundle mounts a lazy wrapper shell whose real card
+    // implementation lives as its first Light-DOM child (`*-impl`).
+    const methodName = action === "refresh" ? "triggerRefresh" : "toggleCopyPanel";
+    const direct = mounted as HTMLElement & {
+      triggerRefresh?: () => void;
+      toggleCopyPanel?: () => void;
+    };
+    const child = mounted.firstElementChild as
+      | (HTMLElement & { triggerRefresh?: () => void; toggleCopyPanel?: () => void })
+      | null;
+    const target = typeof direct[methodName] === "function" ? direct : child;
+    target?.[methodName]?.();
   }
 
   private _toggleDevicesBranch(): void {
@@ -551,6 +595,7 @@ export class MeltemIntegrationSettingsCard extends MeltemWidgetCard<
         hubPayload: this._hubWidget.data?.found ? this._hubWidget.data : null,
         activeNode: resolveWorkspaceNode(this._activeNode, resolvedRooms),
         roomSubpage: this._roomSubpage,
+        roomMenuOpen: this._roomMenuOpen,
         devicesExpanded: this._devicesExpanded,
         dirtySections,
         dirtyCount,
@@ -559,6 +604,14 @@ export class MeltemIntegrationSettingsCard extends MeltemWidgetCard<
         actionError: this._actionError,
         onSelectNode: (node) => this._selectWorkspaceNode(node),
         onSelectRoomSubpage: (page) => this._selectRoomSubpage(page),
+        onToggleRoomMenu: () => {
+          this._roomMenuOpen = !this._roomMenuOpen;
+        },
+        onCloseRoomMenu: () => {
+          this._roomMenuOpen = false;
+        },
+        onRefreshUnit: () => this._triggerEmbeddedUnitAction("refresh"),
+        onCopyUnit: () => this._triggerEmbeddedUnitAction("copy"),
         onToggleDevicesBranch: () => this._toggleDevicesBranch(),
         onRetryWidget: () => {
           void this._widget.refresh();

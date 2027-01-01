@@ -669,6 +669,9 @@ describe("MeltemIntegrationSettingsCard", () => {
     let failPostLoad = false;
     const callWS = vi.fn(async (msg: Record<string, unknown>) => {
       if (msg.type === WS_COMMANDS.deviceConfigHub) return hubPayload;
+      if (msg.type === WS_COMMANDS.unitSettings || msg.type === WS_COMMANDS.unitSchedule) {
+        return { found: false };
+      }
       if (msg.type === WS_COMMANDS.setIntegrationSettings) {
         if (failSave) throw new Error("Workspace save failed");
         return {
@@ -820,6 +823,57 @@ describe("MeltemIntegrationSettingsCard", () => {
     const subpages = Array.from(root.querySelectorAll<HTMLButtonElement>(".ig-ws-subpage-btn"));
     expect(subpages.length).toBe(7);
     expect(subpages[1].classList.contains("is-active")).toBe(true);
+
+    // Open room overflow menu, exercise outside pointer close, and trigger embedded refresh & copy bridges
+    const menuTrigger = root.querySelector<HTMLButtonElement>(".ig-ws-room-menu-btn")!;
+    menuTrigger.click();
+    await card.updateComplete;
+    expect(root.querySelector(".ig-ws-room-menu")).not.toBeNull();
+
+    // Pointer inside anchor keeps menu open; pointer outside closes it
+    menuTrigger.dispatchEvent(new Event("pointerdown", { bubbles: true, composed: true }));
+    await card.updateComplete;
+    expect(root.querySelector(".ig-ws-room-menu")).not.toBeNull();
+    document.body.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+    await card.updateComplete;
+    expect(root.querySelector(".ig-ws-room-menu")).toBeNull();
+
+    // Trigger refresh & copy menu items against the embedded unit-settings host
+    const embedHost = root.querySelector<
+      HTMLElement & {
+        mountedElement?:
+          | (HTMLElement & {
+              triggerRefresh?: () => void;
+              toggleCopyPanel?: () => void;
+            })
+          | null;
+      }
+    >("mv-embedded-card-host")!;
+    await vi.waitFor(() => {
+      expect(embedHost.mountedElement).not.toBeNull();
+    });
+    const refreshSpy = vi.fn();
+    const copySpy = vi.fn();
+    // Exercise both direct card methods and lazy-wrapper Light-DOM child delegation
+    Object.assign(embedHost.mountedElement!, {
+      triggerRefresh: refreshSpy,
+      toggleCopyPanel: undefined,
+    });
+    const lazyInner = document.createElement("div");
+    Object.assign(lazyInner, { toggleCopyPanel: copySpy });
+    embedHost.mountedElement!.replaceChildren(lazyInner);
+    menuTrigger.click();
+    await card.updateComplete;
+    root.querySelectorAll<HTMLElement>(".ig-ws-room-menu .mv-menu-item")[0].click();
+    await card.updateComplete;
+    expect(refreshSpy).toHaveBeenCalledTimes(1);
+    expect(root.querySelector(".ig-ws-room-menu")).toBeNull();
+
+    menuTrigger.click();
+    await card.updateComplete;
+    root.querySelectorAll<HTMLElement>(".ig-ws-room-menu .mv-menu-item")[1].click();
+    await card.updateComplete;
+    expect(copySpy).toHaveBeenCalledTimes(1);
 
     // Click Weekly schedule subpage
     subpages[6].click();

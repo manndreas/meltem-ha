@@ -466,9 +466,9 @@ describe("MeltemUnitSettingsCard rendering & flat hairline layout", () => {
     });
 
     expect(el.shadowRoot?.querySelector(".mv-empty-state")).toBeNull();
-    expect(el.shadowRoot?.querySelector(".us-sync-status")?.textContent).toContain(
-      "Syncing settings (3/5)",
-    );
+    const syncChip = el.shadowRoot?.querySelector(".us-sync-status");
+    expect(syncChip?.textContent).toContain("Syncing settings (3/5)");
+    expect(syncChip?.classList.contains("is-warn")).toBe(true);
     expect(
       el.shadowRoot?.querySelector('.us-disclosure-btn[data-section="keypad"]'),
     ).not.toBeNull();
@@ -1637,5 +1637,82 @@ describe("MeltemUnitSettingsCard rendering & flat hairline layout", () => {
     expect(
       wsCalls.some((m) => m.type === WS_COMMANDS.copyDeviceSettings && !("entry_id" in m)),
     ).toBe(true);
+  });
+
+  it("supports hide_toolbar_actions with external triggerRefresh and inline toggleCopyPanel", async () => {
+    const wsCalls: Record<string, unknown>[] = [];
+    const payload = sampleSettings({
+      device_settings_synced_count: 33,
+      device_settings_total_count: 33,
+    });
+    const el = mountSettingsCard(
+      {
+        unit: "slave_2",
+        language: "en",
+        show_header: false,
+        active_section: "keypad",
+        hide_toolbar_actions: true,
+      },
+      makeMockHass({
+        callWS: async (msg) => {
+          wsCalls.push(msg);
+          if (msg.type === WS_COMMANDS.syncDeviceSettings) return { ok: true };
+          return payload;
+        },
+      }),
+    );
+
+    await vi.waitFor(() => {
+      expect(el.shadowRoot?.querySelector(".us-single-section")).not.toBeNull();
+    });
+    // When synced and hide_toolbar_actions is enabled, toolbar is completely omitted.
+    expect(el.shadowRoot?.querySelector(".us-toolbar")).toBeNull();
+
+    // External toggleCopyPanel opens inline copy drawer and close dismisses it.
+    el.toggleCopyPanel();
+    await el.updateComplete;
+    expect(el.shadowRoot?.querySelector(".us-copy-anchor.is-inline .us-copy-panel")).not.toBeNull();
+    requireEl<HTMLButtonElement>(el, ".us-copy-close").click();
+    await el.updateComplete;
+    expect(el.shadowRoot?.querySelector(".us-copy-panel")).toBeNull();
+
+    // External triggerRefresh dispatches sync_device_settings WS command.
+    el.triggerRefresh();
+    await vi.waitFor(() => {
+      expect(wsCalls.some((m) => m.type === WS_COMMANDS.syncDeviceSettings)).toBe(true);
+    });
+
+    // Guards no-op cleanly when non-admin / unavailable.
+    const readonlyEl = mountSettingsCard(
+      { unit: "slave_2", language: "en", hide_toolbar_actions: true },
+      makeMockHass({ callWS: async () => sampleSettings({ can_manage: false }) }),
+    );
+    await vi.waitFor(() => {
+      expect(readonlyEl.shadowRoot?.querySelector(".us-flat-list")).not.toBeNull();
+    });
+    const prevCount = wsCalls.length;
+    readonlyEl.triggerRefresh();
+    readonlyEl.toggleCopyPanel();
+    await readonlyEl.updateComplete;
+    expect(wsCalls.length).toBe(prevCount);
+    expect(readonlyEl.shadowRoot?.querySelector(".us-copy-panel")).toBeNull();
+
+    // Wide container updates the 1:1 sensor curve viewBox width cleanly.
+    const wideEl = document.createElement(CARD_TAG) as MeltemUnitSettingsCard;
+    Object.defineProperty(wideEl, "clientWidth", { value: 720, configurable: true });
+    wideEl.setConfig({
+      unit: "slave_2",
+      language: "en",
+      active_section: "sensors",
+      default_expand_curves: true,
+    });
+    wideEl.hass = makeMockHass({ callWS: async () => payload });
+    document.body.append(wideEl);
+    await vi.waitFor(() => {
+      expect(wideEl.shadowRoot?.querySelector("svg.us-curve-svg")).not.toBeNull();
+    });
+    expect(wideEl.shadowRoot?.querySelector("svg.us-curve-svg")?.getAttribute("viewBox")).toBe(
+      "0 0 652 156",
+    );
   });
 });

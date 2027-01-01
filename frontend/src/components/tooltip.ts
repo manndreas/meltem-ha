@@ -123,7 +123,7 @@ export class MeltemTooltip extends LitElement {
         background: var(--mv-surface-card);
         color: var(--primary-text-color, #212121);
         box-shadow: var(--mv-shadow-popover);
-        font-size: var(--mv-font-xs);
+        font-size: var(--mv-font-s);
         font-weight: 400;
         line-height: 1.4;
         text-align: start;

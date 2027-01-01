@@ -195,7 +195,7 @@ export const MV_DIALOG_STYLES = css`
 
   .mv-dialog-title {
     margin: 0;
-    font-size: var(--mv-font-l);
+    font-size: var(--mv-font-xl);
     font-weight: 600;
     line-height: var(--mv-lh-tight);
     color: var(--primary-text-color, #212121);
@@ -203,7 +203,7 @@ export const MV_DIALOG_STYLES = css`
 
   .mv-dialog-body {
     margin: 0;
-    font-size: var(--mv-font-s);
+    font-size: var(--mv-font-m);
     line-height: var(--mv-lh-normal);
     color: var(--mv-subtle-muted);
     overflow-wrap: anywhere;

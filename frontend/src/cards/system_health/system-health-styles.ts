@@ -132,7 +132,7 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
 
   .sh-section-title {
     margin: 0;
-    font-size: var(--mv-font-s);
+    font-size: var(--mv-font-m);
     font-weight: 600;
     line-height: var(--mv-lh-tight);
     color: var(--primary-text-color, #212121);
@@ -141,7 +141,7 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
   }
 
   .sh-gw-hw-sub {
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     line-height: var(--mv-lh-tight);
     color: var(--mv-subtle-muted);
     font-variant-numeric: tabular-nums;
@@ -172,7 +172,7 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
   }
 
   .sh-kpi-label {
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     font-weight: 600;
     line-height: 1.25;
     color: var(--mv-subtle-muted);
@@ -217,7 +217,7 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
   }
 
   .sh-kpi-sub {
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     line-height: 1.25;
     color: var(--mv-subtle-muted);
     font-variant-numeric: tabular-nums;
@@ -245,7 +245,7 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
   }
 
   .sh-callout .mv-alert-row-title {
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     font-weight: 400;
     line-height: var(--mv-lh-normal);
   }
@@ -276,7 +276,7 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
     background: var(--mv-surface-tonal);
     color: var(--primary-text-color, #212121);
     font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     line-height: var(--mv-lh-normal);
     white-space: pre-wrap;
     overflow-wrap: anywhere;
@@ -318,7 +318,7 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
     background: transparent;
     color: var(--primary-text-color, #212121);
     font-family: inherit;
-    font-size: var(--mv-font-s);
+    font-size: var(--mv-font-m);
     line-height: var(--mv-lh-tight);
     cursor: pointer;
     text-align: start;
@@ -388,7 +388,7 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
   }
 
   .sh-unit-name {
-    font-size: var(--mv-font-s);
+    font-size: var(--mv-font-m);
     font-weight: 600;
     line-height: var(--mv-lh-tight);
     color: var(--primary-text-color, #212121);
@@ -396,7 +396,7 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
   }
 
   .sh-unit-slave {
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     line-height: var(--mv-lh-tight);
     font-variant-numeric: tabular-nums;
     color: var(--mv-subtle-muted);
@@ -404,7 +404,7 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
   }
 
   .sh-unit-sub {
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     line-height: var(--mv-lh-tight);
     color: var(--mv-subtle-muted);
     font-variant-numeric: tabular-nums;
@@ -494,7 +494,7 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
   }
 
   .sh-subhead {
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     font-weight: 600;
     line-height: 1.25;
     color: var(--mv-subtle-muted);
@@ -550,7 +550,7 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
   }
 
   .sh-group-name {
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     font-weight: 600;
     line-height: 1.25;
     color: var(--primary-text-color, #212121);
@@ -562,7 +562,7 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
 
   .sh-group-age {
     justify-self: end;
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     line-height: 1.25;
     color: var(--mv-subtle-muted);
     font-variant-numeric: tabular-nums;
@@ -571,7 +571,7 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
   }
 
   .sh-group-meta {
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     line-height: var(--mv-lh-normal);
     color: var(--mv-subtle-muted);
     font-variant-numeric: tabular-nums;
@@ -598,7 +598,7 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
     background: transparent;
     border-block-start: 1px solid var(--mv-divider);
     color: var(--primary-text-color, #212121);
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     line-height: 1.3;
     overflow-wrap: anywhere;
   }
@@ -650,7 +650,7 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
   .sh-gw-mgmt-actions .mv-btn-secondary {
     min-height: 36px;
     padding: 7px 14px;
-    font-size: var(--mv-font-s);
+    font-size: var(--mv-font-m);
     --mdc-icon-size: 17px;
   }
 
@@ -680,7 +680,7 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
 
   .sh-empty-onboarding-title {
     margin: 0;
-    font-size: var(--mv-font-m);
+    font-size: var(--mv-font-l);
     font-weight: 600;
     line-height: var(--mv-lh-tight);
     color: var(--primary-text-color, #212121);
@@ -698,7 +698,7 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
   }
 
   .sh-selftest-label {
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     font-weight: 600;
     line-height: 1.25;
     color: var(--mv-subtle-muted);
@@ -724,7 +724,7 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
     border-radius: var(--mv-radius-s);
     background-color: var(--mv-surface-card);
     background-position: right 10px center;
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
   }
 
   .sh-selftest-select:dir(rtl),
@@ -810,7 +810,7 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
   .sh-selftest-table {
     width: 100%;
     border-collapse: collapse;
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     line-height: 1.3;
     font-variant-numeric: tabular-nums;
     color: var(--primary-text-color, #212121);
@@ -852,7 +852,7 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
 
   .sh-hint {
     margin: 0;
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     line-height: var(--mv-lh-normal);
     color: var(--mv-subtle-muted);
     overflow-wrap: anywhere;
@@ -880,7 +880,7 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
     background: var(--mv-surface-tonal);
     color: var(--primary-text-color, #212121);
     text-decoration: none;
-    font-size: var(--mv-font-s);
+    font-size: var(--mv-font-m);
     font-weight: 600;
     line-height: var(--mv-lh-tight);
     transition: background-color var(--mv-dur-fast) var(--mv-ease-standard);
@@ -946,7 +946,7 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
     flex-wrap: wrap;
     align-items: center;
     gap: 3px 7px;
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     line-height: var(--mv-lh-normal);
     color: var(--mv-subtle-muted);
     min-width: 0;

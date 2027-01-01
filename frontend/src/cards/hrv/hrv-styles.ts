@@ -487,7 +487,7 @@ export const HRV_CARD_STYLES = css`
   }
 
   .mv-hrv-core-label {
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     font-weight: 600;
     letter-spacing: 0.04em;
     text-transform: uppercase;
@@ -503,7 +503,7 @@ export const HRV_CARD_STYLES = css`
   }
 
   .mv-hrv-core-sub {
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     font-weight: 600;
     color: var(--mv-subtle-muted);
     font-variant-numeric: tabular-nums;
@@ -625,7 +625,7 @@ export const HRV_CARD_STYLES = css`
   }
 
   .mv-hrv-node-sub {
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     font-weight: 500;
     color: var(--mv-subtle-muted);
     white-space: nowrap;
@@ -647,7 +647,7 @@ export const HRV_CARD_STYLES = css`
     gap: 5px;
     width: 100%;
     min-height: 18px;
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     font-weight: 600;
     color: var(--mv-subtle-muted);
     --mdc-icon-size: 15px;
@@ -732,7 +732,7 @@ export const HRV_CARD_STYLES = css`
   }
 
   .mv-hrv-kpi-sub {
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     color: var(--mv-subtle-muted);
     font-variant-numeric: tabular-nums;
     white-space: nowrap;

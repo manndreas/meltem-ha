@@ -70,7 +70,7 @@ export const DEVICE_CONFIG_HUB_STYLES = css`
   .dc-confirm-text {
     margin: 0;
     flex: 1 1 200px;
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     font-weight: 600;
     line-height: var(--mv-lh-normal);
     color: var(--primary-text-color, #212121);
@@ -110,7 +110,7 @@ export const DEVICE_CONFIG_HUB_STYLES = css`
     flex: 1 1 auto;
     min-width: 0;
     margin: 0;
-    font-size: var(--mv-font-s);
+    font-size: var(--mv-font-m);
     font-weight: 600;
     line-height: var(--mv-lh-tight);
     color: var(--primary-text-color, #212121);
@@ -144,7 +144,7 @@ export const DEVICE_CONFIG_HUB_STYLES = css`
   }
 
   .dc-align-label {
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     font-weight: 600;
     line-height: 1.25;
     color: var(--mv-subtle-muted);
@@ -240,7 +240,7 @@ export const DEVICE_CONFIG_HUB_STYLES = css`
 
   .dc-align-progress-text {
     margin: 0;
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     font-weight: 600;
     line-height: 1.3;
     color: var(--primary-text-color, #212121);
@@ -271,7 +271,7 @@ export const DEVICE_CONFIG_HUB_STYLES = css`
     width: 100%;
     border-collapse: separate;
     border-spacing: 0;
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     line-height: 1.35;
     color: var(--primary-text-color, #212121);
   }
@@ -286,7 +286,7 @@ export const DEVICE_CONFIG_HUB_STYLES = css`
   table.dc-table thead th {
     padding: 8px 10px;
     text-align: start;
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     font-weight: 600;
     line-height: 1.25;
     color: var(--mv-subtle-muted);
@@ -362,7 +362,7 @@ export const DEVICE_CONFIG_HUB_STYLES = css`
     background: transparent;
     color: var(--primary-text-color, #212121);
     font-family: inherit;
-    font-size: var(--mv-font-s);
+    font-size: var(--mv-font-m);
     font-weight: 600;
     line-height: 1.25;
     text-align: start;
@@ -412,7 +412,7 @@ export const DEVICE_CONFIG_HUB_STYLES = css`
   }
 
   .dc-profile-label {
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     line-height: 1.25;
     color: var(--mv-subtle-muted);
     overflow-wrap: anywhere;
@@ -471,7 +471,7 @@ export const DEVICE_CONFIG_HUB_STYLES = css`
     display: flex;
     align-items: center;
     gap: 6px;
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     line-height: var(--mv-lh-normal);
     color: var(--mv-subtle-muted);
     overflow-wrap: anywhere;
@@ -593,7 +593,7 @@ export const DEVICE_CONFIG_HUB_STYLES = css`
 
     td.dc-cell[data-label]::before {
       content: attr(data-label);
-      font-size: var(--mv-font-xs);
+      font-size: var(--mv-font-s);
       font-weight: 600;
       color: var(--mv-subtle-muted);
       flex-shrink: 0;
