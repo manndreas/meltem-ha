@@ -24,12 +24,14 @@ import {
   renderPostLoadErrorBanner,
 } from "../chrome.ts";
 import {
+  computeFlowRatio,
   computeHouseFlowAnimationRates,
   computeImbalanceStrokeWidths,
+  computePressureBalanceBar,
   formatCrossVentSideBreakdown,
   type HouseFlowAnimationRates,
 } from "../house_flow/house-flow-logic.ts";
-import { renderHouseFlowSvg } from "../house_flow/house-flow-svg.ts";
+import { renderHouseFlowSvg, renderPressureBalanceBar } from "../house_flow/house-flow-svg.ts";
 import {
   canNavigateRoom,
   DEFAULT_BALANCED_RETURN_AIRFLOW,
@@ -407,6 +409,7 @@ function _renderFlowStreamCell(opts: {
   readonly icon: string;
   readonly label: string;
   readonly flow: number | null;
+  readonly active: boolean;
   readonly partialCountText: string | null;
   readonly pct: number | null;
   readonly maxTotalAirflow: number;
@@ -426,53 +429,50 @@ function _renderFlowStreamCell(opts: {
           max: opts.maxTotalAirflow,
         })
       : null;
-  const content = html`
-    <span class="mv-flow-head is-${opts.stream}">
+  const subText =
+    opts.sideBreakdown ??
+    (pctText !== null
+      ? opts.stream === "extract"
+        ? `${pctText} · ${opts.label}`
+        : `${opts.label} · ${pctText}`
+      : opts.label);
+
+  const iconEl = html`
+    <span class="mv-flow-icon is-${opts.stream}${opts.active ? "" : " is-idle"}" aria-hidden="true">
       <ha-icon icon=${opts.icon} aria-hidden="true"></ha-icon>
-      <span class="mv-flow-label">${opts.label}</span>
     </span>
-    <span class="mv-flow-val-row">
-      <span class="mv-flow-num-group">
+  `;
+  const stackEl = html`
+    <span class="mv-flow-stack">
+      <span class="mv-flow-val-row">
+        <span class="mv-flow-num-group">
+          ${
+            knownFlow !== null
+              ? html`
+                  <span class="mv-flow-num">${Math.round(knownFlow)}</span>
+                  <span class="mv-flow-unit">${opts.common.m3h_unit}</span>
+                `
+              : html`
+                  <span class="mv-flow-num is-muted" aria-hidden="true">—</span>
+                  <span class="mv-sr-only"
+                    >${opts.initializing ? opts.common.initializing : opts.common.unavailable}</span
+                  >
+                `
+          }
+        </span>
         ${
-          knownFlow !== null
-            ? html`
-                <span class="mv-flow-num">${Math.round(knownFlow)}</span>
-                <span class="mv-flow-unit">${opts.common.m3h_unit}</span>
-              `
-            : html`
-                <span class="mv-flow-num is-muted" aria-hidden="true">—</span>
-                <span class="mv-sr-only">${opts.initializing ? opts.common.initializing : opts.common.unavailable}</span>
-              `
+          knownFlow !== null && opts.partialCountText !== null
+            ? html`<span class="mv-flow-partial">(${opts.partialCountText})</span>`
+            : nothing
         }
       </span>
-      ${
-        knownFlow !== null && opts.partialCountText !== null
-          ? html`<span class="mv-flow-partial">(${opts.partialCountText})</span>`
-          : nothing
-      }
+      <span class="mv-flow-meta" title=${opts.sideBreakdown ?? capTip ?? nothing}>
+        ${subText}
+      </span>
+      ${capTip !== null ? html`<span class="mv-sr-only">${capTip}</span>` : nothing}
     </span>
-    ${
-      opts.sideBreakdown !== null || capTip !== null
-        ? html`
-            <span class="mv-flow-meta-wrap">
-              ${
-                opts.sideBreakdown !== null
-                  ? html`
-                      <span class="mv-flow-meta" title=${opts.sideBreakdown}
-                        >${opts.sideBreakdown}</span
-                      >
-                      ${capTip !== null ? html`<span class="mv-sr-only">${capTip}</span>` : nothing}
-                    `
-                  : html`
-                      <span class="mv-flow-meta" aria-hidden="true">${pctText}</span>
-                      <span class="mv-sr-only">${capTip}</span>
-                    `
-              }
-            </span>
-          `
-        : nothing
-    }
   `;
+  const content = opts.stream === "extract" ? html`${stackEl}${iconEl}` : html`${iconEl}${stackEl}`;
   const entityId = opts.entityId?.trim() || "";
   const cellClass = `mv-flow-cell is-${opts.stream}`;
   if (entityId) {
@@ -494,12 +494,13 @@ export function renderHouseFlowKpis(opts: {
   readonly host: HTMLElement;
   readonly data: HouseOverviewPayload;
   readonly svgUid: number;
+  readonly dark: boolean;
   readonly animPaused: boolean;
   readonly lang: string;
   readonly house: HouseLabels;
   readonly common: CommonLabels;
 }): { readonly template: TemplateResult; readonly flowRates: HouseFlowAnimationRates } {
-  const { host, data, svgUid, animPaused, lang, house, common } = opts;
+  const { host, data, svgUid, dark, animPaused, lang, house, common } = opts;
   const gw = data.gateway_entities;
   const totals = computeEffectiveHouseTotals(data);
   const gauge = computeBalanceGauge(data, house, common);
@@ -522,6 +523,11 @@ export function renderHouseFlowKpis(opts: {
     extractMax: houseMax,
     active: canAnimate,
   });
+  const supplyActive = flowRates.supplyRate > 0;
+  const extractActive = flowRates.extractRate > 0;
+  const anyActive = supplyActive || extractActive;
+  const supplyRatio = computeFlowRatio(totals.supply, houseMax);
+  const extractRatio = computeFlowRatio(totals.extract, houseMax);
   const { supplyWidth, extractWidth } = computeImbalanceStrokeWidths(
     totals.supply,
     totals.extract,
@@ -530,11 +536,14 @@ export function renderHouseFlowKpis(opts: {
   const houseSvg = renderHouseFlowSvg({
     uid: svgUid,
     variant: "overview",
+    dark,
     crossVent: isCrossVent,
     unbalanced: isCrossVentUnbalanced,
-    supplyActive: flowRates.supplyRate > 0,
-    extractActive: flowRates.extractRate > 0,
+    supplyActive,
+    extractActive,
     interiorActive: flowRates.interiorRate > 0,
+    supplyRatio,
+    extractRatio,
     supplyWidth,
     extractWidth,
     paused: animPaused,
@@ -562,128 +571,106 @@ export function renderHouseFlowKpis(opts: {
       })
     : null;
 
-  const renderBalanceTrack = (): TemplateResult => html`
-    <span class="mv-balance-track" aria-hidden="true">
-      <span class="mv-balance-center"></span>
-      <span
-        class="mv-balance-fill dir-negative"
-        style=${`width: ${gauge.direction === "negative" ? gauge.fillWidthPct : 0}%;`}
-      ></span>
-      <span
-        class="mv-balance-fill dir-positive"
-        style=${`width: ${gauge.direction === "positive" ? gauge.fillWidthPct : 0}%;`}
-      ></span>
-    </span>
-  `;
-
   const isStopped = gauge.known && totals.supply === 0 && totals.extract === 0 && !isCrossVent;
-  const pillLabel =
-    isCrossVent && gauge.direction === "balanced"
-      ? house.cross_vent_studio_btn
-      : isStopped
-        ? common.mode_off
-        : gauge.directionLabel;
-  const pillToneClass =
-    isCrossVent && gauge.direction === "balanced"
-      ? "is-cross"
-      : isStopped
-        ? "is-off"
-        : gauge.direction === "balanced"
-          ? "is-balanced"
-          : "is-imbalance";
-
   const initOnlyIncomplete = !totals.complete && areMissingTotalsInitializingOnly(data);
+  const pressureScale = Math.max(40, Math.round(houseMax * 0.45));
+  const pressureBar = computePressureBalanceBar(totals.balance, pressureScale);
 
-  const renderBalanceCell = (): TemplateResult => {
-    if (!totals.complete) {
-      const pillBaseLabel = initOnlyIncomplete
-        ? house.totals_initializing
-        : house.totals_incomplete;
-      const incompleteTip = interpolateTemplate(
-        initOnlyIncomplete ? house.totals_initializing_tooltip : house.totals_incomplete_tooltip,
-        {
-          units: data.unknown_units.join(", "),
-        },
-      );
-      const incompleteChipLabel = partialCountText
-        ? `${pillBaseLabel} (${partialCountText})`
-        : pillBaseLabel;
-      return html`
-        <div class="mv-flow-cell mv-balance-cell mv-hf-center">
-          <span class="mv-hf-stage">
-            ${houseSvg}
-            <span class="mv-hf-overlay">
-              <span class="mv-sr-only">${house.total_balance}</span>
-              ${
-                gauge.known
-                  ? html`
-                      <span class="mv-hf-val-row">
-                        <span class="mv-hf-val">${gauge.deltaValue}</span>
-                        <span class="mv-hf-unit">${common.m3h_unit}</span>
-                      </span>
-                      <span class="mv-hf-dir ${pillToneClass}" title=${pillLabel}
-                        >${pillLabel}</span
-                      >
-                    `
-                  : html`<span class="mv-hf-val is-muted" aria-hidden="true">—</span>`
-              }
-            </span>
-          </span>
-          ${gauge.known ? renderBalanceTrack() : nothing}
-          ${renderEntityChip(host, {
-            label: incompleteChipLabel,
-            tone: initOnlyIncomplete ? "" : "warn",
-            muted: initOnlyIncomplete,
-            compact: true,
-            entityId: balanceEntityId || undefined,
-            extraClass: "mv-incomplete-wrap",
-            tooltip:
-              data.unknown_units.length > 0
-                ? { text: incompleteTip, label: pillBaseLabel }
-                : undefined,
-          })}
-        </div>
-      `;
-    }
-    const balanceContent = html`
-      <span class="mv-hf-stage">
-        ${houseSvg}
-        <span class="mv-hf-overlay">
-          <span class="mv-sr-only">${house.total_balance}</span>
-          <span class="mv-hf-val-row">
-            <span class="mv-hf-val">${gauge.deltaValue}</span>
-            <span class="mv-hf-unit">${common.m3h_unit}</span>
-          </span>
-          <span class="mv-hf-dir ${pillToneClass}" title=${pillLabel}>${pillLabel}</span>
-        </span>
-      </span>
-      ${renderBalanceTrack()}
-    `;
-    if (balanceEntityId) {
-      return html`
+  const pillToneClass = !gauge.known
+    ? "is-muted"
+    : isStopped || gauge.direction === "balanced"
+      ? ""
+      : gauge.direction === "negative"
+        ? "is-neg"
+        : "is-pos";
+
+  const balancePillInner = !gauge.known
+    ? html`
+        <span class="mv-sr-only">${house.total_balance}: ${common.unavailable}</span>
+        <span aria-hidden="true">—</span>
+      `
+    : isStopped
+      ? html`
+          <span class="mv-sr-only">${house.total_balance}: </span>
+          <span>${common.mode_off} · 0\u00a0${common.m3h_unit}</span>
+        `
+      : gauge.direction === "balanced"
+        ? html`
+            <span class="mv-sr-only">${house.total_balance}: </span>
+            <span class="mv-hf-balance-prefix">${common.balanced}</span>
+            <span>0\u00a0${common.m3h_unit}</span>
+          `
+        : html`
+            <span class="mv-sr-only">${house.total_balance}: ${gauge.directionLabel} </span>
+            <span>${gauge.deltaValue}\u00a0${common.m3h_unit}</span>
+          `;
+
+  const balancePillClass = ["mv-flow-cell", "mv-balance-cell", "mv-hf-balance-pill", pillToneClass]
+    .filter(Boolean)
+    .join(" ");
+
+  const balancePill = balanceEntityId
+    ? html`
         <button
           type="button"
-          class="mv-flow-cell mv-balance-cell mv-hf-center"
+          class=${balancePillClass}
+          title=${gauge.known ? gauge.directionLabel : nothing}
           @click=${() => dispatchMoreInfo(host, balanceEntityId)}
         >
-          ${balanceContent}
+          ${balancePillInner}
         </button>
+      `
+    : html`
+        <div class=${balancePillClass} title=${gauge.known ? gauge.directionLabel : nothing}>
+          ${balancePillInner}
+        </div>
       `;
-    }
-    return html`<div class="mv-flow-cell mv-balance-cell mv-hf-center">${balanceContent}</div>`;
-  };
+
+  const incompleteChip = !totals.complete
+    ? (() => {
+        const pillBaseLabel = initOnlyIncomplete
+          ? house.totals_initializing
+          : house.totals_incomplete;
+        const incompleteTip = interpolateTemplate(
+          initOnlyIncomplete ? house.totals_initializing_tooltip : house.totals_incomplete_tooltip,
+          {
+            units: data.unknown_units.join(", "),
+          },
+        );
+        const incompleteChipLabel = partialCountText
+          ? `${pillBaseLabel} (${partialCountText})`
+          : pillBaseLabel;
+        return renderEntityChip(host, {
+          label: incompleteChipLabel,
+          tone: initOnlyIncomplete ? "" : "warn",
+          muted: initOnlyIncomplete,
+          compact: true,
+          entityId: balanceEntityId || undefined,
+          extraClass: "mv-incomplete-wrap",
+          tooltip:
+            data.unknown_units.length > 0
+              ? { text: incompleteTip, label: pillBaseLabel }
+              : undefined,
+        });
+      })()
+    : nothing;
+
+  const kpisClasses = ["mv-house-kpis", dark ? "is-dark" : "", isCrossVent ? "is-crossvent" : ""]
+    .filter(Boolean)
+    .join(" ");
 
   return {
     flowRates,
     template: html`
-      <div class="mv-house-kpis ${isCrossVent ? "is-crossvent" : ""}">
-        <div class="mv-house-kpis-grid">
+      <div class=${kpisClasses}>
+        <div class="mv-hf-top-row">
           ${_renderFlowStreamCell({
             host,
             stream: "supply",
             icon: "mdi:home-import-outline",
-            label: house.total_supply,
+            label: common.supply,
             flow: totals.supply,
+            active: supplyActive,
             partialCountText,
             pct: capacity.supplyPct,
             maxTotalAirflow: capacity.maxTotalAirflow,
@@ -694,13 +681,14 @@ export function renderHouseFlowKpis(opts: {
             house,
             common,
           })}
-          ${renderBalanceCell()}
+          ${balancePill}
           ${_renderFlowStreamCell({
             host,
             stream: "extract",
             icon: "mdi:home-export-outline",
-            label: house.total_extract,
+            label: common.extract,
             flow: totals.extract,
+            active: extractActive,
             partialCountText,
             pct: capacity.extractPct,
             maxTotalAirflow: capacity.maxTotalAirflow,
@@ -712,6 +700,9 @@ export function renderHouseFlowKpis(opts: {
             common,
           })}
         </div>
+        <div class="mv-hf-stage">${houseSvg}</div>
+        ${gauge.known ? renderPressureBalanceBar(pressureBar, anyActive) : nothing}
+        ${incompleteChip}
       </div>
     `,
   };

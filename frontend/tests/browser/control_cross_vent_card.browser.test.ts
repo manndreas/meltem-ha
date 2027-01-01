@@ -121,37 +121,30 @@ describe("Meltem cross-ventilation control card in real Chromium", () => {
         expect(Number.parseFloat(outlineStyle.outlineWidth)).toBeGreaterThanOrEqual(2);
       }
 
-      // Architectural cross-section stage & aligned room chips across viewports
+      // Iso Glass Stage & aligned room chips across viewports
       const stageSvg = requireEl<SVGSVGElement>(card.shadowRoot, ".mv-cv-stage .mv-hf-svg");
+      expect(stageSvg.getAttribute("viewBox")).toBe("0 0 420 132");
       expect(stageSvg.querySelectorAll("text")).toHaveLength(0);
-      const stageWallsRect = requireEl<SVGElement>(
-        stageSvg,
-        ".mv-hf-walls",
-      ).getBoundingClientRect();
-      const stageValRowRect = rectOf(card.shadowRoot, ".mv-cv-stage-house .mv-hf-val-row");
-      const stageDirRect = rectOf(card.shadowRoot, ".mv-cv-stage-house .mv-hf-dir");
-      const stageChevron = requireEl<SVGElement>(stageSvg, ".mv-hf-chevron");
-      expect(
-        stageValRowRect.top,
-        `${scLabel} studio balance text stays below cross-flow chevron`,
-      ).toBeGreaterThanOrEqual(stageChevron.getBoundingClientRect().bottom + 1);
-      expect(stageValRowRect.left, `${scLabel} studio val left >= wall`).toBeGreaterThanOrEqual(
-        stageWallsRect.left - 0.5,
+      expect(stageSvg.classList.contains("is-xray")).toBe(true);
+      const stagePillEl = requireEl(card.shadowRoot, ".mv-cv-stage .mv-hf-balance-pill");
+      const stageSupRect = rectOf(card.shadowRoot, ".mv-cv-stage-side.is-supply");
+      const stagePillRect = stagePillEl.getBoundingClientRect();
+      const stageExtRect = rectOf(card.shadowRoot, ".mv-cv-stage-side.is-extract");
+      const houseRect = rectOf(card.shadowRoot, ".mv-cv-stage-house");
+      expect(houseRect.top).toBeGreaterThanOrEqual(
+        Math.max(stageSupRect.bottom, stageExtRect.bottom) - 4,
       );
-      expect(stageValRowRect.right, `${scLabel} studio val right <= wall`).toBeLessThanOrEqual(
-        stageWallsRect.right + 0.5,
-      );
-      expect(stageDirRect.left, `${scLabel} studio dir left >= wall`).toBeGreaterThanOrEqual(
-        stageWallsRect.left - 0.5,
-      );
-      expect(stageDirRect.right, `${scLabel} studio dir right <= wall`).toBeLessThanOrEqual(
-        stageWallsRect.right + 0.5,
-      );
+      if (rtl) {
+        expect(stageExtRect.right).toBeLessThanOrEqual(stagePillRect.left + 1);
+        expect(stagePillRect.right).toBeLessThanOrEqual(stageSupRect.left + 1);
+      } else {
+        expect(stageSupRect.right).toBeLessThanOrEqual(stagePillRect.left + 1);
+        expect(stagePillRect.right).toBeLessThanOrEqual(stageExtRect.left + 1);
+      }
       for (const sel of [
         ".mv-cv-stage-label",
         ".mv-cv-stage-val",
-        ".mv-cv-stage-house .mv-hf-val",
-        ".mv-cv-stage-house .mv-hf-dir",
+        ".mv-cv-stage .mv-hf-balance-pill",
       ]) {
         expect(
           Number.parseFloat(getComputedStyle(requireEl(card.shadowRoot, sel)).fontSize),
@@ -174,14 +167,8 @@ describe("Meltem cross-ventilation control card in real Chromium", () => {
         expect(sameRow || wrappedBelow, `${scLabel} chip groups stay non-overlapping`).toBe(true);
       }
 
-      // 360px mobile stacks house above side-by-side Supply/Extract totals and stacks active banner return buttons.
+      // 360px mobile keeps top telemetry row above house SVG and stacks active banner return buttons.
       if (width === 360 && !dark && !rtl) {
-        const houseRect = rectOf(card.shadowRoot, ".mv-cv-stage-house");
-        const stageSupRect = rectOf(card.shadowRoot, ".mv-cv-stage-side.is-supply");
-        const stageExtRect = rectOf(card.shadowRoot, ".mv-cv-stage-side.is-extract");
-        expect(stageSupRect.top).toBeGreaterThanOrEqual(houseRect.bottom - 1);
-        expect(Math.abs(stageSupRect.top - stageExtRect.top)).toBeLessThanOrEqual(2);
-
         const bannerActionsStyle = getComputedStyle(
           requireEl(card.shadowRoot, ".mv-cross-banner .mv-cv-banner-actions"),
         );
@@ -198,24 +185,16 @@ describe("Meltem cross-ventilation control card in real Chromium", () => {
         expect(footerStyle.flexDirection).toBe("column");
       }
 
-      // Desktop 2-col footer aligns start/reset cleanly while active banner return buttons sit in the top banner & 3-column horizontal stage.
+      // Desktop 2-col footer aligns start/reset cleanly while active banner return buttons sit in the top banner.
       if (width === 1280) {
         const startRect = rectOf(card.shadowRoot, ".mv-cv-footer-actions .mv-cv-start-btn");
         const resetRect = rectOf(card.shadowRoot, ".mv-cv-footer-actions .mv-cv-reset-btn");
         expect(Math.abs(startRect.top - resetRect.top)).toBeLessThanOrEqual(2);
-        const stageSupRect = rectOf(card.shadowRoot, ".mv-cv-stage-side.is-supply");
-        const houseRect = rectOf(card.shadowRoot, ".mv-cv-stage-house");
-        const stageExtRect = rectOf(card.shadowRoot, ".mv-cv-stage-side.is-extract");
-        expect(stageSupRect.right).toBeLessThanOrEqual(houseRect.left + 1);
-        expect(houseRect.right).toBeLessThanOrEqual(stageExtRect.left + 1);
       }
 
       if (rtl) {
         expect(getComputedStyle(stageSvg).transform).toBe("matrix(-1, 0, 0, 1, 0, 0)");
-        expect(
-          getComputedStyle(requireEl(card.shadowRoot, ".mv-cv-stage-house .mv-hf-overlay"))
-            .transform,
-        ).toBe("none");
+        expect(getComputedStyle(stagePillEl).transform).toBe("none");
         expect(
           getComputedStyle(requireEl(card.shadowRoot, ".mv-cv-role-btn.role-supply ha-icon"))
             .transform,
@@ -465,13 +444,11 @@ describe("Meltem cross-ventilation control card in real Chromium", () => {
       await card.updateComplete;
       const unbalPreview = requireEl(card.shadowRoot, ".mv-cv-preview.is-unbalanced");
       const unbalBg = resolvedBg(unbalPreview, cardBg);
+      const unbalPill = requireEl(unbalPreview, ".mv-hf-balance-pill");
+      const unbalPillBg = resolvedBg(unbalPill, unbalBg);
       expect(
-        contrastRatio(resolvedFg(requireEl(unbalPreview, ".mv-hf-val"), unbalBg), unbalBg),
-        `${mode} unbalanced preview delta text`,
-      ).toBeGreaterThanOrEqual(4.5);
-      expect(
-        contrastRatio(resolvedFg(requireEl(unbalPreview, ".mv-hf-dir"), unbalBg), unbalBg),
-        `${mode} unbalanced preview pressure label`,
+        contrastRatio(resolvedFg(unbalPill, unbalPillBg), unbalPillBg),
+        `${mode} unbalanced preview balance pill`,
       ).toBeGreaterThanOrEqual(4.5);
       expect(
         contrastRatio(

@@ -70,35 +70,15 @@ describe("Meltem house control card in real Chromium", () => {
       }
 
       const houseSvg = requireEl<SVGSVGElement>(card.shadowRoot, ".mv-hf-svg");
-      expect(houseSvg.getAttribute("viewBox"), `${scLabel} overview viewBox`).toBe("0 0 240 110");
+      expect(houseSvg.getAttribute("viewBox"), `${scLabel} overview viewBox`).toBe("0 0 420 132");
       expect(houseSvg.querySelectorAll("text")).toHaveLength(0);
-      const wallsRect = requireEl<SVGElement>(houseSvg, ".mv-hf-walls").getBoundingClientRect();
-      const houseValEl = requireEl(card.shadowRoot, ".mv-hf-val");
-      const houseDirEl = requireEl(card.shadowRoot, ".mv-hf-dir");
-      const houseValRowRect = rectOf(card.shadowRoot, ".mv-hf-val-row");
-      const houseDirRect = houseDirEl.getBoundingClientRect();
-      expect(Number.parseFloat(getComputedStyle(houseValEl).fontSize)).toBeGreaterThanOrEqual(12);
-      expect(Number.parseFloat(getComputedStyle(houseDirEl).fontSize)).toBeGreaterThanOrEqual(12);
-      // Overlaid HTML readout stays strictly inside the house walls (never crossing ports or arrows).
-      expect(houseValRowRect.left, `${scLabel} val left >= wall`).toBeGreaterThanOrEqual(
-        wallsRect.left - 0.5,
+      expect(houseSvg.querySelector(".mv-hf-face-left")).not.toBeNull();
+      expect(houseSvg.querySelector(".mv-hf-face-right")).not.toBeNull();
+      expect(houseSvg.querySelector(".mv-hf-face-roof")).not.toBeNull();
+      const balancePillEl = requireEl(card.shadowRoot, ".mv-hf-balance-pill");
+      expect(Number.parseFloat(getComputedStyle(balancePillEl).fontSize)).toBeGreaterThanOrEqual(
+        12,
       );
-      expect(houseValRowRect.right, `${scLabel} val right <= wall`).toBeLessThanOrEqual(
-        wallsRect.right + 0.5,
-      );
-      expect(houseDirRect.left, `${scLabel} dir left >= wall`).toBeGreaterThanOrEqual(
-        wallsRect.left - 0.5,
-      );
-      expect(houseDirRect.right, `${scLabel} dir right <= wall`).toBeLessThanOrEqual(
-        wallsRect.right + 0.5,
-      );
-      const houseChevron = houseSvg.querySelector<SVGElement>(".mv-hf-chevron");
-      if (houseChevron) {
-        expect(
-          houseValRowRect.top,
-          `${scLabel} house balance text stays below cross-flow chevron`,
-        ).toBeGreaterThanOrEqual(houseChevron.getBoundingClientRect().bottom + 1);
-      }
 
       // Mini capacity progress bars were removed from supply/extract cells in favor of clean flow metadata.
       expect(card.shadowRoot?.querySelector(".mv-flow-track")).toBeNull();
@@ -109,30 +89,31 @@ describe("Meltem house control card in real Chromium", () => {
       const kpisRect = rectOf(card.shadowRoot, ".mv-house-kpis");
       const actionsRect = rectOf(card.shadowRoot, ".mv-actions-block");
       const supplyRect = rectOf(card.shadowRoot, ".mv-flow-cell.is-supply");
-      const balanceRect = rectOf(card.shadowRoot, ".mv-balance-cell.mv-hf-center");
+      const balanceRect = rectOf(card.shadowRoot, ".mv-hf-balance-pill");
       const extractRect = rectOf(card.shadowRoot, ".mv-flow-cell.is-extract");
+      const stageRect = rectOf(card.shadowRoot, ".mv-hf-stage");
+      const bottomBarRect = rectOf(card.shadowRoot, ".mv-hf-bottom-bar");
+
+      // Top telemetry row stays horizontal above the isometric SVG stage and bottom pressure bar.
+      expect(stageRect.top).toBeGreaterThanOrEqual(
+        Math.max(supplyRect.bottom, extractRect.bottom) - 4,
+      );
+      expect(bottomBarRect.top).toBeGreaterThanOrEqual(stageRect.bottom - 2);
+      if (rtl) {
+        expect(extractRect.right).toBeLessThanOrEqual(balanceRect.left + 1);
+        expect(balanceRect.right).toBeLessThanOrEqual(supplyRect.left + 1);
+      } else {
+        expect(supplyRect.right).toBeLessThanOrEqual(balanceRect.left + 1);
+        expect(balanceRect.right).toBeLessThanOrEqual(extractRect.left + 1);
+      }
 
       if (width >= 900) {
         if (rtl) {
           expect(actionsRect.right).toBeLessThanOrEqual(kpisRect.left + 1);
-          expect(extractRect.right).toBeLessThanOrEqual(balanceRect.left + 1);
-          expect(balanceRect.right).toBeLessThanOrEqual(supplyRect.left + 1);
         } else {
           expect(kpisRect.right).toBeLessThanOrEqual(actionsRect.left + 1);
-          expect(supplyRect.right).toBeLessThanOrEqual(balanceRect.left + 1);
-          expect(balanceRect.right).toBeLessThanOrEqual(extractRect.left + 1);
         }
-        expect(Math.abs(supplyRect.top - balanceRect.top)).toBeLessThanOrEqual(2);
-        expect(Math.abs(extractRect.top - balanceRect.top)).toBeLessThanOrEqual(2);
-      } else if (width >= 480) {
-        expect(supplyRect.right).toBeLessThanOrEqual(balanceRect.left + 1);
-        expect(balanceRect.right).toBeLessThanOrEqual(extractRect.left + 1);
-        expect(Math.abs(supplyRect.top - balanceRect.top)).toBeLessThanOrEqual(2);
-        expect(actionsRect.top).toBeGreaterThanOrEqual(kpisRect.bottom - 1);
       } else {
-        // 360px mobile stacks house hero above side-by-side Supply and Extract cells.
-        expect(supplyRect.top).toBeGreaterThanOrEqual(balanceRect.bottom - 1);
-        expect(Math.abs(supplyRect.top - extractRect.top)).toBeLessThanOrEqual(2);
         expect(actionsRect.top).toBeGreaterThanOrEqual(kpisRect.bottom - 1);
       }
 
@@ -180,12 +161,10 @@ describe("Meltem house control card in real Chromium", () => {
 
       if (rtl) {
         expect(getComputedStyle(houseSvg).transform).toBe("matrix(-1, 0, 0, 1, 0, 0)");
-        expect(getComputedStyle(requireEl(card.shadowRoot, ".mv-hf-overlay")).transform).toBe(
-          "none",
-        );
+        expect(getComputedStyle(balancePillEl).transform).toBe("none");
       }
 
-      // Balance track center tick & center-anchored dual fills stay on their semantic halves in LTR and RTL
+      // Balance track center tick & center-anchored dual fills stay on their semantic halves (− inline-start, + inline-end).
       const trackRect = rectOf(card.shadowRoot, ".mv-balance-track");
       const centerRect = rectOf(card.shadowRoot, ".mv-balance-center");
       const centerX = centerRect.left + centerRect.width / 2;
@@ -198,11 +177,11 @@ describe("Meltem house control card in real Chromium", () => {
       expect(negRect.width, `${scLabel} negative balance fill collapsed`).toBe(0);
       expect(posRect.left).toBeGreaterThanOrEqual(trackRect.left - 1);
       expect(posRect.right).toBeLessThanOrEqual(trackRect.right + 1);
-      // Positive (supply excess) grows toward Supply (inline-start: left in LTR, right in RTL).
+      // Positive (supply excess) grows toward '+' (inline-end: right in LTR, left in RTL).
       if (rtl) {
-        expect(posRect.left).toBeGreaterThanOrEqual(centerX - 1.5);
-      } else {
         expect(posRect.right).toBeLessThanOrEqual(centerX + 1.5);
+      } else {
+        expect(posRect.left).toBeGreaterThanOrEqual(centerX - 1.5);
       }
       expect(getComputedStyle(posFill).transitionDuration).toBe("0.22s");
 
@@ -318,11 +297,11 @@ describe("Meltem house control card in real Chromium", () => {
         `${incLabel} filter-soon`,
       );
       requireEl(inc.card.shadowRoot, ".mv-house-status-live .mv-chip.is-warn");
-      const balanceCellRect = rectOf(inc.card.shadowRoot, ".mv-balance-cell");
-      const incompleteStageRect = rectOf(inc.card.shadowRoot, ".mv-balance-cell .mv-hf-stage");
+      const kpisBoxRect = rectOf(inc.card.shadowRoot, ".mv-house-kpis");
+      const incompleteStageRect = rectOf(inc.card.shadowRoot, ".mv-house-kpis .mv-hf-stage");
       const incompleteWrapRect = rectOf(inc.card.shadowRoot, ".mv-incomplete-wrap");
-      expect(incompleteWrapRect.left).toBeGreaterThanOrEqual(balanceCellRect.left - 1);
-      expect(incompleteWrapRect.right).toBeLessThanOrEqual(balanceCellRect.right + 1);
+      expect(incompleteWrapRect.left).toBeGreaterThanOrEqual(kpisBoxRect.left - 1);
+      expect(incompleteWrapRect.right).toBeLessThanOrEqual(kpisBoxRect.right + 1);
       expect(
         incompleteWrapRect.top,
         `${incLabel} incomplete chip+tooltip sits cleanly below house SVG`,
@@ -338,7 +317,7 @@ describe("Meltem house control card in real Chromium", () => {
     }
 
     // Normal (non-cross-vent) mode across mobile, desktop split-edge, and wide desktop keeps
-    // large signed balance values ("−120 m³/h" / "Ausgeglichen") strictly inside the house walls.
+    // large signed balance pills ("−120 m³/h") non-overlapping inside the top telemetry row.
     for (const width of [360, 910, 1280] as const) {
       const normalLabel = `house-normal@${width}`;
       const normal = await mountCard<MeltemHouseControlCard>({
@@ -361,25 +340,16 @@ describe("Meltem house control card in real Chromium", () => {
             },
           }),
         ),
-        waitForSelector: ".mv-hf-walls",
+        waitForSelector: ".mv-hf-face-left",
       });
-      const wallsRect = requireEl<SVGElement>(
-        normal.card.shadowRoot,
-        ".mv-hf-walls",
-      ).getBoundingClientRect();
-      const valRowRect = rectOf(normal.card.shadowRoot, ".mv-hf-val-row");
-      const dirRect = rectOf(normal.card.shadowRoot, ".mv-hf-dir");
-      expect(valRowRect.left, `${normalLabel} val left >= wall`).toBeGreaterThanOrEqual(
-        wallsRect.left - 0.5,
+      const supplyRect = rectOf(normal.card.shadowRoot, ".mv-flow-cell.is-supply");
+      const pillRect = rectOf(normal.card.shadowRoot, ".mv-hf-balance-pill");
+      const extractRect = rectOf(normal.card.shadowRoot, ".mv-flow-cell.is-extract");
+      expect(pillRect.left, `${normalLabel} pill clears supply`).toBeGreaterThanOrEqual(
+        supplyRect.right - 0.5,
       );
-      expect(valRowRect.right, `${normalLabel} val right <= wall`).toBeLessThanOrEqual(
-        wallsRect.right + 0.5,
-      );
-      expect(dirRect.left, `${normalLabel} dir left >= wall`).toBeGreaterThanOrEqual(
-        wallsRect.left - 0.5,
-      );
-      expect(dirRect.right, `${normalLabel} dir right <= wall`).toBeLessThanOrEqual(
-        wallsRect.right + 0.5,
+      expect(pillRect.right, `${normalLabel} pill clears extract`).toBeLessThanOrEqual(
+        extractRect.left + 0.5,
       );
       assertNoOverflow(normal.haCard, normalLabel);
       normal.cleanup();
@@ -469,11 +439,11 @@ describe("Meltem house control card in real Chromium", () => {
       expect(posFill.getBoundingClientRect().width, `${dirLabel} positive stays 0`).toBe(0);
       expect(negRect.left).toBeGreaterThanOrEqual(trackRect.left - 1);
       expect(negRect.right).toBeLessThanOrEqual(trackRect.right + 1);
-      // Negative (extract excess) grows toward Extract (inline-end: right in LTR, left in RTL).
+      // Negative (extract excess) grows toward '−' (inline-start: left in LTR, right in RTL).
       if (rtl) {
-        expect(negRect.right).toBeLessThanOrEqual(centerX + 1.5);
-      } else {
         expect(negRect.left).toBeGreaterThanOrEqual(centerX - 1.5);
+      } else {
+        expect(negRect.right).toBeLessThanOrEqual(centerX + 1.5);
       }
       bal.cleanup();
     }
@@ -498,8 +468,8 @@ describe("Meltem house control card in real Chromium", () => {
 
     // Flow strip supply/extract icons, balance track center tick, and balance fill meet WCAG 1.4.11 (>= 3.0:1) on Light cards.
     const subtleBg = resolvedBg(requireEl(card.shadowRoot, ".mv-house-kpis"), cardBg);
-    const supplyIcon = requireEl(card.shadowRoot, ".mv-flow-head.is-supply ha-icon");
-    const extractIcon = requireEl(card.shadowRoot, ".mv-flow-head.is-extract ha-icon");
+    const supplyIcon = requireEl(card.shadowRoot, ".mv-flow-icon.is-supply ha-icon");
+    const extractIcon = requireEl(card.shadowRoot, ".mv-flow-icon.is-extract ha-icon");
     expect(
       contrastRatio(resolvedFg(supplyIcon, subtleBg), subtleBg),
       "Light supply head icon contrast",

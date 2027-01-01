@@ -176,14 +176,13 @@ describe("Meltem card WCAG 2.1 AA contrast in Light and Dark Home Assistant them
           );
           assertTextContrast(sugDetail, cv.cardBg, `${mode} .mv-cv-suggestion-detail`, cv.haCard);
 
-          // Cross-vent architectural preview stage & aligned room chips meet WCAG AA contrast and >= 12px floor
+          // Cross-vent Iso Glass preview stage & aligned room chips meet WCAG AA contrast and >= 12px floor
           for (const sel of [
             ".mv-cv-stage-label.is-supply",
             ".mv-cv-stage-label.is-extract",
             ".mv-cv-stage-side.is-supply .mv-cv-stage-val",
             ".mv-cv-stage-side.is-extract .mv-cv-stage-val",
-            ".mv-cv-stage-house .mv-hf-val",
-            ".mv-cv-stage-house .mv-hf-dir",
+            ".mv-cv-stage .mv-hf-balance-pill",
             ".mv-cv-flow-pill.is-supply",
             ".mv-cv-flow-pill.is-extract",
           ]) {
@@ -272,7 +271,7 @@ describe("Meltem card WCAG 2.1 AA contrast in Light and Dark Home Assistant them
         },
       );
 
-      // 1b. Overview whole-house architectural house strip readouts meet WCAG AA contrast & >= 12px floor
+      // 1b. Overview whole-house Iso Glass Stage readouts meet WCAG AA contrast & >= 12px floor
       await withMountedCard<MeltemHouseControlCard>(
         {
           tag: "mv-browser-house-card",
@@ -281,19 +280,16 @@ describe("Meltem card WCAG 2.1 AA contrast in Light and Dark Home Assistant them
           dark,
           config: { show_header: true },
           hass: makeBrowserHass(makeBrowserHousePayload({ language: "en" }), "en"),
-          waitForSelector: ".mv-hf-overlay",
+          waitForSelector: ".mv-hf-balance-pill",
         },
         (house) => {
           const root = requireShadowRoot(house.card, `${mode} house`);
           for (const sel of [
-            ".mv-flow-head.is-supply",
-            ".mv-flow-head.is-extract",
             ".mv-flow-cell.is-supply .mv-flow-num",
             ".mv-flow-cell.is-extract .mv-flow-num",
             ".mv-flow-cell.is-supply .mv-flow-meta",
             ".mv-flow-cell.is-extract .mv-flow-meta",
-            ".mv-hf-overlay .mv-hf-val",
-            ".mv-hf-overlay .mv-hf-dir",
+            ".mv-hf-balance-pill",
           ]) {
             assertTextContrast(
               queryRequired(root, sel, `${mode} house strip`),

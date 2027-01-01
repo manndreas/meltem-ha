@@ -273,14 +273,12 @@ describe("Meltem telemetry & analytics cards in real Chromium", () => {
         width: 480,
         config: { unit: "slave_2", show_header: true },
         hass: makeBrowserHass(sampleHrvRoom),
-        waitForSelector: ".mv-hrv-arrow.is-extract",
+        waitForSelector: ".mv-hrv-stream-group.is-extract",
       },
       (_card, root) => {
-        const extArrow = requireEl<SVGElement>(root, ".mv-hrv-arrow.is-extract:not(.is-entry)");
-        expect(parseRgba(getComputedStyle(extArrow).stroke)[3]).toBeGreaterThan(0);
-        const node = requireEl(root, ".mv-hrv-node-extract");
-        expect(parseRgba(getComputedStyle(node).backgroundColor)[3]).toBeGreaterThan(0);
-        const nodeIcon = requireEl(node, ".mv-hrv-node-head-main ha-icon");
+        const extGroup = requireEl<SVGElement>(root, ".mv-hrv-stream-group.is-extract");
+        expect(parseRgba(getComputedStyle(extGroup).stroke)[3]).toBeGreaterThan(0);
+        const nodeIcon = requireEl(root, ".mv-hrv-node-extract .mv-hrv-node-icon ha-icon");
         expect(parseRgba(getComputedStyle(nodeIcon).color)[3]).toBeGreaterThan(0);
       },
     );
@@ -298,26 +296,36 @@ describe("Meltem telemetry & analytics cards in real Chromium", () => {
       });
 
       const root = requireShadowRoot(card, `hrv@${sc.hostWidth}`);
-      await vi.waitFor(() => {
-        expect(root.querySelector(".mv-hrv-svg")?.classList.contains("is-narrow")).toBe(
-          sc.expectNarrow,
-        );
-      });
       await card.updateComplete;
 
       const svg = requireEl<SVGElement>(root, ".mv-hrv-svg", `hrv@${sc.hostWidth}`);
       const rect = svg.getBoundingClientRect();
-      expect(rect.width).toBeGreaterThan(80);
-      expect(rect.height).toBeGreaterThan(40);
-      expect(svg.getAttribute("viewBox")).toBe(sc.expectNarrow ? "0 0 260 96" : "0 0 180 132");
+      expect(rect.width).toBeGreaterThan(150);
+      expect(rect.height).toBeGreaterThan(100);
+      expect(svg.getAttribute("viewBox")).toBe("0 0 260 156");
 
-      const schematic = requireEl(root, ".mv-hrv-schematic", `hrv@${sc.hostWidth}`);
-      expect(getComputedStyle(schematic).gridTemplateColumns.trim().split(/\s+/)).toHaveLength(
-        sc.expectNarrow ? 2 : 3,
-      );
-      expect(getComputedStyle(svg).transform).toBe(sc.rtl ? "matrix(-1, 0, 0, 1, 0, 0)" : "none");
+      // Dead-center alignment of the 4 outer metrics at y = 42px (top pair) and y = 106px (bottom pair).
+      const stageRect = requireEl(root, ".mv-hrv-stage").getBoundingClientRect();
+      for (const [sel, expectedY] of [
+        [".mv-hrv-node-outdoor", 42],
+        [".mv-hrv-node-extract", 42],
+        [".mv-hrv-node-exhaust", 106],
+        [".mv-hrv-node-supply", 106],
+      ] as const) {
+        const nr = requireEl(root, sel).getBoundingClientRect();
+        const midY = nr.top + nr.height / 2 - stageRect.top;
+        expect(
+          Math.abs(midY - expectedY),
+          `hrv@${sc.hostWidth} ${sel} centered at y=${expectedY}px`,
+        ).toBeLessThanOrEqual(2);
+      }
+
+      if (sc.rtl) {
+        // RTL horizontally flips the SVG while keeping optional scale factor intact.
+        expect(getComputedStyle(svg).transform).toMatch(/^matrix\(-/);
+      }
       for (const cls of [".mv-hrv-node-outdoor", ".mv-hrv-node-exhaust"]) {
-        const icon = requireEl(root, `${cls} .mv-hrv-node-head-main ha-icon`);
+        const icon = requireEl(root, `${cls} .mv-hrv-node-icon ha-icon`);
         expect(getComputedStyle(icon).transform).toBe(
           sc.rtl ? "matrix(-1, 0, 0, 1, 0, 0)" : "none",
         );
@@ -325,39 +333,19 @@ describe("Meltem telemetry & analytics cards in real Chromium", () => {
 
       const dehumBtn = requireEl(root, ".mv-hrv-kpi-tile-wrap > button.mv-kpi-tile");
       expect(dehumBtn.getBoundingClientRect().height).toBeGreaterThanOrEqual(40);
-      expect(root.querySelectorAll(".mv-hrv-stream-flow")).toHaveLength(2);
+      expect(root.querySelectorAll(".mv-hrv-stream-flow")).toHaveLength(18);
       assertNoOverflow(haCard, `hrv@${sc.hostWidth}`);
 
-      // Verify Light & Dark WCAG 2.1 AA contrast on tonal stream nodes, SVG stops/arrows, and core badge
+      // Verify Light & Dark WCAG 2.1 AA contrast on borderless stream metrics, laminar streams, and core badge
       if (sc.width === 360 && !sc.rtl) {
         const mode = sc.dark ? "Dark" : "Light";
-        const boxBg = compositeCssOver(
-          getComputedStyle(requireEl<SVGElement>(svg, ".mv-hrv-box")).fill,
-          cardBg,
-        );
-        const stops = Array.from(svg.querySelectorAll<SVGStopElement>("stop"));
-        expect(stops, `${mode} HRV SVG gradient stops`).toHaveLength(4);
-        for (const stop of stops) {
-          const stopSt = getComputedStyle(stop);
+        for (const streamCls of [".is-outdoor", ".is-supply", ".is-extract", ".is-exhaust"]) {
+          const group = requireEl<SVGElement>(svg, `.mv-hrv-stream-group${streamCls}`);
           expectContrastAtLeast(
-            stopSt.stopColor,
-            boxBg,
+            getComputedStyle(group).stroke,
+            cardBg,
             3.0,
-            `${mode} HRV SVG gradient stop`,
-            parseComputedOpacity(stopSt.stopOpacity),
-          );
-        }
-
-        const arrows = Array.from(svg.querySelectorAll<SVGElement>(".mv-hrv-arrow"));
-        expect(arrows, `${mode} HRV SVG arrows`).toHaveLength(4);
-        for (const arrow of arrows) {
-          const st = getComputedStyle(arrow);
-          expectContrastAtLeast(
-            st.stroke,
-            boxBg,
-            3.0,
-            `${mode} HRV SVG arrow`,
-            parseComputedOpacity(st.opacity),
+            `${mode} HRV SVG stream ${streamCls}`,
           );
         }
 
@@ -365,47 +353,42 @@ describe("Meltem telemetry & analytics cards in real Chromium", () => {
         expect(nodes, `${mode} HRV schematic nodes`).toHaveLength(4);
         for (const node of nodes) {
           const st = getComputedStyle(node);
-          expect(st.borderTopStyle, `${mode} tonal HRV node is borderless`).toBe("none");
-          const nodeBg = compositeCssOver(st.backgroundColor, cardBg);
-          const iconSt = getComputedStyle(requireEl(node, ".mv-hrv-node-head-main ha-icon"));
+          expect(st.borderTopStyle, `${mode} HRV node is borderless`).toBe("none");
+          const iconSt = getComputedStyle(requireEl(node, ".mv-hrv-node-icon ha-icon"));
           expectContrastAtLeast(
             iconSt.color,
-            nodeBg,
+            cardBg,
             3.0,
             `${mode} node stream icon`,
             parseComputedOpacity(iconSt.opacity),
           );
-          const headSt = getComputedStyle(requireEl(node, ".mv-hrv-node-head"));
+          const subSt = getComputedStyle(requireEl(node, ".mv-hrv-node-sub"));
           expectContrastAtLeast(
-            headSt.color,
-            nodeBg,
+            subSt.color,
+            cardBg,
             4.5,
-            `${mode} node head text`,
-            parseComputedOpacity(headSt.opacity),
+            `${mode} node sub text`,
+            parseComputedOpacity(subSt.opacity),
           );
           const tempSt = getComputedStyle(requireEl(node, ".mv-hrv-node-temp"));
           expectContrastAtLeast(
             tempSt.color,
-            nodeBg,
+            cardBg,
             4.5,
             `${mode} node temp text`,
             parseComputedOpacity(tempSt.opacity),
           );
           expect(
             node.querySelector(".mv-drill-icon"),
-            `${mode} tonal HRV node omits drill chevron`,
+            `${mode} HRV node omits drill chevron`,
           ).toBeNull();
         }
 
         const coreBadge = requireEl(root, ".mv-hrv-core-badge.is-good");
         const coreBadgeSt = getComputedStyle(coreBadge);
         const coreBadgeBg = compositeCssOver(coreBadgeSt.backgroundColor, cardBg);
-        expectContrastAtLeast(
-          coreBadgeSt.borderTopColor,
-          cardBg,
-          3.0,
-          `${mode} core badge .is-good border`,
-        );
+        const ringArcSt = getComputedStyle(requireEl<SVGElement>(root, ".mv-hrv-ring-arc.is-good"));
+        expectContrastAtLeast(ringArcSt.stroke, coreBadgeBg, 3.0, `${mode} core ring .is-good arc`);
         const coreLabelSt = getComputedStyle(requireEl(root, ".mv-hrv-core-label"));
         expectContrastAtLeast(
           coreLabelSt.color,
@@ -417,7 +400,7 @@ describe("Meltem telemetry & analytics cards in real Chromium", () => {
       }
 
       if (sc.width === 360 && !sc.dark && !sc.rtl) {
-        expect(root.querySelector(".mv-hrv-core-badge mv-tooltip")).toBeNull();
+        expect(root.querySelector(".mv-hrv-zone-status mv-tooltip")).toBeNull();
         const tooltips = Array.from(root.querySelectorAll<MeltemTooltip>("mv-tooltip"));
         expect(tooltips.length).toBeGreaterThanOrEqual(1);
         let kpiTooltipCount = 0;
@@ -464,9 +447,7 @@ describe("Meltem telemetry & analytics cards in real Chromium", () => {
         waitForSelector: ".mv-hrv-svg",
       });
       const root = requireShadowRoot(card, `hrv-3col@${hostWidth}`);
-      await vi.waitFor(() => {
-        expect(root.querySelector(".mv-hrv-svg")?.classList.contains("is-narrow")).toBe(true);
-      });
+      await card.updateComplete;
       assertNoOverflow(haCard, `hrv-3col@${hostWidth}`);
       expect(requireEl(root, ".mv-card-title").textContent).toContain("Schlafzimmer Obergeschoss");
       const navRect = requireEl(root, "button.mv-hrv-nav-btn").getBoundingClientRect();

@@ -1,17 +1,20 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { MeltemHeatRecoveryCard } from "../src/cards/hrv/hrv-card.ts";
+import { syncHrvFlowAnimations } from "../src/cards/hrv/hrv-flow-svg.ts";
 import {
   buildSchematicAriaLabel,
   computeDehumidifyDelta,
   computeHrvBadgeTone,
   computeHrvCardTone,
+  computeHrvCorePillTone,
   computeHrvFlowMode,
   computeSupplyRoomDelta,
   computeTempGain,
   flowPlaybackRate,
   formatDehumidifyDeltaLabel,
   formatSignedTemp,
+  HRV_FLOW_DASH_PERIOD,
   type HrvCardConfig,
   hrvCoreSubLabel,
   hrvExplanationText,
@@ -35,33 +38,6 @@ import {
 } from "./helpers/hass.ts";
 
 defineElementOnce("mv-test-hrv-card", MeltemHeatRecoveryCard);
-
-function stubResizeObserver() {
-  const callbacks: ResizeObserverCallback[] = [];
-  const observed: Element[] = [];
-  const disconnect = vi.fn();
-  class FakeResizeObserver {
-    constructor(cb: ResizeObserverCallback) {
-      callbacks.push(cb);
-    }
-    observe(target: Element): void {
-      observed.push(target);
-    }
-    unobserve(): void {}
-    disconnect = disconnect;
-  }
-  vi.stubGlobal("ResizeObserver", FakeResizeObserver);
-  return {
-    callbacks,
-    observed,
-    disconnect,
-    notify(width: number, index = 0): void {
-      const cb = callbacks[index];
-      expect(cb).toBeTypeOf("function");
-      cb([{ contentRect: { width } } as ResizeObserverEntry], {} as ResizeObserver);
-    },
-  };
-}
 
 function stubIntersectionObserver() {
   const callbacks: IntersectionObserverCallback[] = [];
@@ -209,6 +185,13 @@ describe("hrv-logic pure helpers", () => {
       computeHrvFlowMode(makeHrvRoomPayload({ supply_measured: Number.NaN, extract_measured: 40 })),
     ).toBe("unavailable");
 
+    expect(HRV_FLOW_DASH_PERIOD).toBe(68);
+    expect(computeHrvCorePillTone(85)).toBe("good");
+    expect(computeHrvCorePillTone(59.6)).toBe("good");
+    expect(computeHrvCorePillTone(59.4)).toBe("low");
+    expect(computeHrvCorePillTone(null)).toBe("idle");
+    expect(computeHrvCorePillTone(Number.NaN)).toBe("idle");
+
     expect(hrvFlowModeBadge("balanced", en, common)).toEqual({
       label: common.balanced,
       tone: "ok",
@@ -216,19 +199,28 @@ describe("hrv-logic pure helpers", () => {
     });
     expect(hrvFlowModeBadge("unbalanced", en, common)).toEqual({
       label: common.mode_unbalanced,
-      tone: "info",
+      tone: "warn",
       icon: "mdi:scale-unbalanced",
     });
+    expect(hrvFlowModeBadge("unbalanced", en, common, 30.4, "m³/h", false, false, 35.2).label).toBe(
+      "Unbalanced · 30↑/35↓\u00a0m³/h",
+    );
     expect(hrvFlowModeBadge("supply_only", en, common)).toEqual({
       label: en.state_supply_only,
       tone: "info",
       icon: "mdi:home-import-outline",
     });
+    expect(hrvFlowModeBadge("supply_only", en, common, 40, "m³/h").label).toBe(
+      "Supply only · 40\u00a0m³/h",
+    );
     expect(hrvFlowModeBadge("extract_only", en, common)).toEqual({
       label: en.state_extract_only,
       tone: "warn",
       icon: "mdi:home-export-outline",
     });
+    expect(hrvFlowModeBadge("extract_only", en, common, 0, "m³/h", false, false, 45).label).toBe(
+      "Extract only · 45\u00a0m³/h",
+    );
     expect(hrvFlowModeBadge("stopped", en, common)).toEqual({
       label: en.state_stopped,
       tone: "neutral",
@@ -418,8 +410,8 @@ describe("hrv-logic pure helpers", () => {
     expect(hrvCoreSubLabel("temperature_spread_too_small", HRV_CARD_I18N.de)).toBe(
       "ΔT < 2\u00a0°C",
     );
-    expect(hrvCoreSubLabel("fans_stopped", en)).toBe("Inactive");
-    expect(hrvCoreSubLabel("fans_stopped", HRV_CARD_I18N.de)).toBe("Inaktiv");
+    expect(hrvCoreSubLabel("fans_stopped", en)).toBe("");
+    expect(hrvCoreSubLabel("fans_stopped", HRV_CARD_I18N.de)).toBe("");
     expect(hrvCoreSubLabel("ok", en)).toBe("");
     expect(hrvCoreSubLabel("missing_readings", en)).toBe("");
     expect(hrvCoreSubLabel(null, en)).toBe("");
@@ -592,7 +584,7 @@ describe("MeltemHeatRecoveryCard DOM rendering & interactions", () => {
     expect(card.shadowRoot?.querySelector(".mv-hrv-nav-btn")).toBeNull();
     // Central core tooltip is hidden when efficiency is healthy (status === "ok").
     expect(card.shadowRoot?.querySelector(".mv-card-header mv-tooltip")).toBeNull();
-    expect(card.shadowRoot?.querySelector(".mv-hrv-core-badge mv-tooltip")).toBeNull();
+    expect(card.shadowRoot?.querySelector(".mv-hrv-zone-status mv-tooltip")).toBeNull();
     // All 4 stream nodes and KPI tiles omit redundant ">" drill chevrons.
     expect(card.shadowRoot?.querySelectorAll(".mv-drill-icon")).toHaveLength(0);
     // Balanced flow rate moves into the header badge instead of repeating 4x inside every node.
@@ -665,11 +657,12 @@ describe("MeltemHeatRecoveryCard DOM rendering & interactions", () => {
       "binary_sensor.living_dehum",
     ]);
 
-    // 69.4 rounds to 69% and stays below the .is-good threshold.
-    push(makeHrvRoomPayload({ heat_recovery_efficiency: 69.4 }));
+    // 59.4 rounds to 59% and switches core badge to .is-low (below 60% threshold).
+    push(makeHrvRoomPayload({ heat_recovery_efficiency: 59.4 }));
     await card.updateComplete;
-    expect(card.shadowRoot?.querySelector(".mv-hrv-core-val")?.textContent).toBe("69%");
+    expect(card.shadowRoot?.querySelector(".mv-hrv-core-val")?.textContent).toBe("59%");
     expect(card.shadowRoot?.querySelector(".mv-hrv-core-badge.is-good")).toBeNull();
+    expect(card.shadowRoot?.querySelector(".mv-hrv-core-badge.is-low")).not.toBeNull();
 
     // Summer cooling (negative ΔT), supply_only, frost protection, and thermal drill-down matching displayed value.
     // Payload stays language="en" so setting hass.language="de" genuinely proves live hass.language overrides payload.language.
@@ -704,25 +697,24 @@ describe("MeltemHeatRecoveryCard DOM rendering & interactions", () => {
       "Living Room",
     );
     expect(card.shadowRoot?.querySelector(".mv-icon-badge.is-info")).not.toBeNull();
-    // Core tooltip appears when efficiency is null (fans_stopped / one-sided flow).
-    expect(card.shadowRoot?.querySelector(".mv-hrv-core-badge.has-tip mv-tooltip")).not.toBeNull();
+    // Status explanation tooltip sits cleanly in the zone row when efficiency is null (no redundant Inactive pill).
+    expect(card.shadowRoot?.querySelector(".mv-hrv-zone-status mv-tooltip")).not.toBeNull();
+    expect(card.shadowRoot?.querySelector(".mv-hrv-core-sub")).toBeNull();
 
     expect(card.shadowRoot?.querySelector(".mv-hrv-stream-flow.is-supply")).not.toBeNull();
     expect(card.shadowRoot?.querySelector(".mv-hrv-stream-flow.is-extract")).toBeNull();
     expect(card.shadowRoot?.querySelector(".mv-hrv-node-outdoor.is-idle")).toBeNull();
     expect(card.shadowRoot?.querySelector(".mv-hrv-node-supply.is-idle")).toBeNull();
-    expect(card.shadowRoot?.querySelector(".mv-hrv-node-extract.is-idle")?.textContent).toContain(
-      "0\u00a0m³/h",
-    );
-    expect(card.shadowRoot?.querySelector(".mv-hrv-node-exhaust.is-idle")?.textContent).toContain(
-      "0\u00a0m³/h",
+    expect(card.shadowRoot?.querySelector(".mv-hrv-node-extract.is-idle")).not.toBeNull();
+    expect(card.shadowRoot?.querySelector(".mv-hrv-node-exhaust.is-idle")).not.toBeNull();
+    expect(card.shadowRoot?.querySelector(".mv-card-header")?.textContent).toContain(
+      "50\u00a0m³/h",
     );
     expect(card.shadowRoot?.querySelector(".mv-alert-stack")?.classList.contains("is-empty")).toBe(
       false,
     );
     expect(card.shadowRoot?.querySelector(".mv-alert-row.sev-warning")).not.toBeNull();
     expect(card.shadowRoot?.querySelector(".mv-hrv-core-val")?.textContent).toBe("—");
-    expect(card.shadowRoot?.querySelector(".mv-hrv-core-sub")?.textContent).toBe("Inaktiv");
     // Summer cooling label & thermometer-minus icon
     expect(card.shadowRoot?.textContent).toContain("Kühlung (ΔT)");
     expect(card.shadowRoot?.textContent).toContain("−7,5\u00a0°C");
@@ -795,7 +787,7 @@ describe("MeltemHeatRecoveryCard DOM rendering & interactions", () => {
     await card.updateComplete;
     expect(card.shadowRoot?.querySelector(".mv-card-header")).toBeNull();
     expect(card.shadowRoot?.querySelector(".mv-alert-row.sev-error")).not.toBeNull();
-    expect(card.shadowRoot?.querySelector(".mv-hrv-core-badge.has-tip mv-tooltip")).not.toBeNull();
+    expect(card.shadowRoot?.querySelector(".mv-hrv-zone-status mv-tooltip")).not.toBeNull();
 
     // Explicit config.language overrides hass.language.
     card.setConfig({ unit: "slave_2", show_header: false, language: "en" });
@@ -855,8 +847,7 @@ describe("MeltemHeatRecoveryCard DOM rendering & interactions", () => {
     expect(callWS).toHaveBeenCalledTimes(3);
   });
 
-  it("observes <ha-card> via ResizeObserver and pauses animations off-screen via IntersectionObserver", async () => {
-    const ro = stubResizeObserver();
+  it("pauses animations off-screen via IntersectionObserver and syncs staggered laminar strands cleanly", async () => {
     const io = stubIntersectionObserver();
     const { hass, push } = makeSubHass(makeHrvRoomPayload());
     const card = mountCard<MeltemHeatRecoveryCard>("mv-test-hrv-card", { unit: "slave_2" }, hass);
@@ -864,20 +855,12 @@ describe("MeltemHeatRecoveryCard DOM rendering & interactions", () => {
     await vi.waitFor(() => {
       expect(card.shadowRoot?.querySelector(".mv-hrv-svg")).not.toBeNull();
     });
-    // ResizeObserver targets <ha-card> (matching @container content box), not :host.
-    expect(ro.observed.some((el) => el.tagName.toLowerCase() === "ha-card")).toBe(true);
     expect(io.observed).toEqual([card]);
     expect(card.shadowRoot?.querySelector(".mv-hrv-svg")?.getAttribute("viewBox")).toBe(
-      "0 0 180 132",
+      "0 0 260 156",
     );
-
-    // Simulate narrow ha-card content-box width (408px, e.g. 440px host width minus 32px padding).
-    ro.notify(408);
-    await card.updateComplete;
-    expect(card.shadowRoot?.querySelector(".mv-hrv-svg.is-narrow")?.getAttribute("viewBox")).toBe(
-      "0 0 260 96",
-    );
-    expect(card.shadowRoot?.querySelectorAll(".mv-hrv-stream-flow").length).toBe(2);
+    // 4 exterior bundles x 3 strands + 2 interior cross-through bundles x 3 strands = 18 animated WAAPI paths.
+    expect(card.shadowRoot?.querySelectorAll(".mv-hrv-stream-flow").length).toBe(18);
 
     // IntersectionObserver pauses WAAPI flow animations when scrolled off-screen and resumes when visible.
     const flowPath = card.shadowRoot?.querySelector<SVGPathElement>(
@@ -893,40 +876,43 @@ describe("MeltemHeatRecoveryCard DOM rendering & interactions", () => {
     expect(card.shadowRoot?.querySelector(".mv-hrv-svg.is-paused")).toBeNull();
     expect(flowPath?.getAnimations()[0]?.playState).toBe("running");
 
-    // Narrow stopped state (zero animated stream paths)
+    // Stopped state renders zero animated stream paths.
     push(makeHrvRoomPayload({ supply_measured: 0, extract_measured: 0 }));
     await card.updateComplete;
     expect(card.shadowRoot?.querySelectorAll(".mv-hrv-stream-flow").length).toBe(0);
 
-    // Zero-width entry is ignored; exact breakpoint boundary switches between <= 420px and > 420px.
-    ro.notify(0);
+    // syncHrvFlowAnimations tolerates unknown stream, missing/out-of-range strand, and null roots.
+    const sync = vi.fn();
+    const prune = vi.fn();
+    const fakeSvg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    const badLine = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    badLine.setAttribute("class", "mv-hrv-stream-flow");
+    badLine.setAttribute("data-mv-flow-stream", "unknown");
+    fakeSvg.appendChild(badLine);
+    const badStrandLine = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    badStrandLine.setAttribute("class", "mv-hrv-stream-flow");
+    badStrandLine.setAttribute("data-mv-flow-stream", "supply");
+    badStrandLine.setAttribute("data-mv-flow-strand", "99");
+    Object.defineProperty(badStrandLine, "getAnimations", { value: undefined });
+    fakeSvg.appendChild(badStrandLine);
+    syncHrvFlowAnimations(fakeSvg, { sync, prune }, { supplyRate: 1.2, extractRate: 1.4 });
+    expect(sync).toHaveBeenCalledTimes(2);
+    expect(sync.mock.calls[0]?.[1]).toBe(0);
+    expect(sync.mock.calls[1]?.[1]).toBe(1.2);
+    sync.mockClear();
+    prune.mockClear();
+    syncHrvFlowAnimations(null, { sync, prune }, { supplyRate: 1, extractRate: 1 });
+    expect(sync).not.toHaveBeenCalled();
+    expect(prune).toHaveBeenCalledWith(new Set());
+
+    // Dark HA theme propagates .is-dark onto <ha-card> and the HRV exchanger SVG.
+    card.hass = { ...hass, themes: { darkMode: true } };
     await card.updateComplete;
-    expect(card.shadowRoot?.querySelector(".mv-hrv-svg.is-narrow")).not.toBeNull();
-    ro.notify(420);
-    await card.updateComplete;
-    expect(card.shadowRoot?.querySelector(".mv-hrv-svg.is-narrow")).not.toBeNull();
-    ro.notify(421);
-    await card.updateComplete;
-    expect(card.shadowRoot?.querySelector(".mv-hrv-svg.is-narrow")).toBeNull();
-    expect(card.shadowRoot?.querySelector(".mv-hrv-svg")?.getAttribute("viewBox")).toBe(
-      "0 0 180 132",
-    );
+    expect(card.shadowRoot?.querySelector("ha-card.is-dark")).not.toBeNull();
+    expect(card.shadowRoot?.querySelector(".mv-hrv-svg.is-dark")).not.toBeNull();
 
     card.remove();
-    expect(ro.disconnect).toHaveBeenCalledOnce();
     expect(io.disconnect).toHaveBeenCalledOnce();
-
-    // Pre-render host width hint sets initial narrow orientation without ResizeObserver
-    vi.stubGlobal("ResizeObserver", undefined);
-    const narrowCard = mountCard<MeltemHeatRecoveryCard>(
-      "mv-test-hrv-card",
-      { unit: "slave_2" },
-      makeSubHass(makeHrvRoomPayload()).hass,
-      { clientWidth: 360 },
-    );
-    await vi.waitFor(() => {
-      expect(narrowCard.shadowRoot?.querySelector(".mv-hrv-svg.is-narrow")).not.toBeNull();
-    });
   });
 
   it("supports opt-in room navigation pill, chart-sync event dispatch, and inline ΔT<2°C sub-label", async () => {
@@ -954,16 +940,19 @@ describe("MeltemHeatRecoveryCard DOM rendering & interactions", () => {
       expect(card.shadowRoot?.querySelector(".mv-hrv-core-sub")).not.toBeNull();
     });
     expect(card.shadowRoot?.querySelector(".mv-hrv-core-sub")?.textContent).toBe("ΔT < 2 °C");
-    // Unbalanced mode surfaces distinct per-stream flows inside nodes with separator dot.
-    expect(card.shadowRoot?.querySelector(".mv-hrv-node-outdoor")?.textContent).toContain("50");
-    expect(card.shadowRoot?.querySelector(".mv-hrv-node-extract")?.textContent).toContain("30");
-    expect(card.shadowRoot?.querySelector(".mv-hrv-sub-sep")).not.toBeNull();
+    // Unbalanced mode surfaces split flows cleanly in the header status pill while keeping stage labels compact.
+    expect(card.shadowRoot?.querySelector(".mv-card-header")?.textContent).toContain(
+      "50↑/30↓\u00a0m³/h",
+    );
+    expect(card.shadowRoot?.querySelector(".mv-hrv-node-outdoor")?.textContent).not.toContain(
+      "m³/h",
+    );
 
     // Room nav icon button next to promoted room title navigates via location-changed when room_navigation_enabled=true.
     expect(card.shadowRoot?.querySelector("h2.mv-card-title")?.textContent?.trim()).toBe(
       "Living Room",
     );
-    expect(card.shadowRoot?.querySelector(".mv-hrv-core-badge.has-tip mv-tooltip")).not.toBeNull();
+    expect(card.shadowRoot?.querySelector(".mv-hrv-zone-status mv-tooltip")).not.toBeNull();
     const nav = captureEvents(window, "location-changed");
     const navBtn = card.shadowRoot?.querySelector<HTMLButtonElement>(".mv-hrv-nav-btn");
     expect(navBtn).not.toBeNull();
@@ -1031,19 +1020,13 @@ describe("MeltemHeatRecoveryCard DOM rendering & interactions", () => {
 
     const idsA = Array.from(svgA.querySelectorAll("linearGradient")).map((el) => el.id);
     const idsB = Array.from(svgB.querySelectorAll("linearGradient")).map((el) => el.id);
-    expect(idsA).toHaveLength(2);
-    expect(idsB).toHaveLength(2);
-    expect(idsA[0]).toMatch(/^mv-hrv-sup-\d+$/);
-    expect(idsA[1]).toMatch(/^mv-hrv-ext-\d+$/);
-    expect(idsB[0]).toMatch(/^mv-hrv-sup-\d+$/);
-    expect(idsB[1]).toMatch(/^mv-hrv-ext-\d+$/);
+    expect(idsA).toHaveLength(8);
+    expect(idsB).toHaveLength(8);
+    expect(idsA[0]).toMatch(/^mv-hrv-fill-\d+$/);
+    expect(idsA[7]).toMatch(/^mv-hrv-fade-g-\d+$/);
     expect(idsA[0]).not.toBe(idsB[0]);
-    expect(idsA[1]).not.toBe(idsB[1]);
-
-    const trackStrokesA = Array.from(svgA.querySelectorAll(".mv-hrv-track")).map((el) =>
-      el.getAttribute("stroke"),
-    );
-    expect(trackStrokesA).toEqual([`url(#${idsA[1]})`, `url(#${idsA[0]})`]);
+    expect(idsA[7]).not.toBe(idsB[7]);
+    expect(svgA.querySelectorAll(".mv-hrv-track")).toHaveLength(12);
   });
 
   it("converts temperatures using entity unit_of_measurement fallback across all airstreams and hass unit_system", async () => {
@@ -1211,14 +1194,11 @@ describe("MeltemHeatRecoveryCard DOM rendering & interactions", () => {
     expect(card.shadowRoot?.querySelector("div.mv-hrv-core-btn")).not.toBeNull();
     expect(card.shadowRoot?.querySelector("button.mv-hrv-core-btn")).toBeNull();
 
-    // Unbacked/whitespace stream nodes degrade to <div>; fractional flows round cleanly.
+    // Unbacked/whitespace stream nodes degrade to <div>; fractional unbalanced flows round cleanly in header pill.
     expect(card.shadowRoot?.querySelector("div.mv-hrv-node-supply")).not.toBeNull();
     expect(card.shadowRoot?.querySelectorAll(".mv-drill-icon")).toHaveLength(0);
-    expect(card.shadowRoot?.querySelector(".mv-hrv-node-outdoor")?.textContent).toContain(
-      "40\u00a0m³/h",
-    );
-    expect(card.shadowRoot?.querySelector(".mv-hrv-node-extract")?.textContent).toContain(
-      "31\u00a0m³/h",
+    expect(card.shadowRoot?.querySelector(".mv-card-header")?.textContent).toContain(
+      "40↑/31↓\u00a0m³/h",
     );
     expect(card.shadowRoot?.querySelector(".mv-hrv-node-extract")?.textContent).not.toContain("%");
 

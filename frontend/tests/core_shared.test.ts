@@ -7,6 +7,7 @@ import {
   canNavigateRoom,
   co2ChipTone,
   computeWriteStatusBadge,
+  detectDarkTheme,
   dispatchMoreInfo,
   focusShadowElement,
   formatDehumTooltip,
@@ -1154,6 +1155,24 @@ describe("format & shared utilities", () => {
     expect(normalizeCardLocale("fr-FR")).toBe("en");
     expect(normalizeCardLocale(null)).toBe("en");
     expect(typeof handleRovingTabKeydown).toBe("function");
+
+    // detectDarkTheme: explicit hass.themes.darkMode, CSS variable hex3/hex6/rgb luminance, and matchMedia fallback.
+    const themeHost = document.createElement("div");
+    document.body.appendChild(themeHost);
+    expect(detectDarkTheme(themeHost, makeMockHass({ themes: { darkMode: true } }))).toBe(true);
+    expect(detectDarkTheme(themeHost, makeMockHass({ themes: { darkMode: false } }))).toBe(false);
+
+    themeHost.style.setProperty("--ha-card-background", "#1c1c1c");
+    expect(detectDarkTheme(themeHost, makeMockHass())).toBe(true);
+    themeHost.style.setProperty("--ha-card-background", "#fff");
+    expect(detectDarkTheme(themeHost, makeMockHass())).toBe(false);
+    themeHost.style.removeProperty("--ha-card-background");
+    themeHost.style.setProperty("--card-background-color", "rgb(20, 22, 26)");
+    expect(detectDarkTheme(themeHost, makeMockHass())).toBe(true);
+    themeHost.style.setProperty("--card-background-color", "invalid-color");
+    expect(detectDarkTheme(themeHost, makeMockHass())).toBe(false);
+    expect(detectDarkTheme(null, null)).toBe(false);
+    themeHost.remove();
   });
 
   it("unrefs Node-style timer handles safely and returns the original handle", () => {

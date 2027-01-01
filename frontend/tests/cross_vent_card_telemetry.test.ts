@@ -244,28 +244,29 @@ describe("MeltemCrossVentilationCard telemetry & airflow preview", () => {
     const { card: cardA, push } = await mountSubCrossVentCard(activePayload, { show_header: true });
     const { card: cardB } = await mountSubCrossVentCard(activePayload, { show_header: true });
 
-    // Balanced preview omits duplicate header pill while house SVG overlay shows exact delta & Balanced,
+    // Balanced preview omits duplicate header pill while Iso Glass Stage shows exact delta & Balanced,
     // has zero <text> nodes, unique gradient IDs across 2 cards, and active WAAPI flow rates.
     const svgA = queryRequired<SVGSVGElement>(cardA, ".mv-cv-stage .mv-hf-svg");
     const svgB = queryRequired<SVGSVGElement>(cardB, ".mv-cv-stage .mv-hf-svg");
     expect(svgA.querySelectorAll("text")).toHaveLength(0);
-    expect(svgA.getAttribute("viewBox")).toBe("0 0 264 106");
+    expect(svgA.getAttribute("viewBox")).toBe("0 0 420 132");
     expect(svgA.classList.contains("is-unbalanced")).toBe(false);
+    expect(svgA.classList.contains("is-xray")).toBe(true);
     expect(cardA.shadowRoot?.querySelector(".mv-cv-preview-head .mv-chip")).toBeNull();
-    expect(queryRequired(cardA, ".mv-cv-stage-house .mv-hf-overlay").textContent).toContain(
+    expect(queryRequired(cardA, ".mv-cv-stage .mv-hf-balance-pill").textContent).toContain(
       "Balanced",
     );
     expect(cardA.shadowRoot?.querySelector(".mv-cv-imbalance-note")).toBeNull();
     const flowLines = Array.from(svgA.querySelectorAll(".mv-hf-flow-line"));
-    expect(flowLines).toHaveLength(3);
+    expect(flowLines).toHaveLength(9);
     for (const line of flowLines) {
       expect(Number(line.getAttribute("data-mv-rate"))).toBeGreaterThan(0);
     }
 
     const gradsA = Array.from(svgA.querySelectorAll("linearGradient")).map((el) => el.id);
     const gradsB = Array.from(svgB.querySelectorAll("linearGradient")).map((el) => el.id);
-    expect(gradsA).toHaveLength(2);
-    expect(gradsB).toHaveLength(2);
+    expect(gradsA).toHaveLength(7);
+    expect(gradsB).toHaveLength(7);
     expect(gradsA[0]).not.toBe(gradsB[0]);
     expect(gradsA[1]).not.toBe(gradsB[1]);
 
@@ -275,8 +276,8 @@ describe("MeltemCrossVentilationCard telemetry & airflow preview", () => {
     expect(queryRequired(cardA, ".mv-cv-preview").classList.contains("is-unbalanced")).toBe(true);
     expect(queryRequired(cardA, ".mv-hf-svg").classList.contains("is-unbalanced")).toBe(true);
     expect(cardA.shadowRoot?.querySelector(".mv-cv-preview-head .mv-chip")).toBeNull();
-    expect(queryRequired(cardA, ".mv-cv-stage-house .mv-hf-overlay").textContent).toContain("+30");
-    expect(queryRequired(cardA, ".mv-cv-stage-house .mv-hf-overlay").textContent).toContain(
+    expect(queryRequired(cardA, ".mv-cv-stage .mv-hf-balance-pill").textContent).toContain("+30");
+    expect(queryRequired(cardA, ".mv-cv-stage .mv-hf-balance-pill").textContent).toContain(
       "Overpressure",
     );
     expect(queryRequired(cardA, ".mv-cv-imbalance-note").textContent).toContain("Auto-balance off");
@@ -285,13 +286,13 @@ describe("MeltemCrossVentilationCard telemetry & airflow preview", () => {
     // Swapping direction switches to underpressure (−30 m³/h · Underpressure).
     clickButton(cardA, ".mv-cv-swap-btn");
     await cardA.updateComplete;
-    expect(queryRequired(cardA, ".mv-cv-stage-house .mv-hf-overlay").textContent).toContain(
+    expect(queryRequired(cardA, ".mv-cv-stage .mv-hf-balance-pill").textContent).toContain(
       "\u221230",
     );
-    expect(queryRequired(cardA, ".mv-cv-stage-house .mv-hf-overlay").textContent).toContain(
+    expect(queryRequired(cardA, ".mv-cv-stage .mv-hf-balance-pill").textContent).toContain(
       "Underpressure",
     );
-    expect(queryRequired(cardA, ".mv-cv-stage-house .mv-hf-dir").getAttribute("title")).toBe(
+    expect(queryRequired(cardA, ".mv-cv-stage .mv-hf-balance-pill").getAttribute("title")).toBe(
       "Underpressure",
     );
     expect(queryRequired(cardA, ".mv-cv-unbalanced-warning").textContent).toContain(
@@ -380,11 +381,11 @@ describe("MeltemCrossVentilationCard telemetry & airflow preview", () => {
       }
     }
 
-    // Gateway offline switches preview SVG arrows to static idle lines.
+    // Gateway offline switches preview SVG waves to static idle guides.
     push({ ...activePayload, gateway_connected: false });
     await cardA.updateComplete;
     expect(cardA.shadowRoot?.querySelectorAll(".mv-hf-flow-line")).toHaveLength(0);
-    expect(cardA.shadowRoot?.querySelectorAll(".mv-hf-idle")).toHaveLength(3);
+    expect(cardA.shadowRoot?.querySelectorAll(".mv-hf-guide.is-idle")).toHaveLength(2);
 
     // prefers-reduced-motion: reduce cancels WAAPI flow animations (data-mv-rate="0") cleanly.
     const origMatchMedia = window.matchMedia;

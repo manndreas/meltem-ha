@@ -106,9 +106,9 @@ describe("<meltem-house-control-card> rendering & navigation", () => {
     expect(thermalChips[0].textContent).toContain("Heat recovery: 380\u00a0W · 14.2\u00a0kWh");
     expect(thermalChips[1].textContent).toContain("Heat loss: 55\u00a0W · 2.1\u00a0kWh");
 
-    // Mini capacity progress bars are removed while balance track remains beneath the house SVG.
+    // Mini capacity progress bars are removed while pressure balance bar remains beneath the house SVG.
     expect(queryEl(card, ".mv-flow-track")).toBeNull();
-    expect(requireEl(card, ".mv-balance-track").getAttribute("aria-hidden")).toBe("true");
+    expect(requireEl(card, ".mv-hf-bottom-bar").getAttribute("aria-hidden")).toBe("true");
     const posFill = requireEl(card, ".mv-balance-fill.dir-positive");
     const negFill = requireEl(card, ".mv-balance-fill.dir-negative");
     expect(posFill.getAttribute("style")).not.toBe("width: 0%;");
@@ -377,7 +377,7 @@ describe("<meltem-house-control-card> rendering & navigation", () => {
     expect(requireEl(card, ".mv-flow-cell.is-supply .mv-flow-partial").textContent).toBe("(2/3)");
     expect(requireEl(card, ".mv-flow-cell.is-extract").textContent).toContain("65");
     expect(requireEl(card, ".mv-flow-cell.is-extract .mv-flow-partial").textContent).toBe("(2/3)");
-    expect(requireEl(card, ".mv-hf-overlay").textContent).toContain("+5");
+    expect(requireEl(card, ".mv-hf-balance-pill").textContent).toContain("+5");
     expect(requireEl(card, ".mv-incomplete-wrap").textContent).toContain("Unvollständig (2/3)");
     expect(requireEl(card, ".mv-house-header-end").textContent).toContain("Außen 7,4");
     const incompleteTip = requireEl<MeltemTooltip>(card, ".mv-incomplete-wrap mv-tooltip");
@@ -411,7 +411,7 @@ describe("<meltem-house-control-card> rendering & navigation", () => {
     );
     await card.updateComplete;
     expect(requireEl(card, ".mv-flow-cell .mv-sr-only").textContent).toBe("Unavailable");
-    expect(requireEl(card, ".mv-hf-stage .mv-hf-val.is-muted").textContent).toBe("—");
+    expect(requireEl(card, ".mv-hf-balance-pill.is-muted").textContent).toContain("—");
   });
 
   it("routes Filter due-soon, X/Y online, and gateway_offline alert to Maintenance with standalone more-info fallback", async () => {
@@ -571,8 +571,8 @@ describe("<meltem-house-control-card> rendering & navigation", () => {
     const extractCell = requireEl(card, ".mv-flow-cell.is-extract");
     expect(supplyCell.getAttribute("title")).toBe("32% of 297 m³/h total installed capacity");
     expect(extractCell.getAttribute("title")).toBe("34% of 297 m³/h total installed capacity");
-    expect(supplyCell.querySelector(".mv-flow-meta")?.textContent).toBe("32%");
-    expect(extractCell.querySelector(".mv-flow-meta")?.textContent).toBe("34%");
+    expect(supplyCell.querySelector(".mv-flow-meta")?.textContent?.trim()).toBe("Supply · 32%");
+    expect(extractCell.querySelector(".mv-flow-meta")?.textContent?.trim()).toBe("34% · Extract");
     expect(supplyCell.querySelector(".mv-sr-only")?.textContent).toBe(
       "32% of 297 m³/h total installed capacity",
     );
@@ -697,24 +697,26 @@ describe("<meltem-house-control-card> rendering & navigation", () => {
     expect(svgA.getAttribute("aria-hidden")).toBe("true");
     const gradsA = Array.from(svgA.querySelectorAll("linearGradient")).map((el) => el.id);
     const gradsB = Array.from(svgB.querySelectorAll("linearGradient")).map((el) => el.id);
-    expect(gradsA).toHaveLength(2);
-    expect(gradsB).toHaveLength(2);
+    expect(gradsA).toHaveLength(7);
+    expect(gradsB).toHaveLength(7);
     expect(gradsA[0]).not.toBe(gradsB[0]);
     expect(gradsA[1]).not.toBe(gradsB[1]);
 
-    // Active cross-ventilation shows arched interior streamline (no inner fanning streams), WAAPI data-mv-rate, and side breakdowns.
+    // Active cross-ventilation shows X-ray interior streamlines, WAAPI data-mv-rate, and side breakdowns.
     const interiorLine = requireEl(cardA, ".mv-hf-flow-line.is-interior");
     expect(Number(interiorLine.getAttribute("data-mv-rate"))).toBeGreaterThan(0);
-    expect(svgA.querySelectorAll(".mv-hf-inner-stream")).toHaveLength(0);
-    expect(requireEl(cardA, ".mv-flow-cell.is-supply .mv-flow-meta").textContent).toBe(
+    expect(svgA.classList.contains("is-xray")).toBe(true);
+    expect(requireEl(cardA, ".mv-flow-cell.is-supply .mv-flow-meta").textContent?.trim()).toBe(
       "Bedroom 30 · Living 30",
     );
-    expect(requireEl(cardA, ".mv-flow-cell.is-extract .mv-flow-meta").textContent).toBe("Bath 60");
-    expect(requireEl(cardA, ".mv-hf-overlay .mv-hf-dir.is-cross").textContent).toBe("Cross-vent");
+    expect(requireEl(cardA, ".mv-flow-cell.is-extract .mv-flow-meta").textContent?.trim()).toBe(
+      "Bath 60",
+    );
+    expect(requireEl(cardA, ".mv-hf-balance-pill").textContent).toContain("Balanced");
 
-    // Balance track sits cleanly beneath the house SVG stage (outside .mv-hf-stage).
+    // Pressure balance bar sits cleanly beneath the house SVG stage (outside .mv-hf-stage).
     expect(queryEl(cardA, ".mv-hf-stage .mv-balance-track")).toBeNull();
-    expect(queryEl(cardA, ".mv-balance-cell > .mv-balance-track")).not.toBeNull();
+    expect(queryEl(cardA, ".mv-hf-bottom-bar .mv-balance-track")).not.toBeNull();
 
     // IntersectionObserver & document visibilitychange pause both the house SVG/WAAPI and pending status chip.
     const pendingChip = requireEl(cardA, ".mv-pending-pulse");
@@ -755,7 +757,7 @@ describe("<meltem-house-control-card> rendering & navigation", () => {
       }
     }
 
-    // Stopped 0/0 renders static idle arrows, zero animated flow lines, hidden inner streams, and Off pill.
+    // Stopped 0/0 renders idle guides, zero animated flow lines, and Off pill.
     push(
       makeHousePayload({
         total_supply_air_flow: 0,
@@ -765,10 +767,10 @@ describe("<meltem-house-control-card> rendering & navigation", () => {
     );
     await cardA.updateComplete;
     expect(queryAll(cardA, ".mv-hf-flow-line")).toHaveLength(0);
-    expect(queryAll(cardA, ".mv-hf-idle")).toHaveLength(2);
-    expect(requireEl(cardA, ".mv-hf-overlay .mv-hf-dir.is-off").textContent).toBe("Off");
+    expect(queryAll(cardA, ".mv-hf-guide.is-idle")).toHaveLength(2);
+    expect(requireEl(cardA, ".mv-hf-balance-pill").textContent).toContain("Off");
 
-    // Fully unknown incomplete totals render static idle arrows, muted dash, and tooltip outside any <button>.
+    // Fully unknown incomplete totals render idle guides, muted dash, and tooltip outside any <button>.
     push(
       makeHouseWithUnits(
         [
@@ -790,9 +792,7 @@ describe("<meltem-house-control-card> rendering & navigation", () => {
     );
     await cardA.updateComplete;
     expect(queryAll(cardA, ".mv-hf-flow-line")).toHaveLength(0);
-    expect(queryEl(cardA, "div.mv-balance-cell.mv-hf-center")).not.toBeNull();
-    expect(queryEl(cardA, "button.mv-balance-cell")).toBeNull();
-    expect(queryEl(cardA, ".mv-hf-stage .mv-hf-val.is-muted")?.textContent).toBe("—");
+    expect(queryEl(cardA, ".mv-hf-balance-pill.is-muted")?.textContent).toContain("—");
     expect(queryEl(cardA, ".mv-hf-stage .mv-incomplete-wrap")).toBeNull();
     expect(queryEl(cardA, ".mv-incomplete-wrap mv-tooltip")).not.toBeNull();
 
@@ -807,7 +807,7 @@ describe("<meltem-house-control-card> rendering & navigation", () => {
     );
     await cardA.updateComplete;
     expect(queryAll(cardA, ".mv-hf-flow-line")).toHaveLength(0);
-    expect(queryAll(cardA, ".mv-hf-idle")).toHaveLength(2);
+    expect(queryAll(cardA, ".mv-hf-guide.is-idle")).toHaveLength(2);
 
     push(
       makeHousePayload({
@@ -820,9 +820,9 @@ describe("<meltem-house-control-card> rendering & navigation", () => {
     );
     await cardA.updateComplete;
     expect(queryAll(cardA, ".mv-hf-flow-line")).toHaveLength(0);
-    expect(queryAll(cardA, ".mv-hf-idle")).toHaveLength(2);
+    expect(queryAll(cardA, ".mv-hf-guide.is-idle")).toHaveLength(2);
 
-    // Unbalanced active cross-ventilation marks house SVG .is-unbalanced with asymmetric arrow widths.
+    // Unbalanced active cross-ventilation marks house SVG .is-unbalanced with asymmetric wave widths.
     push(
       makeHousePayload({
         available_unit_count: 2,
@@ -840,10 +840,15 @@ describe("<meltem-house-control-card> rendering & navigation", () => {
     );
     await cardA.updateComplete;
     expect(requireEl(cardA, ".mv-hf-svg").classList.contains("is-unbalanced")).toBe(true);
-    expect(requireEl(cardA, ".mv-hf-flow-line.is-supply").getAttribute("stroke-width")).toBe("3.1");
-    expect(requireEl(cardA, ".mv-hf-flow-line.is-extract").getAttribute("stroke-width")).toBe("2");
+    const supplyW = Number(
+      requireEl(cardA, ".mv-hf-flow-line.is-supply").getAttribute("stroke-width"),
+    );
+    const extractW = Number(
+      requireEl(cardA, ".mv-hf-flow-line.is-extract").getAttribute("stroke-width"),
+    );
+    expect(supplyW).toBeGreaterThan(extractW);
 
-    // Normal balanced active overview renders outer + compact inward fanning streams (4 animated paths total).
+    // Normal balanced active overview renders 3 supply + 3 extract laminar wave paths (6 total).
     push(
       makeHousePayload({
         units: [],
@@ -853,9 +858,9 @@ describe("<meltem-house-control-card> rendering & navigation", () => {
       }),
     );
     await cardA.updateComplete;
-    expect(queryAll(cardA, ".mv-hf-flow-line")).toHaveLength(4);
-    expect(queryAll(cardA, ".mv-hf-inner-stream")).toHaveLength(2);
-    expect(requireEl(cardA, ".mv-hf-overlay .mv-hf-dir.is-balanced").textContent).toBe("Balanced");
+    expect(queryAll(cardA, ".mv-hf-flow-line")).toHaveLength(6);
+    expect(requireEl(cardA, ".mv-hf-svg").classList.contains("is-xray")).toBe(false);
+    expect(requireEl(cardA, ".mv-hf-balance-pill").textContent).toContain("Balanced");
 
     cardB.remove();
   });

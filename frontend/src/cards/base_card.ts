@@ -170,8 +170,8 @@ export abstract class MeltemWidgetCard<
     _hadConfig: boolean,
   ): void {}
 
-  protected _hassReactivitySignature(_hass: HomeAssistant | null | undefined): string | null {
-    return null;
+  protected _hassReactivitySignature(hass: HomeAssistant | null | undefined): string | null {
+    return typeof hass?.themes?.darkMode === "boolean" ? String(hass.themes.darkMode) : null;
   }
 
   protected _onHassChanged(
