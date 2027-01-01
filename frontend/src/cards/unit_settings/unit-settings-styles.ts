@@ -88,6 +88,8 @@ export const UNIT_SETTINGS_STYLES = css`
   }
 
   .us-single-section {
+    container-type: inline-size;
+    container-name: us-section;
     display: flex;
     flex-direction: column;
     gap: 14px;
@@ -1197,7 +1199,7 @@ export const UNIT_SETTINGS_STYLES = css`
     }
   }
 
-  @container us-section (max-width: 500px) {
+  @container us-section (max-width: 520px) {
     .us-split-cols {
       grid-template-columns: minmax(0, 1fr);
       gap: 14px;
@@ -1213,9 +1215,7 @@ export const UNIT_SETTINGS_STYLES = css`
       padding-top: 14px;
       border-top: 1px solid var(--mv-divider);
     }
-  }
 
-  @container us-section (max-width: 460px) {
     .us-disclosure-body {
       padding-inline-start: 0;
     }

@@ -294,6 +294,8 @@ export class MeltemHeatRecoveryCard extends MeltemWidgetCard<HrvCardConfig, Room
           ${renderEntityChip(this, {
             icon: flowBadge.icon,
             label: flowBadge.label,
+            title: flowBadge.tooltip,
+            ariaLabel: flowBadge.tooltip,
             tone: flowBadge.tone,
             extraClass: "mv-hrv-status-pill",
           })}

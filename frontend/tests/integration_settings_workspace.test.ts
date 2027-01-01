@@ -43,6 +43,7 @@ function makeRoom(
     has_humidity_sensor: true,
     volume_m3: 80,
     surface_temperature_entity: "sensor.wall_living",
+    device_url: "/config/devices/device/dev_living",
     ...overrides,
   };
 }
@@ -57,6 +58,7 @@ function makePayload(
     entry_id: "entry_1",
     can_manage: true,
     integration_url: "/config/integrations/integration/meltem_ventilation",
+    gateway_device_url: "/config/devices/device/dev_gateway",
     show_sidebar_dashboard: true,
     room_sort_mode: "floor_and_name",
     room_order: [],
@@ -521,7 +523,29 @@ describe("integration-settings-sections", () => {
     rateInput.dispatchEvent(new Event("input"));
     expect(currentDraft.max_requests_per_second).toBe("3.5");
     expect(container.querySelector(".ig-error-text")).not.toBeNull();
-    expect(container.querySelector("a.ig-link-btn")).not.toBeNull();
+    const gwLink = container.querySelector<HTMLAnchorElement>(
+      'a.ig-link-btn[href="/config/devices/device/dev_gateway"]',
+    )!;
+    expect(gwLink).not.toBeNull();
+    const gwNav = captureEvents(window, "location-changed");
+    gwLink.click();
+    expect(gwNav.events.length).toBeGreaterThanOrEqual(1);
+    expect(window.location.pathname).toBe("/config/devices/device/dev_gateway");
+
+    // Advanced section without gateway device link or integration URL
+    render(
+      renderIntegrationSettingsSectionBody(
+        "advanced",
+        makeSectionCtx({
+          payload: makePayload({ gateway_device_url: null, integration_url: null }),
+          draft: currentDraft,
+          errors: [],
+          onUpdateDraft: updateDraft,
+        }),
+      ),
+      container,
+    );
+    expect(container.querySelector("a.ig-link-btn")).toBeNull();
   });
 });
 
@@ -760,15 +784,34 @@ describe("integration-settings-workspace", () => {
     mobileSub.dispatchEvent(new Event("change"));
     expect(onSelectRoomSubpage).toHaveBeenCalledWith("schedule");
 
-    // Click open room button -> dispatches location-changed
+    // Click open device link & open room button -> both dispatch location-changed
     const navEvents = captureEvents(window, "location-changed");
+    const openDeviceLink = container.querySelector<HTMLAnchorElement>(".ig-ws-open-device-btn")!;
+    expect(openDeviceLink.getAttribute("href")).toBe("/config/devices/device/dev_living");
+    openDeviceLink.click();
+    expect(window.location.pathname).toBe("/config/devices/device/dev_living");
     container.querySelector<HTMLButtonElement>(".ig-ws-open-room-btn")!.click();
-    expect(navEvents.events.length).toBeGreaterThanOrEqual(1);
+    expect(navEvents.events.length).toBeGreaterThanOrEqual(2);
 
-    // Render room detail pane for schedule subpage with entryId = null and room without floor/profile
+    // Render room detail pane for schedule subpage with entryId = null and room without floor/profile/device_url
     render(
       renderSettingsWorkspace(
         makeWorkspaceCtx({
+          payload: makePayload({
+            rooms: [
+              makeRoom(),
+              makeRoom({
+                key: "office",
+                name: "Büro",
+                slave: 3,
+                floor_name: null,
+                has_humidity_sensor: false,
+                volume_m3: null,
+                surface_temperature_entity: null,
+                device_url: null,
+              }),
+            ],
+          }),
           activeNode: "room:office",
           roomSubpage: "schedule",
           entryId: null,
@@ -777,6 +820,7 @@ describe("integration-settings-workspace", () => {
       ),
       container,
     );
+    expect(container.querySelector(".ig-ws-open-device-btn")).toBeNull();
     expect(container.querySelector(".ig-ws-open-room-btn")).toBeNull();
     expect(container.querySelector("mv-embedded-card-host")).not.toBeNull();
   });

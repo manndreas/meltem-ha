@@ -1208,102 +1208,120 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
           <div class="mv-house-body" @keydown=${this._onActionsKeyDown}>
             <div class="mv-house-main">
               ${flowKpis.template}
-              ${renderHouseActions({
-                host: this,
-                data: resolvedData,
-                cvPath: this._config.cross_ventilation_path,
-                cvFavorites: this._cvFavorites,
-                busy: this._busy,
-                busyTargetCount: this._busyTargetCount,
-                busyDoneCount: this._busyDoneCount,
-                animPaused: this._animVis.paused,
-                presetMenuOpen: this._presetMenuOpen,
-                cvMenuOpen: this._cvMenuOpen,
-                customOpen: this._customOpen,
-                customPanel: renderHouseCustomPanel({
+              <div class="mv-house-side">
+                ${renderHouseActions({
+                  host: this,
                   data: resolvedData,
-                  customOpen: this._customOpen,
-                  customCoupled: this._customCoupled,
-                  customSupply: this._customSupply,
-                  customExtract: this._customExtract,
-                  customSupplyPreview: this._customSupplyPreview,
-                  customExtractPreview: this._customExtractPreview,
+                  cvPath: this._config.cross_ventilation_path,
+                  cvFavorites: this._cvFavorites,
                   busy: this._busy,
-                  house,
-                  common,
-                  lang,
-                  controlsDisabled,
-                  onToggleCustomCoupled: (cap) => this._toggleCustomCoupled(cap),
-                  onCustomPreview: (stream, ev) => this._onCustomSliderPreview(stream, ev),
-                  onCustomCommit: (stream, ev) => this._onCustomSliderCommit(stream, ev),
-                  onCustomCancel: (stream) => this._onCustomSliderCancel(stream),
-                  onCancelCustomPanel: () => this._cancelCustomPanel(),
-                  onApplyCustom: (supply, extract) =>
-                    void this._applyHouseAirflow(
-                      resolvedData,
-                      supply,
-                      extract,
-                      {
-                        full: house.toast_house_sent,
-                        partial: house.toast_house_sent_partial,
-                      },
-                      {
-                        closeCustomOnSuccess: true,
-                        forbidAllZero: true,
-                        restoreFocusSelector: ".mv-preset-custom",
-                      },
-                    ),
-                }),
-                allOffConfirmPanel: renderHouseAllOffConfirm({
-                  data: resolvedData,
+                  busyTargetCount: this._busyTargetCount,
+                  busyDoneCount: this._busyDoneCount,
+                  animPaused: this._animVis.paused,
+                  presetMenuOpen: this._presetMenuOpen,
+                  cvMenuOpen: this._cvMenuOpen,
+                  customOpen: this._customOpen,
+                  customPanel: renderHouseCustomPanel({
+                    data: resolvedData,
+                    customOpen: this._customOpen,
+                    customCoupled: this._customCoupled,
+                    customSupply: this._customSupply,
+                    customExtract: this._customExtract,
+                    customSupplyPreview: this._customSupplyPreview,
+                    customExtractPreview: this._customExtractPreview,
+                    busy: this._busy,
+                    house,
+                    common,
+                    lang,
+                    controlsDisabled,
+                    onToggleCustomCoupled: (cap) => this._toggleCustomCoupled(cap),
+                    onCustomPreview: (stream, ev) => this._onCustomSliderPreview(stream, ev),
+                    onCustomCommit: (stream, ev) => this._onCustomSliderCommit(stream, ev),
+                    onCustomCancel: (stream) => this._onCustomSliderCancel(stream),
+                    onCancelCustomPanel: () => this._cancelCustomPanel(),
+                    onApplyCustom: (supply, extract) =>
+                      void this._applyHouseAirflow(
+                        resolvedData,
+                        supply,
+                        extract,
+                        {
+                          full: house.toast_house_sent,
+                          partial: house.toast_house_sent_partial,
+                        },
+                        {
+                          closeCustomOnSuccess: true,
+                          forbidAllZero: true,
+                          restoreFocusSelector: ".mv-preset-custom",
+                        },
+                      ),
+                  }),
+                  allOffConfirmPanel: renderHouseAllOffConfirm({
+                    data: resolvedData,
+                    confirm: this._confirm,
+                    house,
+                    common,
+                    controlsDisabled,
+                    airflowTargetCount:
+                      airflowTarget?.targetCount ?? resolvedData.available_unit_count,
+                    onConfirmAllOff: () =>
+                      void this._applyHouseAirflow(
+                        resolvedData,
+                        0,
+                        0,
+                        {
+                          full: house.toast_house_off,
+                          partial: house.toast_house_off_partial,
+                        },
+                        { closeCustomOnStart: true, restoreFocusSelector: ".mv-preset-off" },
+                      ),
+                  }),
+                  intensiveConfirmPanel: renderHouseIntensiveConfirm({
+                    data: resolvedData,
+                    confirm: this._confirm,
+                    house,
+                    common,
+                    baseDisabled,
+                    onToggleIntensive: (turnOff) =>
+                      void this._toggleHouseIntensive(resolvedData, turnOff, house),
+                  }),
                   confirm: this._confirm,
                   house,
                   common,
                   controlsDisabled,
-                  airflowTargetCount:
-                    airflowTarget?.targetCount ?? resolvedData.available_unit_count,
-                  onConfirmAllOff: () =>
-                    void this._applyHouseAirflow(
-                      resolvedData,
-                      0,
-                      0,
-                      {
-                        full: house.toast_house_off,
-                        partial: house.toast_house_off_partial,
-                      },
-                      { closeCustomOnStart: true, restoreFocusSelector: ".mv-preset-off" },
-                    ),
-                }),
-                intensiveConfirmPanel: renderHouseIntensiveConfirm({
-                  data: resolvedData,
-                  confirm: this._confirm,
-                  house,
-                  common,
                   baseDisabled,
-                  onToggleIntensive: (turnOff) =>
-                    void this._toggleHouseIntensive(resolvedData, turnOff, house),
-                }),
-                confirm: this._confirm,
-                house,
-                common,
-                controlsDisabled,
-                baseDisabled,
-                onTogglePresetMenu: () => this._togglePresetMenu(),
-                onClosePresetMenu: (restoreFocus) => this._closePresetMenu(restoreFocus),
-                onToggleCvMenu: () => this._toggleCvMenu(),
-                onCloseCvMenu: (restoreFocus) => this._closeCvMenu(restoreFocus),
-                onMenuTriggerKeyDown: (ev, menu) => this._onMenuTriggerKeyDown(ev, menu),
-                onApplyPreset: (preset, title) =>
-                  void this._applyHousePreset(resolvedData, preset, title, house),
-                onApplySensorMode: () => void this._applyHouseSensorMode(resolvedData, common),
-                onApplyProgramMode: (mode, title) =>
-                  void this._applyHouseProgramMode(resolvedData, mode, title, house),
-                onIntensiveClick: () => this._onIntensiveClick(resolvedData, house),
-                onApplyCvFavorite: (fav, resolved) =>
-                  void this._applyCrossVentFavorite(resolvedData, fav, resolved, house),
-                onToggleCustomSlider: () => this._toggleCustomSlider(resolvedData),
-                onToggleConfirmAllOff: () => this._toggleConfirmAllOff(),
-              })}
+                  onTogglePresetMenu: () => this._togglePresetMenu(),
+                  onClosePresetMenu: (restoreFocus) => this._closePresetMenu(restoreFocus),
+                  onToggleCvMenu: () => this._toggleCvMenu(),
+                  onCloseCvMenu: (restoreFocus) => this._closeCvMenu(restoreFocus),
+                  onMenuTriggerKeyDown: (ev, menu) => this._onMenuTriggerKeyDown(ev, menu),
+                  onApplyPreset: (preset, title) =>
+                    void this._applyHousePreset(resolvedData, preset, title, house),
+                  onApplySensorMode: () => void this._applyHouseSensorMode(resolvedData, common),
+                  onApplyProgramMode: (mode, title) =>
+                    void this._applyHouseProgramMode(resolvedData, mode, title, house),
+                  onIntensiveClick: () => this._onIntensiveClick(resolvedData, house),
+                  onApplyCvFavorite: (fav, resolved) =>
+                    void this._applyCrossVentFavorite(resolvedData, fav, resolved, house),
+                  onToggleCustomSlider: () => this._toggleCustomSlider(resolvedData),
+                  onToggleConfirmAllOff: () => this._toggleConfirmAllOff(),
+                })}
+                ${renderHouseVentilationConcept({
+                  host: this,
+                  data: resolvedData,
+                  allowRoomNav,
+                  dinExpanded: this._dinExpanded,
+                  confirm: this._confirm,
+                  controlsDisabled,
+                  busy: this._busy,
+                  lang,
+                  house,
+                  common,
+                  onToggleDinExpanded: (open) => this._onToggleDinExpanded(open),
+                  onSelectDinStage: (stageKey) => this._toggleConfirmDinStage(stageKey),
+                  onConfirmDinStage: (stage, plan) =>
+                    this._applyDinStage(resolvedData, stage, plan, house),
+                })}
+              </div>
             </div>
 
             ${renderHouseActionErrorBox({
@@ -1322,22 +1340,6 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
             data: resolvedData,
             lang,
             common,
-          })}
-          ${renderHouseVentilationConcept({
-            host: this,
-            data: resolvedData,
-            allowRoomNav,
-            dinExpanded: this._dinExpanded,
-            confirm: this._confirm,
-            controlsDisabled,
-            busy: this._busy,
-            lang,
-            house,
-            common,
-            onToggleDinExpanded: (open) => this._onToggleDinExpanded(open),
-            onSelectDinStage: (stageKey) => this._toggleConfirmDinStage(stageKey),
-            onConfirmDinStage: (stage, plan) =>
-              this._applyDinStage(resolvedData, stage, plan, house),
           })}
         </div>
       </ha-card>

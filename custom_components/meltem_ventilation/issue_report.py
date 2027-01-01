@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import platform
 import re
 import time
 from collections import Counter
@@ -45,9 +46,12 @@ from .const import (
     profile_label,
 )
 from .diagnostics import connection_secrets, redact_error
+from .gateway_pairing import evaluate_gateway_clock
 from .models import (
     EMPTY_READ_HEALTH,
     EMPTY_ROOM_STATE,
+    GatewayClockStatus,
+    GatewayIdentityInfo,
     RoomConfig,
     RoomState,
     WriteStatus,
@@ -272,8 +276,28 @@ def _sanitize_single_line(
     return collapsed
 
 
+def _format_gateway_identity(identity: GatewayIdentityInfo | None) -> str:
+    """Format cached gateway model, firmware version, and build date without PII."""
+
+    if identity is None:
+        return "unknown"
+    parts: list[str] = []
+    if (name := opt_str(identity.product_name)) is not None:
+        parts.append(name)
+    fw = opt_int_or_none(identity.software_version)
+    build_date = opt_str(identity.software_build_date)
+    if fw is not None and build_date is not None:
+        parts.append(f"FW {fw} ({build_date})")
+    elif fw is not None:
+        parts.append(f"FW {fw}")
+    elif build_date is not None:
+        parts.append(f"({build_date})")
+    return ", ".join(parts) if parts else "unknown"
+
+
 def _build_environment_section(
     hass: HomeAssistant,
+    coordinator: MeltemDataUpdateCoordinator,
     entry: ConfigEntry[Any] | None,
 ) -> str:
     """Build the redacted ``environment`` issue form field."""
@@ -301,23 +325,30 @@ def _build_environment_section(
         )
         rate_label = f"{_format_number(rate_value)} req/s"
 
+    gateway_fw = _format_gateway_identity(coordinator.gateway_identity)
     return "\n".join(
         (
             ha_line,
+            f"Python: {platform.python_version()}",
             f"Meltem Modbus: {cached_manifest_version()}",
+            f"Gateway firmware: {gateway_fw}",
             f"Gateway connection: {connection_label}",
             f"Request rate cap: {rate_label}",
         )
     )
 
 
-def _unit_fault_active(state: RoomState) -> bool:
-    return (
-        state.error_status is True
-        or state.device_fault is True
-        or state.value_error_status is True
-        or state.rf_comm_status is True
-    )
+def _unit_fault_flags(state: RoomState) -> list[str]:
+    flags: list[str] = []
+    if state.error_status is True:
+        flags.append("err")
+    if state.device_fault is True:
+        flags.append("device-fault")
+    if state.value_error_status is True:
+        flags.append("val-err")
+    if state.rf_comm_status is True:
+        flags.append("rf-err")
+    return flags
 
 
 def _collect_unit_snapshots(
@@ -366,9 +397,7 @@ def _collect_unit_snapshots(
             if status in _WRITE_ISSUE_STATUSES:
                 write_issues.append(f"{write_key}:{status}")
 
-        extra_flags: list[str] = []
-        if _unit_fault_active(state):
-            extra_flags.append("fault")
+        extra_flags = _unit_fault_flags(state)
         if state.frost_protection_active is True:
             extra_flags.append("frost")
         if stale_flag:
@@ -377,9 +406,15 @@ def _collect_unit_snapshots(
             extra_flags.append("write-issue")
 
         parts: list[str] = [profile_label(room.profile)]
+        if (pid := opt_int_or_none(room.product_id)) is not None:
+            parts.append(f"PID {pid}")
         if (fw := opt_int_or_none(state.software_version)) is not None:
             parts.append(f"FW {fw}")
         parts.append("online" if online else "offline")
+        if (op_mode := opt_str(state.operation_mode)) is not None:
+            parts.append(f"mode={op_mode}")
+        if (rf_dbm := opt_int_or_none(state.rf_signal_strength)) is not None:
+            parts.append(f"RF {rf_dbm} dBm")
         parts.extend(extra_flags)
 
         room_error = last_room_errors.get(room.key)
@@ -439,8 +474,65 @@ def _render_unit_section(
     return "\n".join(lines)
 
 
-def _build_gateway_line(coordinator: MeltemDataUpdateCoordinator) -> str:
-    """Summarize link telemetry and active backoff from memory with zero I/O."""
+def _format_uptime(uptime_seconds: int) -> str:
+    """Format non-negative uptime seconds into a compact human string."""
+
+    if uptime_seconds < 60:
+        return "<1m"
+    minutes = uptime_seconds // 60
+    hours, rem_minutes = divmod(minutes, 60)
+    days, rem_hours = divmod(hours, 24)
+    if days > 0:
+        return f"{days}d {rem_hours}h" if rem_hours > 0 else f"{days}d"
+    if hours > 0:
+        return f"{hours}h {rem_minutes}m" if rem_minutes > 0 else f"{hours}h"
+    return f"{rem_minutes}m"
+
+
+def _format_gateway_clock_parts(
+    hass: HomeAssistant,
+    status: GatewayClockStatus | None,
+    *,
+    now: datetime,
+    sampled_at_utc: datetime | None,
+) -> list[str]:
+    """Summarize cached gateway uptime and clock alignment without I/O."""
+
+    if status is None:
+        return []
+    parts: list[str] = []
+    if (uptime := opt_int_or_none(status.uptime_seconds)) is not None and uptime >= 0:
+        parts.append(f"uptime: {_format_uptime(uptime)}")
+    tz_name = opt_str(getattr(hass.config, "time_zone", None)) or "UTC"
+    try:
+        evaluation = evaluate_gateway_clock(
+            status,
+            tz_name=tz_name,
+            now_utc=now,
+            sampled_at_utc=sampled_at_utc,
+        )
+    except ValueError:
+        return parts
+    if evaluation.state == "synced":
+        parts.append("clock: synced")
+    elif evaluation.state == "no_ntp":
+        parts.append("clock: unset")
+    elif evaluation.state == "tz_mismatch":
+        parts.append("clock: tz-mismatch")
+    else:
+        drift = evaluation.drift_seconds
+        drift_suffix = f" {drift:+d}s" if drift is not None else ""
+        parts.append(f"clock: drift{drift_suffix}")
+    return parts
+
+
+def _build_gateway_line(
+    hass: HomeAssistant,
+    coordinator: MeltemDataUpdateCoordinator,
+    *,
+    now: datetime,
+) -> str:
+    """Summarize link telemetry, active backoff, and cached clock/uptime from memory."""
 
     transport = coordinator.client.transport_diagnostics()
     connected = gateway_connected(transport)
@@ -458,11 +550,55 @@ def _build_gateway_line(coordinator: MeltemDataUpdateCoordinator) -> str:
 
     timeouts = max(0, opt_int(transport.get("consecutive_timeouts")))
     parts.append(f"timeouts: {timeouts}")
+    recycles = max(0, opt_int(transport.get("link_recycles")))
+    if recycles > 0:
+        parts.append(f"recycles: {recycles}")
 
     backoff = opt_finite_round(coordinator.backoff_seconds, 1)
     if backoff is not None and backoff > 0.0:
         parts.append(f"backoff: {_format_number(backoff)} s")
+
+    parts.extend(
+        _format_gateway_clock_parts(
+            hass,
+            coordinator.gateway_clock_status,
+            now=now,
+            sampled_at_utc=coordinator.gateway_clock_read_at_utc,
+        )
+    )
     return f"Gateway: {', '.join(parts)}"
+
+
+def _build_cumulative_line(coordinator: MeltemDataUpdateCoordinator) -> str | None:
+    """Summarize persistent cumulative request errors when non-zero."""
+
+    cumulative = coordinator.cumulative_diagnostics
+    if cumulative is None:
+        return None
+    snapshot = cumulative.diagnostics()
+    transport = snapshot.get("transport")
+    if not isinstance(transport, Mapping):
+        return None
+    attempts = max(0, opt_int(transport.get("request_attempts")))
+    failures = max(0, opt_int(transport.get("request_failures")))
+    recycles = max(0, opt_int(transport.get("link_recycles")))
+    if attempts == 0 or (failures == 0 and recycles == 0):
+        return None
+    ok_pct = 100.0 * max(0, attempts - failures) / attempts
+    detail_parts = [f"{ok_pct:.1f}% ok"]
+    by_cat = transport.get("request_failures_by_category")
+    if isinstance(by_cat, Mapping):
+        for key, label in (
+            ("no_answer", "no-answer"),
+            ("modbus_exception", "modbus-exc"),
+            ("other", "other-err"),
+        ):
+            count = max(0, opt_int(by_cat.get(key)))
+            if count > 0:
+                detail_parts.append(f"{count} {label}")
+    if recycles > 0:
+        detail_parts.append(f"{recycles} recycles")
+    return f"Cumulative: {attempts} req ({', '.join(detail_parts)})"
 
 
 def _build_active_repairs_line(
@@ -563,6 +699,7 @@ def _render_self_test_lines(
 
 def _render_diagnostics_body(
     gateway_line: str,
+    cumulative_line: str | None,
     last_job_error_line: str | None,
     repairs_line: str | None,
     unit_issue_lines: Sequence[str],
@@ -571,6 +708,8 @@ def _render_diagnostics_body(
     """Assemble the diagnostics body placed before the closing reminder line."""
 
     lines: list[str] = [gateway_line]
+    if cumulative_line is not None:
+        lines.append(cumulative_line)
     if last_job_error_line is not None:
         lines.append(last_job_error_line)
     if repairs_line is not None:
@@ -758,6 +897,7 @@ def _render_compacted_report(
     environment: str,
     snapshots: Sequence[_UnitSnapshot],
     gateway_line: str,
+    cumulative_line: str | None,
     repairs_line: str | None,
     raw_job_error: str | None,
     cleaned_self_test: Sequence[str],
@@ -767,6 +907,7 @@ def _render_compacted_report(
     unit_text = _render_unit_section(snapshots, collapse_healthy=plan.collapse_healthy)
     diag_body = _render_diagnostics_body(
         gateway_line,
+        cumulative_line,
         _format_job_error_line(raw_job_error, secrets, limit=plan.job_error_limit),
         repairs_line,
         _render_unit_issue_lines(
@@ -801,9 +942,10 @@ def build_issue_report_url(
     now_monotonic = time.monotonic()
 
     secrets = _collect_error_secrets(coordinator, entry)
-    environment = _build_environment_section(hass, entry)
+    environment = _build_environment_section(hass, coordinator, entry)
     snapshots = _collect_unit_snapshots(coordinator, now=now, now_monotonic=now_monotonic)
-    gateway_line = _build_gateway_line(coordinator)
+    gateway_line = _build_gateway_line(hass, coordinator, now=now)
+    cumulative_line = _build_cumulative_line(coordinator)
     repairs_line = _build_active_repairs_line(hass, entry)
 
     last_job_err = coordinator.last_job_error
@@ -827,6 +969,7 @@ def build_issue_report_url(
             environment=environment,
             snapshots=snapshots,
             gateway_line=gateway_line,
+            cumulative_line=cumulative_line,
             repairs_line=repairs_line,
             raw_job_error=raw_job_error,
             cleaned_self_test=cleaned_self_test,

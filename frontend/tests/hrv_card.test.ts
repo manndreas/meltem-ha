@@ -194,35 +194,49 @@ describe("hrv-logic pure helpers", () => {
 
     expect(hrvFlowModeBadge("balanced", en, common)).toEqual({
       label: common.balanced,
+      tooltip: common.balanced,
       tone: "ok",
       icon: "mdi:scale-balance",
     });
     expect(hrvFlowModeBadge("unbalanced", en, common)).toEqual({
       label: common.mode_unbalanced,
+      tooltip: common.mode_unbalanced,
       tone: "warn",
       icon: "mdi:scale-unbalanced",
     });
-    expect(hrvFlowModeBadge("unbalanced", en, common, 30.4, "m³/h", false, false, 35.2).label).toBe(
-      "Unbalanced · 30↑/35↓\u00a0m³/h",
-    );
+    expect(hrvFlowModeBadge("unbalanced", en, common, 30.4, "m³/h", false, false, 35.2)).toEqual({
+      label: "30↑/35↓\u00a0m³/h",
+      tooltip: "Unbalanced · 30↑/35↓\u00a0m³/h",
+      tone: "warn",
+      icon: "mdi:scale-unbalanced",
+    });
     expect(hrvFlowModeBadge("supply_only", en, common)).toEqual({
       label: en.state_supply_only,
+      tooltip: en.state_supply_only,
       tone: "info",
       icon: "mdi:home-import-outline",
     });
-    expect(hrvFlowModeBadge("supply_only", en, common, 40, "m³/h").label).toBe(
-      "Supply only · 40\u00a0m³/h",
-    );
+    expect(hrvFlowModeBadge("supply_only", en, common, 40, "m³/h")).toEqual({
+      label: "40↑\u00a0m³/h",
+      tooltip: "Supply only · 40\u00a0m³/h",
+      tone: "info",
+      icon: "mdi:home-import-outline",
+    });
     expect(hrvFlowModeBadge("extract_only", en, common)).toEqual({
       label: en.state_extract_only,
+      tooltip: en.state_extract_only,
       tone: "warn",
       icon: "mdi:home-export-outline",
     });
-    expect(hrvFlowModeBadge("extract_only", en, common, 0, "m³/h", false, false, 45).label).toBe(
-      "Extract only · 45\u00a0m³/h",
-    );
+    expect(hrvFlowModeBadge("extract_only", en, common, 0, "m³/h", false, false, 45)).toEqual({
+      label: "45↓\u00a0m³/h",
+      tooltip: "Extract only · 45\u00a0m³/h",
+      tone: "warn",
+      icon: "mdi:home-export-outline",
+    });
     expect(hrvFlowModeBadge("stopped", en, common)).toEqual({
-      label: en.state_stopped,
+      label: common.mode_off,
+      tooltip: en.state_stopped,
       tone: "neutral",
       icon: "mdi:fan-off",
     });
@@ -231,12 +245,18 @@ describe("hrv-logic pure helpers", () => {
       tone: "error",
       icon: "mdi:lan-disconnect",
     });
-    expect(hrvFlowModeBadge("balanced", en, common, 40.4, "m³/h").label).toBe(
-      "Balanced · 40\u00a0m³/h",
-    );
-    expect(
-      hrvFlowModeBadge("balanced", HRV_CARD_I18N.de, COMMON_UI_I18N.de, 40, "m³/h").label,
-    ).toBe("Ausgeglichen · 40\u00a0m³/h");
+    expect(hrvFlowModeBadge("balanced", en, common, 40.4, "m³/h")).toEqual({
+      label: "40\u00a0m³/h",
+      tooltip: "Balanced · 40\u00a0m³/h",
+      tone: "ok",
+      icon: "mdi:scale-balance",
+    });
+    expect(hrvFlowModeBadge("balanced", HRV_CARD_I18N.de, COMMON_UI_I18N.de, 40, "m³/h")).toEqual({
+      label: "40\u00a0m³/h",
+      tooltip: "Ausgeglichen · 40\u00a0m³/h",
+      tone: "ok",
+      icon: "mdi:scale-balance",
+    });
     expect(hrvFlowModeBadge("balanced", en, common, 0.4, "m³/h").label).toBe("Balanced");
     expect(hrvFlowModeBadge("balanced", en, common, -10, "m³/h").label).toBe("Balanced");
     expect(hrvFlowModeBadge("balanced", en, common, Number.NaN, "m³/h").label).toBe("Balanced");
@@ -708,7 +728,7 @@ describe("MeltemHeatRecoveryCard DOM rendering & interactions", () => {
     expect(card.shadowRoot?.querySelector(".mv-hrv-node-extract.is-idle")).not.toBeNull();
     expect(card.shadowRoot?.querySelector(".mv-hrv-node-exhaust.is-idle")).not.toBeNull();
     expect(card.shadowRoot?.querySelector(".mv-card-header")?.textContent).toContain(
-      "50\u00a0m³/h",
+      "50↑\u00a0m³/h",
     );
     expect(card.shadowRoot?.querySelector(".mv-alert-stack")?.classList.contains("is-empty")).toBe(
       false,
@@ -859,8 +879,8 @@ describe("MeltemHeatRecoveryCard DOM rendering & interactions", () => {
     expect(card.shadowRoot?.querySelector(".mv-hrv-svg")?.getAttribute("viewBox")).toBe(
       "0 0 260 156",
     );
-    // 4 exterior bundles x 3 strands + 2 interior cross-through bundles x 3 strands = 18 animated WAAPI paths.
-    expect(card.shadowRoot?.querySelectorAll(".mv-hrv-stream-flow").length).toBe(18);
+    // 4 exterior bundles x 3 strands = 12 animated WAAPI paths.
+    expect(card.shadowRoot?.querySelectorAll(".mv-hrv-stream-flow").length).toBe(12);
 
     // IntersectionObserver pauses WAAPI flow animations when scrolled off-screen and resumes when visible.
     const flowPath = card.shadowRoot?.querySelector<SVGPathElement>(
@@ -1020,12 +1040,12 @@ describe("MeltemHeatRecoveryCard DOM rendering & interactions", () => {
 
     const idsA = Array.from(svgA.querySelectorAll("linearGradient")).map((el) => el.id);
     const idsB = Array.from(svgB.querySelectorAll("linearGradient")).map((el) => el.id);
-    expect(idsA).toHaveLength(8);
-    expect(idsB).toHaveLength(8);
+    expect(idsA).toHaveLength(5);
+    expect(idsB).toHaveLength(5);
     expect(idsA[0]).toMatch(/^mv-hrv-fill-\d+$/);
-    expect(idsA[7]).toMatch(/^mv-hrv-fade-g-\d+$/);
+    expect(idsA[4]).toMatch(/^mv-hrv-fade-g-\d+$/);
     expect(idsA[0]).not.toBe(idsB[0]);
-    expect(idsA[7]).not.toBe(idsB[7]);
+    expect(idsA[4]).not.toBe(idsB[4]);
     expect(svgA.querySelectorAll(".mv-hrv-track")).toHaveLength(12);
   });
 

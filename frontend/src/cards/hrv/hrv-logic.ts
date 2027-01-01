@@ -44,6 +44,7 @@ export interface SchematicAirflows {
 
 export interface HrvFlowModeBadge {
   readonly label: string;
+  readonly tooltip?: string;
   readonly tone: ChipTone;
   readonly icon: string;
 }
@@ -128,51 +129,68 @@ export function hrvFlowModeBadge(
 
   switch (mode) {
     case "balanced": {
-      const flowSuffix =
-        roundedSupply !== null && roundedSupply > 0 && cleanUnit
-          ? ` · ${roundedSupply}\u00a0${cleanUnit}`
-          : "";
+      const hasFlow = roundedSupply !== null && roundedSupply > 0 && Boolean(cleanUnit);
+      const compactFlow = hasFlow ? `${roundedSupply}\u00a0${cleanUnit}` : common.balanced;
+      const fullLabel = hasFlow ? `${common.balanced} · ${compactFlow}` : common.balanced;
       return {
-        label: `${common.balanced}${flowSuffix}`,
+        label: compactFlow,
+        tooltip: fullLabel,
         tone: "ok",
         icon: "mdi:scale-balance",
       };
     }
     case "unbalanced": {
-      const flowSuffix =
-        roundedSupply !== null && roundedExtract !== null && cleanUnit
-          ? ` · ${roundedSupply}↑/${roundedExtract}↓\u00a0${cleanUnit}`
-          : "";
+      const hasFlow = roundedSupply !== null && roundedExtract !== null && Boolean(cleanUnit);
+      const compactFlow = hasFlow
+        ? `${roundedSupply}↑/${roundedExtract}↓\u00a0${cleanUnit}`
+        : common.mode_unbalanced;
+      const fullLabel = hasFlow
+        ? `${common.mode_unbalanced} · ${compactFlow}`
+        : common.mode_unbalanced;
       return {
-        label: `${common.mode_unbalanced}${flowSuffix}`,
+        label: compactFlow,
+        tooltip: fullLabel,
         tone: "warn",
         icon: "mdi:scale-unbalanced",
       };
     }
     case "supply_only": {
-      const flowSuffix =
-        roundedSupply !== null && roundedSupply > 0 && cleanUnit
-          ? ` · ${roundedSupply}\u00a0${cleanUnit}`
-          : "";
+      const hasFlow = roundedSupply !== null && roundedSupply > 0 && Boolean(cleanUnit);
+      const compactFlow = hasFlow
+        ? `${roundedSupply}↑\u00a0${cleanUnit}`
+        : labels.state_supply_only;
+      const fullLabel = hasFlow
+        ? `${labels.state_supply_only} · ${roundedSupply}\u00a0${cleanUnit}`
+        : labels.state_supply_only;
       return {
-        label: `${labels.state_supply_only}${flowSuffix}`,
+        label: compactFlow,
+        tooltip: fullLabel,
         tone: "info",
         icon: "mdi:home-import-outline",
       };
     }
     case "extract_only": {
-      const flowSuffix =
-        roundedExtract !== null && roundedExtract > 0 && cleanUnit
-          ? ` · ${roundedExtract}\u00a0${cleanUnit}`
-          : "";
+      const hasFlow = roundedExtract !== null && roundedExtract > 0 && Boolean(cleanUnit);
+      const compactFlow = hasFlow
+        ? `${roundedExtract}↓\u00a0${cleanUnit}`
+        : labels.state_extract_only;
+      const fullLabel = hasFlow
+        ? `${labels.state_extract_only} · ${roundedExtract}\u00a0${cleanUnit}`
+        : labels.state_extract_only;
       return {
-        label: `${labels.state_extract_only}${flowSuffix}`,
+        label: compactFlow,
+        tooltip: fullLabel,
         tone: "warn",
         icon: "mdi:home-export-outline",
       };
     }
     case "stopped":
-      return { label: labels.state_stopped, tone: "neutral", icon: "mdi:fan-off" };
+      return {
+        label: common.mode_off,
+        tooltip: labels.state_stopped,
+        tone: "neutral",
+        icon: "mdi:fan-off",
+      };
     case "unavailable":
       if (gatewayOffline) {
         return { label: common.gateway_offline, tone: "neutral", icon: "mdi:lan-disconnect" };

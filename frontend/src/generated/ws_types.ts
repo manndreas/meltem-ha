@@ -501,6 +501,7 @@ export interface IntegrationSettingsRoomPayload {
   has_humidity_sensor: boolean;
   volume_m3: number | null;
   surface_temperature_entity: string | null;
+  device_url: string | null;
 }
 
 export interface IntegrationSettingsPayload {
@@ -510,6 +511,7 @@ export interface IntegrationSettingsPayload {
   entry_id: string | null;
   can_manage: boolean;
   integration_url: string | null;
+  gateway_device_url: string | null;
   show_sidebar_dashboard: boolean;
   room_sort_mode: RoomSortModeKind;
   room_order: string[];

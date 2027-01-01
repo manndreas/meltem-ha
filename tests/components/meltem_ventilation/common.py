@@ -719,6 +719,10 @@ def mock_coordinator(
     coordinator = create_autospec(MeltemDataUpdateCoordinator, instance=True)
     coordinator.entry_id = TEST_ENTRY_ID
     coordinator.gateway_device_id = None
+    coordinator.gateway_identity = None
+    coordinator.gateway_clock_status = None
+    coordinator.gateway_clock_read_at_utc = None
+    coordinator.cumulative_diagnostics = None
     coordinator.polling_stopped = False
     coordinator.hass = None
     coordinator.config_entry = None

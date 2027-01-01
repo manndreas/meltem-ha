@@ -265,7 +265,7 @@
           "din_insulation_level": "Wärmeschutzniveau"
         },
         "data_description": {
-          "living_area_m2": "Nutzfläche der Wohneinheit in m² (10–1000\u00a0m²; Normbereich der DIN-1946-6-Formel: 30–210\u00a0m²). Leer lassen, um nur Planerwerte zu nutzen oder die Berechnung zu deaktivieren.",
+          "living_area_m2": "Nutzfläche der Wohneinheit in m² (10–1000 m²; Normbereich der DIN-1946-6-Formel: 30–210 m²). Leer lassen, um nur Planerwerte zu nutzen oder die Berechnung zu deaktivieren.",
           "din_insulation_level": "Bestimmt den Faktor f_WS für den Feuchteschutz nach DIN 1946-6 bei Berechnung aus der Wohnfläche."
         },
         "sections": {
@@ -289,72 +289,179 @@
       },
       "room_physics": {
         "title": "Raumvolumen & externe Temperatursensoren",
-        "description": "Optionalen externen Außentemperatur-Sensor (für Außenluft-Chip und Temperatur-/Fortluft-Verläufe, wenn kein Meltem-Außenluftsensor vorhanden ist), Raumvolumen (für die Schätzung der Luftwechselrate, z.\u00a0B. 20\u00a0m² × 2,5\u00a0m = 50\u00a0m³) und optionale Oberflächentemperatur-Sensoren (für das Schimmelrisiko) festlegen. Feld leer lassen zum Deaktivieren.",
+        "description": "Optionalen externen Außentemperatur-Sensor (für Außenluft-Chip und Temperatur-/Fortluft-Verläufe, wenn kein Meltem-Außenluftsensor vorhanden ist), Raumvolumen (für die Schätzung der Luftwechselrate, z. B. 20 m² × 2,5 m = 50 m³) und optionale Oberflächentemperatur-Sensoren (für das Schimmelrisiko) festlegen. Feld leer lassen zum Deaktivieren.",
         "data": {
-          "outdoor_temperature_entity": "Externer Außentemperatur-Sensor",
-          "volume_slave_2": "{slave_2_name} – Raumvolumen",
-          "surface_slave_2": "{slave_2_name} – Oberflächentemperatur-Sensor",
-          "volume_slave_3": "{slave_3_name} – Raumvolumen",
-          "surface_slave_3": "{slave_3_name} – Oberflächentemperatur-Sensor",
-          "volume_slave_4": "{slave_4_name} – Raumvolumen",
-          "surface_slave_4": "{slave_4_name} – Oberflächentemperatur-Sensor",
-          "volume_slave_5": "{slave_5_name} – Raumvolumen",
-          "surface_slave_5": "{slave_5_name} – Oberflächentemperatur-Sensor",
-          "volume_slave_6": "{slave_6_name} – Raumvolumen",
-          "surface_slave_6": "{slave_6_name} – Oberflächentemperatur-Sensor",
-          "volume_slave_7": "{slave_7_name} – Raumvolumen",
-          "surface_slave_7": "{slave_7_name} – Oberflächentemperatur-Sensor",
-          "volume_slave_8": "{slave_8_name} – Raumvolumen",
-          "surface_slave_8": "{slave_8_name} – Oberflächentemperatur-Sensor",
-          "volume_slave_9": "{slave_9_name} – Raumvolumen",
-          "surface_slave_9": "{slave_9_name} – Oberflächentemperatur-Sensor",
-          "volume_slave_10": "{slave_10_name} – Raumvolumen",
-          "surface_slave_10": "{slave_10_name} – Oberflächentemperatur-Sensor",
-          "volume_slave_11": "{slave_11_name} – Raumvolumen",
-          "surface_slave_11": "{slave_11_name} – Oberflächentemperatur-Sensor",
-          "volume_slave_12": "{slave_12_name} – Raumvolumen",
-          "surface_slave_12": "{slave_12_name} – Oberflächentemperatur-Sensor",
-          "volume_slave_13": "{slave_13_name} – Raumvolumen",
-          "surface_slave_13": "{slave_13_name} – Oberflächentemperatur-Sensor",
-          "volume_slave_14": "{slave_14_name} – Raumvolumen",
-          "surface_slave_14": "{slave_14_name} – Oberflächentemperatur-Sensor",
-          "volume_slave_15": "{slave_15_name} – Raumvolumen",
-          "surface_slave_15": "{slave_15_name} – Oberflächentemperatur-Sensor",
-          "volume_slave_16": "{slave_16_name} – Raumvolumen",
-          "surface_slave_16": "{slave_16_name} – Oberflächentemperatur-Sensor"
+          "outdoor_temperature_entity": "Externer Außentemperatur-Sensor"
         },
         "data_description": {
-          "outdoor_temperature_entity": "Optionaler externer Home-Assistant-Temperatursensor (sensor.* mit device_class temperature) als Fallback für Außenluft-Chips und Verlaufsdiagramme. Sensor-Entitäten (anders als weather.*) unterstützen Langzeitstatistiken über 7T/30T/1J.",
-          "volume_slave_2": "Raumvolumen von {slave_2_name} in m³ zur Berechnung der Luftwechselrate (h⁻¹).",
-          "surface_slave_2": "Optionaler externer Temperatursensor an einer Außenwand oder kalten Oberfläche in {slave_2_name}.",
-          "volume_slave_3": "Raumvolumen von {slave_3_name} in m³ zur Berechnung der Luftwechselrate (h⁻¹).",
-          "surface_slave_3": "Optionaler externer Temperatursensor an einer Außenwand oder kalten Oberfläche in {slave_3_name}.",
-          "volume_slave_4": "Raumvolumen von {slave_4_name} in m³ zur Berechnung der Luftwechselrate (h⁻¹).",
-          "surface_slave_4": "Optionaler externer Temperatursensor an einer Außenwand oder kalten Oberfläche in {slave_4_name}.",
-          "volume_slave_5": "Raumvolumen von {slave_5_name} in m³ zur Berechnung der Luftwechselrate (h⁻¹).",
-          "surface_slave_5": "Optionaler externer Temperatursensor an einer Außenwand oder kalten Oberfläche in {slave_5_name}.",
-          "volume_slave_6": "Raumvolumen von {slave_6_name} in m³ zur Berechnung der Luftwechselrate (h⁻¹).",
-          "surface_slave_6": "Optionaler externer Temperatursensor an einer Außenwand oder kalten Oberfläche in {slave_6_name}.",
-          "volume_slave_7": "Raumvolumen von {slave_7_name} in m³ zur Berechnung der Luftwechselrate (h⁻¹).",
-          "surface_slave_7": "Optionaler externer Temperatursensor an einer Außenwand oder kalten Oberfläche in {slave_7_name}.",
-          "volume_slave_8": "Raumvolumen von {slave_8_name} in m³ zur Berechnung der Luftwechselrate (h⁻¹).",
-          "surface_slave_8": "Optionaler externer Temperatursensor an einer Außenwand oder kalten Oberfläche in {slave_8_name}.",
-          "volume_slave_9": "Raumvolumen von {slave_9_name} in m³ zur Berechnung der Luftwechselrate (h⁻¹).",
-          "surface_slave_9": "Optionaler externer Temperatursensor an einer Außenwand oder kalten Oberfläche in {slave_9_name}.",
-          "volume_slave_10": "Raumvolumen von {slave_10_name} in m³ zur Berechnung der Luftwechselrate (h⁻¹).",
-          "surface_slave_10": "Optionaler externer Temperatursensor an einer Außenwand oder kalten Oberfläche in {slave_10_name}.",
-          "volume_slave_11": "Raumvolumen von {slave_11_name} in m³ zur Berechnung der Luftwechselrate (h⁻¹).",
-          "surface_slave_11": "Optionaler externer Temperatursensor an einer Außenwand oder kalten Oberfläche in {slave_11_name}.",
-          "volume_slave_12": "Raumvolumen von {slave_12_name} in m³ zur Berechnung der Luftwechselrate (h⁻¹).",
-          "surface_slave_12": "Optionaler externer Temperatursensor an einer Außenwand oder kalten Oberfläche in {slave_12_name}.",
-          "volume_slave_13": "Raumvolumen von {slave_13_name} in m³ zur Berechnung der Luftwechselrate (h⁻¹).",
-          "surface_slave_13": "Optionaler externer Temperatursensor an einer Außenwand oder kalten Oberfläche in {slave_13_name}.",
-          "volume_slave_14": "Raumvolumen von {slave_14_name} in m³ zur Berechnung der Luftwechselrate (h⁻¹).",
-          "surface_slave_14": "Optionaler externer Temperatursensor an einer Außenwand oder kalten Oberfläche in {slave_14_name}.",
-          "volume_slave_15": "Raumvolumen von {slave_15_name} in m³ zur Berechnung der Luftwechselrate (h⁻¹).",
-          "surface_slave_15": "Optionaler externer Temperatursensor an einer Außenwand oder kalten Oberfläche in {slave_15_name}.",
-          "volume_slave_16": "Raumvolumen von {slave_16_name} in m³ zur Berechnung der Luftwechselrate (h⁻¹).",
-          "surface_slave_16": "Optionaler externer Temperatursensor an einer Außenwand oder kalten Oberfläche in {slave_16_name}."
+          "outdoor_temperature_entity": "Optionaler externer Home-Assistant-Temperatursensor (sensor.* mit device_class temperature) als Fallback für Außenluft-Chips und Verlaufsdiagramme. Sensor-Entitäten (anders als weather.*) unterstützen Langzeitstatistiken über 7T/30T/1J."
+        },
+        "sections": {
+          "room_slave_2": {
+            "name": "{slave_2_name}",
+            "data": {
+              "room_volume": "Raumvolumen",
+              "surface_temperature_entity": "Oberflächentemperatur-Sensor"
+            },
+            "data_description": {
+              "room_volume": "Raumvolumen in m³ zur Berechnung der Luftwechselrate (h⁻¹).",
+              "surface_temperature_entity": "Optionaler externer Temperatursensor an einer Außenwand oder kalten Oberfläche."
+            }
+          },
+          "room_slave_3": {
+            "name": "{slave_3_name}",
+            "data": {
+              "room_volume": "Raumvolumen",
+              "surface_temperature_entity": "Oberflächentemperatur-Sensor"
+            },
+            "data_description": {
+              "room_volume": "Raumvolumen in m³ zur Berechnung der Luftwechselrate (h⁻¹).",
+              "surface_temperature_entity": "Optionaler externer Temperatursensor an einer Außenwand oder kalten Oberfläche."
+            }
+          },
+          "room_slave_4": {
+            "name": "{slave_4_name}",
+            "data": {
+              "room_volume": "Raumvolumen",
+              "surface_temperature_entity": "Oberflächentemperatur-Sensor"
+            },
+            "data_description": {
+              "room_volume": "Raumvolumen in m³ zur Berechnung der Luftwechselrate (h⁻¹).",
+              "surface_temperature_entity": "Optionaler externer Temperatursensor an einer Außenwand oder kalten Oberfläche."
+            }
+          },
+          "room_slave_5": {
+            "name": "{slave_5_name}",
+            "data": {
+              "room_volume": "Raumvolumen",
+              "surface_temperature_entity": "Oberflächentemperatur-Sensor"
+            },
+            "data_description": {
+              "room_volume": "Raumvolumen in m³ zur Berechnung der Luftwechselrate (h⁻¹).",
+              "surface_temperature_entity": "Optionaler externer Temperatursensor an einer Außenwand oder kalten Oberfläche."
+            }
+          },
+          "room_slave_6": {
+            "name": "{slave_6_name}",
+            "data": {
+              "room_volume": "Raumvolumen",
+              "surface_temperature_entity": "Oberflächentemperatur-Sensor"
+            },
+            "data_description": {
+              "room_volume": "Raumvolumen in m³ zur Berechnung der Luftwechselrate (h⁻¹).",
+              "surface_temperature_entity": "Optionaler externer Temperatursensor an einer Außenwand oder kalten Oberfläche."
+            }
+          },
+          "room_slave_7": {
+            "name": "{slave_7_name}",
+            "data": {
+              "room_volume": "Raumvolumen",
+              "surface_temperature_entity": "Oberflächentemperatur-Sensor"
+            },
+            "data_description": {
+              "room_volume": "Raumvolumen in m³ zur Berechnung der Luftwechselrate (h⁻¹).",
+              "surface_temperature_entity": "Optionaler externer Temperatursensor an einer Außenwand oder kalten Oberfläche."
+            }
+          },
+          "room_slave_8": {
+            "name": "{slave_8_name}",
+            "data": {
+              "room_volume": "Raumvolumen",
+              "surface_temperature_entity": "Oberflächentemperatur-Sensor"
+            },
+            "data_description": {
+              "room_volume": "Raumvolumen in m³ zur Berechnung der Luftwechselrate (h⁻¹).",
+              "surface_temperature_entity": "Optionaler externer Temperatursensor an einer Außenwand oder kalten Oberfläche."
+            }
+          },
+          "room_slave_9": {
+            "name": "{slave_9_name}",
+            "data": {
+              "room_volume": "Raumvolumen",
+              "surface_temperature_entity": "Oberflächentemperatur-Sensor"
+            },
+            "data_description": {
+              "room_volume": "Raumvolumen in m³ zur Berechnung der Luftwechselrate (h⁻¹).",
+              "surface_temperature_entity": "Optionaler externer Temperatursensor an einer Außenwand oder kalten Oberfläche."
+            }
+          },
+          "room_slave_10": {
+            "name": "{slave_10_name}",
+            "data": {
+              "room_volume": "Raumvolumen",
+              "surface_temperature_entity": "Oberflächentemperatur-Sensor"
+            },
+            "data_description": {
+              "room_volume": "Raumvolumen in m³ zur Berechnung der Luftwechselrate (h⁻¹).",
+              "surface_temperature_entity": "Optionaler externer Temperatursensor an einer Außenwand oder kalten Oberfläche."
+            }
+          },
+          "room_slave_11": {
+            "name": "{slave_11_name}",
+            "data": {
+              "room_volume": "Raumvolumen",
+              "surface_temperature_entity": "Oberflächentemperatur-Sensor"
+            },
+            "data_description": {
+              "room_volume": "Raumvolumen in m³ zur Berechnung der Luftwechselrate (h⁻¹).",
+              "surface_temperature_entity": "Optionaler externer Temperatursensor an einer Außenwand oder kalten Oberfläche."
+            }
+          },
+          "room_slave_12": {
+            "name": "{slave_12_name}",
+            "data": {
+              "room_volume": "Raumvolumen",
+              "surface_temperature_entity": "Oberflächentemperatur-Sensor"
+            },
+            "data_description": {
+              "room_volume": "Raumvolumen in m³ zur Berechnung der Luftwechselrate (h⁻¹).",
+              "surface_temperature_entity": "Optionaler externer Temperatursensor an einer Außenwand oder kalten Oberfläche."
+            }
+          },
+          "room_slave_13": {
+            "name": "{slave_13_name}",
+            "data": {
+              "room_volume": "Raumvolumen",
+              "surface_temperature_entity": "Oberflächentemperatur-Sensor"
+            },
+            "data_description": {
+              "room_volume": "Raumvolumen in m³ zur Berechnung der Luftwechselrate (h⁻¹).",
+              "surface_temperature_entity": "Optionaler externer Temperatursensor an einer Außenwand oder kalten Oberfläche."
+            }
+          },
+          "room_slave_14": {
+            "name": "{slave_14_name}",
+            "data": {
+              "room_volume": "Raumvolumen",
+              "surface_temperature_entity": "Oberflächentemperatur-Sensor"
+            },
+            "data_description": {
+              "room_volume": "Raumvolumen in m³ zur Berechnung der Luftwechselrate (h⁻¹).",
+              "surface_temperature_entity": "Optionaler externer Temperatursensor an einer Außenwand oder kalten Oberfläche."
+            }
+          },
+          "room_slave_15": {
+            "name": "{slave_15_name}",
+            "data": {
+              "room_volume": "Raumvolumen",
+              "surface_temperature_entity": "Oberflächentemperatur-Sensor"
+            },
+            "data_description": {
+              "room_volume": "Raumvolumen in m³ zur Berechnung der Luftwechselrate (h⁻¹).",
+              "surface_temperature_entity": "Optionaler externer Temperatursensor an einer Außenwand oder kalten Oberfläche."
+            }
+          },
+          "room_slave_16": {
+            "name": "{slave_16_name}",
+            "data": {
+              "room_volume": "Raumvolumen",
+              "surface_temperature_entity": "Oberflächentemperatur-Sensor"
+            },
+            "data_description": {
+              "room_volume": "Raumvolumen in m³ zur Berechnung der Luftwechselrate (h⁻¹).",
+              "surface_temperature_entity": "Optionaler externer Temperatursensor an einer Außenwand oder kalten Oberfläche."
+            }
+          }
         }
       },
       "dashboard_settings": {
@@ -371,7 +478,7 @@
       },
       "edit_request_rate": {
         "title": "Abfragerate ändern",
-        "description": "Gemeinsames Limit für Modbus-Leseanfragen über alle Geräte festlegen (Standard: 4\u00a0Anfragen/s). Wert bei Timeouts oder gemeinsam genutzter Modbus-Verbindung verringern; für schnellere Aktualisierungen bei vielen Geräten erhöhen. Die Gateway-Verbindung lässt sich über die Neukonfiguration der Integration ändern.",
+        "description": "Gemeinsames Limit für Modbus-Leseanfragen über alle Geräte festlegen (Standard: 4 Anfragen/s). Wert bei Timeouts oder gemeinsam genutzter Modbus-Verbindung verringern; für schnellere Aktualisierungen bei vielen Geräten erhöhen. Die Gateway-Verbindung lässt sich über die Neukonfiguration der Integration ändern.",
         "data": {
           "max_requests_per_second": "Maximale Anfragen pro Sekunde"
         },
@@ -385,7 +492,7 @@
       },
       "confirm_remove": {
         "title": "Vom Gateway nicht gemeldete Geräte",
-        "description": "Vom Gateway nicht mehr gemeldet ({removed_count}, nach Modbus-Adresse):\n\n{removed_units}\n\nFestlegen, ob diese Geräte behalten (z.\u00a0B. wenn ein Gerät nur vorübergehend ausgeschaltet oder außer Funkreichweite ist) oder samt Geräteeinträgen, Entitäten und Entitätseinstellungen entfernt werden sollen. Geräte, deren Modbus-Adresse inzwischen an ein anderes erkanntes Gerät vergeben wurde, werden immer entfernt, um doppelte Adressen zu vermeiden.",
+        "description": "Vom Gateway nicht mehr gemeldet ({removed_count}, nach Modbus-Adresse):\n\n{removed_units}\n\nFestlegen, ob diese Geräte behalten (z. B. wenn ein Gerät nur vorübergehend ausgeschaltet oder außer Funkreichweite ist) oder samt Geräteeinträgen, Entitäten und Entitätseinstellungen entfernt werden sollen. Geräte, deren Modbus-Adresse inzwischen an ein anderes erkanntes Gerät vergeben wurde, werden immer entfernt, um doppelte Adressen zu vermeiden.",
         "data": {
           "action": "Umgang mit fehlenden Geräten"
         },
@@ -625,7 +732,7 @@
         "name": "Mittlere Antwortzeit"
       },
       "gateway_success_rate": {
-        "name": "Erfolgreiche Modbus-Anfragen (5\u00a0Min.)"
+        "name": "Erfolgreiche Modbus-Anfragen (5 Min.)"
       },
       "gateway_supply_air_flow": {
         "name": "Gesamter Zuluftvolumenstrom"
@@ -934,7 +1041,7 @@
         },
         "airflow": {
           "name": "Volumenstrom",
-          "description": "Ziel-Volumenstrom in m³/h pro Gerät der größeren Gruppe bzw. pro Gerät ohne Ausgleich (z.\u00a0B. ergeben 2 Zuluftgeräte und 1 Abluftgerät bei 30\u00a0m³/h je 30\u00a0m³/h Zuluft und 60\u00a0m³/h Abluft)."
+          "description": "Ziel-Volumenstrom in m³/h pro Gerät der größeren Gruppe bzw. pro Gerät ohne Ausgleich (z. B. ergeben 2 Zuluftgeräte und 1 Abluftgerät bei 30 m³/h je 30 m³/h Zuluft und 60 m³/h Abluft)."
         },
         "balance_airflow": {
           "name": "Gesamtvolumenstrom ausgleichen",
@@ -1162,7 +1269,7 @@
       "message": "Der aktuelle Volumenstrom von {unit} ist unbekannt, daher kann diese Änderung nicht sicher ausgeführt werden. Bitte auf die nächste Aktualisierung warten oder beide Richtungen direkt über die Aktion „Volumenstrom einstellen“ vorgeben."
     },
     "control_level_range": {
-      "message": "Die Minimalstufe ({minimum}\u00a0%) von {unit} darf nicht über der Maximalstufe ({maximum}\u00a0%) liegen."
+      "message": "Die Minimalstufe ({minimum} %) von {unit} darf nicht über der Maximalstufe ({maximum} %) liegen."
     },
     "no_valid_units": {
       "message": "Bitte mindestens ein aktives Meltem-Lüftungsgerät auswählen."
@@ -1171,7 +1278,7 @@
       "message": "{device} ist kein aktives Meltem-Lüftungsgerät."
     },
     "airflow_out_of_range": {
-      "message": "Der Volumenstrom von {value}\u00a0m³/h für {unit} muss zwischen {minimum} und {maximum}\u00a0m³/h liegen."
+      "message": "Der Volumenstrom von {value} m³/h für {unit} muss zwischen {minimum} und {maximum} m³/h liegen."
     },
     "overlapping_cross_ventilation_units": {
       "message": "{unit} kann nicht gleichzeitig als Zuluft- und Abluftgerät ausgewählt werden."
@@ -1249,10 +1356,10 @@
       "message": "Bitte ein gültiges Meltem-Modellprofil auswählen."
     },
     "unit_slot_already_configured": {
-      "message": "Die Modbus-Adresse Nr.\u00a0{slave} ist in Home Assistant bereits eingerichtet."
+      "message": "Die Modbus-Adresse Nr. {slave} ist in Home Assistant bereits eingerichtet."
     },
     "invalid_slave_address": {
-      "message": "Die Modbus-Adresse Nr.\u00a0{slave} muss zwischen 2 und 16 liegen."
+      "message": "Die Modbus-Adresse Nr. {slave} muss zwischen 2 und 16 liegen."
     }
   },
   "issues": {
@@ -1507,7 +1614,7 @@
             "target_slave": "Modbus-Adresse"
           },
           "data_description": {
-            "pairing_code": "Code vom Geräteaufkleber (z.\u00a0B. R123456) für Direktkopplung eingeben oder leer lassen für Broadcast-Kopplung.",
+            "pairing_code": "Code vom Geräteaufkleber (z. B. R123456) für Direktkopplung eingeben oder leer lassen für Broadcast-Kopplung.",
             "series": "Automatisch wählt zuerst M-WRG-II und danach M-WRG-S, oder die Serie direkt festlegen.",
             "target_slave": "Automatisch belegt den nächsten freien Gateway-Platz, oder eine freie Modbus-Adresse gezielt auswählen."
           }
@@ -1518,7 +1625,7 @@
         },
         "pair_finish": {
           "title": "Gekoppeltes Meltem-M-WRG-Gerät bestätigen",
-          "description": "Das Lüftungsgerät wurde an Modbus-Adresse Nr.\u00a0{slave} gekoppelt. Namen und genaues Modellprofil laut Typenschild bestätigen.",
+          "description": "Das Lüftungsgerät wurde an Modbus-Adresse Nr. {slave} gekoppelt. Namen und genaues Modellprofil laut Typenschild bestätigen.",
           "data": {
             "name": "Gerätename",
             "profile": "Profil"

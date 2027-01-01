@@ -333,7 +333,7 @@ describe("Meltem telemetry & analytics cards in real Chromium", () => {
 
       const dehumBtn = requireEl(root, ".mv-hrv-kpi-tile-wrap > button.mv-kpi-tile");
       expect(dehumBtn.getBoundingClientRect().height).toBeGreaterThanOrEqual(40);
-      expect(root.querySelectorAll(".mv-hrv-stream-flow")).toHaveLength(18);
+      expect(root.querySelectorAll(".mv-hrv-stream-flow")).toHaveLength(12);
       assertNoOverflow(haCard, `hrv@${sc.hostWidth}`);
 
       // Verify Light & Dark WCAG 2.1 AA contrast on borderless stream metrics, laminar streams, and core badge

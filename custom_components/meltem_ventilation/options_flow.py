@@ -455,11 +455,13 @@ class MeltemVentilationOptionsFlow(config_entries.OptionsFlow):
             surface_entities: dict[str, str] = {}
             for slave, room in rooms_sorted:
                 room_key = str(room[CONF_UNIT_KEY])
-                raw_volume = user_input.get(f"volume_slave_{slave}")
+                raw_section = user_input.get(f"room_slave_{slave}")
+                section_input = raw_section if isinstance(raw_section, dict) else {}
+                raw_volume = section_input.get("room_volume")
                 if raw_volume is not None:
                     room_volumes[room_key] = float(raw_volume)
                 if room.get(CONF_PROFILE) in HUMIDITY_PROFILES:
-                    raw_entity = user_input.get(f"surface_slave_{slave}")
+                    raw_entity = section_input.get("surface_temperature_entity")
                     if isinstance(raw_entity, str) and raw_entity.strip():
                         surface_entities[room_key] = raw_entity.strip()
             if room_volumes:
@@ -488,16 +490,22 @@ class MeltemVentilationOptionsFlow(config_entries.OptionsFlow):
         for slave, room in rooms_sorted:
             room_key = str(room[CONF_UNIT_KEY])
             placeholders[f"slave_{slave}_name"] = display_names[slave]
-            schema_fields[
-                _optional_suggested(f"volume_slave_{slave}", concept.room_volume(room_key))
-            ] = _ROOM_VOLUME_SELECTOR
+            room_fields: dict[Any, Any] = {
+                _optional_suggested("room_volume", concept.room_volume(room_key)): (
+                    _ROOM_VOLUME_SELECTOR
+                ),
+            }
             if room.get(CONF_PROFILE) in HUMIDITY_PROFILES:
-                schema_fields[
+                room_fields[
                     _optional_suggested(
-                        f"surface_slave_{slave}",
+                        "surface_temperature_entity",
                         concept.surface_temperature_entity(room_key),
                     )
                 ] = _SURFACE_TEMPERATURE_SELECTOR
+            schema_fields[vol.Required(f"room_slave_{slave}")] = data_entry_flow.section(
+                vol.Schema(room_fields),
+                {"collapsed": False},
+            )
 
         return self.async_show_form(
             step_id="room_physics",

@@ -25,7 +25,7 @@ import {
   renderLiveRegion,
   renderPostLoadErrorBanner,
 } from "../chrome.ts";
-import { navigateToLovelacePath } from "../shared.ts";
+import { canNavigateRoom, handleSpaLinkClick, navigateToLovelacePath } from "../shared.ts";
 import {
   INTEGRATION_SETTINGS_SECTIONS,
   type IntegrationSettingsSectionId,
@@ -674,6 +674,9 @@ function _renderRoomDetailPane(
   };
   if (entryId) scheduleConfig.entry_id = entryId;
 
+  const deviceUrl = canNavigateRoom(room.device_url, false) ? room.device_url.trim() : null;
+  const showOpenRoom = Boolean(canOpenRoom && hubUnit?.room_path);
+
   return html`
     <div class="ig-ws-detail-body">
       <div class="ig-ws-room-head">
@@ -688,16 +691,38 @@ function _renderRoomDetailPane(
             <p class="ig-ws-detail-desc">${t("workspace_room_subtitle")}</p>
           </div>
           ${
-            canOpenRoom && hubUnit?.room_path
+            deviceUrl || showOpenRoom
               ? html`
-                  <button
-                    type="button"
-                    class="mv-btn-secondary ig-toolbar-btn ig-ws-open-room-btn"
-                    @click=${() => navigateToLovelacePath(hubUnit.room_path, { host })}
-                  >
-                    <span>${t("workspace_open_room")}</span>
-                    <ha-icon icon="mdi:open-in-new" aria-hidden="true"></ha-icon>
-                  </button>
+                  <div class="ig-ws-room-actions">
+                    ${
+                      deviceUrl
+                        ? html`
+                            <a
+                              class="mv-btn-secondary ig-toolbar-btn ig-ws-open-device-btn"
+                              href=${deviceUrl}
+                              @click=${(ev: MouseEvent) => handleSpaLinkClick(ev, deviceUrl)}
+                            >
+                              <span>${t("workspace_open_device")}</span>
+                              <ha-icon icon="mdi:open-in-new" aria-hidden="true"></ha-icon>
+                            </a>
+                          `
+                        : nothing
+                    }
+                    ${
+                      showOpenRoom && hubUnit?.room_path
+                        ? html`
+                            <button
+                              type="button"
+                              class="mv-btn-secondary ig-toolbar-btn ig-ws-open-room-btn"
+                              @click=${() => navigateToLovelacePath(hubUnit.room_path, { host })}
+                            >
+                              <span>${t("workspace_open_room")}</span>
+                              <ha-icon icon="mdi:open-in-new" aria-hidden="true"></ha-icon>
+                            </button>
+                          `
+                        : nothing
+                    }
+                  </div>
                 `
               : nothing
           }

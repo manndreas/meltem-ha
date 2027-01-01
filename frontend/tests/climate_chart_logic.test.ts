@@ -8,6 +8,7 @@ import {
   buildMinMaxBandPath,
   buildTempDeltaPolygons,
   type ChartPoint,
+  climateChartPrefsStorageKey,
   combineUnitAirflowSeries,
   computeMidnightMarkers,
   computeMultiSeriesBounds,
@@ -45,6 +46,7 @@ import {
   isStatisticsRange,
   isThresholdControlActive,
   liveHouseRoomTempSpread,
+  loadClimateChartPrefs,
   mergeAnchorTimeline,
   mergeStatusIntervals,
   metricYAxisUnit,
@@ -60,6 +62,7 @@ import {
   resolveSeriesLiveValue,
   resolveYTickDecimals,
   STATS_GAP_MS_DAY,
+  saveClimateChartPrefs,
   seriesEntityId,
   seriesForMetric,
   seriesStepMode,
@@ -1888,5 +1891,68 @@ describe("climate chart pure logic", () => {
     expect(manyCo2Series).toHaveLength(10);
     expect(manyCo2Series[8].dash).toBeDefined();
     expect(manyCo2Series[9].dash).toBeDefined();
+  });
+
+  it("loads, merges, validates, and safely ignores broken storage for scoped chart view prefs", () => {
+    const store = new Map<string, string>();
+    const fakeStorage = {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        store.set(k, v);
+      },
+    };
+    expect(loadClimateChartPrefs(null, "house")).toEqual({});
+    expect(loadClimateChartPrefs(fakeStorage, "house")).toEqual({});
+    saveClimateChartPrefs(null, "house", { range: "7d" });
+
+    saveClimateChartPrefs(fakeStorage, "house", { range: "7d", houseTempMode: "rooms" });
+    saveClimateChartPrefs(fakeStorage, "house", {
+      metric: "co2",
+      humidityMode: "abs",
+      houseAirflowMode: "rooms",
+    });
+    expect(loadClimateChartPrefs(fakeStorage, "house")).toEqual({
+      metric: "co2",
+      range: "7d",
+      humidityMode: "abs",
+      houseTempMode: "rooms",
+      houseAirflowMode: "rooms",
+    });
+    // Room scope remains isolated from house scope.
+    expect(loadClimateChartPrefs(fakeStorage, "room")).toEqual({});
+
+    // Invalid field values and corrupt JSON are safely ignored.
+    store.set(
+      climateChartPrefsStorageKey("room"),
+      JSON.stringify({
+        metric: "invalid",
+        range: "99y",
+        humidityMode: "bad",
+        houseTempMode: "bad",
+        houseAirflowMode: "bad",
+      }),
+    );
+    expect(loadClimateChartPrefs(fakeStorage, "room")).toEqual({
+      metric: undefined,
+      range: undefined,
+      humidityMode: undefined,
+      houseTempMode: undefined,
+      houseAirflowMode: undefined,
+    });
+    store.set(climateChartPrefsStorageKey("room"), "{not-json");
+    expect(loadClimateChartPrefs(fakeStorage, "room")).toEqual({});
+    store.set(climateChartPrefsStorageKey("room"), "[]");
+    expect(loadClimateChartPrefs(fakeStorage, "room")).toEqual({});
+
+    const throwingStorage = {
+      getItem: () => {
+        throw new Error("denied");
+      },
+      setItem: () => {
+        throw new Error("quota");
+      },
+    };
+    expect(loadClimateChartPrefs(throwingStorage, "house")).toEqual({});
+    expect(() => saveClimateChartPrefs(throwingStorage, "house", { range: "30d" })).not.toThrow();
   });
 });

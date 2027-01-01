@@ -25,10 +25,8 @@ export const HRV_CARD_STYLES = css`
     --mv-hex-wf-b: #b8c5d6;
     --mv-hex-wr-a: #c3cfe0;
     --mv-hex-wr-b: #aebdcc;
-    --mv-hex-sheen: #ffffff;
     --mv-hex-edge: rgba(15, 23, 42, 0.24);
     --mv-hex-highlight: rgba(15, 23, 42, 0.56);
-    --mv-hex-inner-stroke: rgba(15, 23, 42, 0.13);
     --mv-hex-shadow: rgba(15, 23, 42, 0.16);
     --mv-hrv-vent-recess: var(--mv-surface-card);
 
@@ -57,10 +55,8 @@ export const HRV_CARD_STYLES = css`
     --mv-hex-wf-b: #171b22;
     --mv-hex-wr-a: #1d222a;
     --mv-hex-wr-b: #14181e;
-    --mv-hex-sheen: #ffffff;
     --mv-hex-edge: rgba(255, 255, 255, 0.25);
     --mv-hex-highlight: rgba(255, 255, 255, 0.62);
-    --mv-hex-inner-stroke: rgba(255, 255, 255, 0.14);
     --mv-hex-shadow: rgba(0, 0, 0, 0.56);
     --mv-hrv-vent-recess: #111418;
 
@@ -74,10 +70,23 @@ export const HRV_CARD_STYLES = css`
     --mv-hrv-pill-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
   }
 
+  /* Keep HRV card headers strictly single-line so multi-column Climate rows stay aligned. */
+  .mv-card-header,
+  .mv-card-header-start {
+    flex-wrap: nowrap;
+  }
+
+  .mv-card-title {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
   .mv-hrv-header-actions {
     display: inline-flex;
     align-items: center;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
     gap: 6px;
     max-width: 100%;
     flex-shrink: 0;
@@ -268,10 +277,6 @@ export const HRV_CARD_STYLES = css`
     stop-color: var(--mv-hex-wr-b);
   }
 
-  .mv-hrv-stop-sheen {
-    stop-color: var(--mv-hex-sheen);
-  }
-
   .mv-hrv-stop-outdoor {
     stop-color: var(--mv-hrv-outdoor);
   }
@@ -290,15 +295,7 @@ export const HRV_CARD_STYLES = css`
 
   .mv-hrv-box {
     stroke: none;
-    fill-opacity: 0.78;
-  }
-
-  .mv-hrv-interior-group {
-    pointer-events: none;
-  }
-
-  .mv-hrv-interior-guide {
-    opacity: 0.16;
+    fill-opacity: 0.86;
   }
 
   .mv-hrv-hex-side {
@@ -322,51 +319,10 @@ export const HRV_CARD_STYLES = css`
     stroke-linejoin: round;
   }
 
-  .mv-hrv-hex-inner {
-    fill: none;
-    stroke: var(--mv-hex-inner-stroke);
-    stroke-width: 1;
-    stroke-linejoin: round;
-  }
-
   .mv-hrv-amb-glow,
-  .mv-hrv-port-glow,
   .mv-hrv-ribbon,
-  .mv-hrv-interior-glow,
   .mv-hrv-stream-group {
     transition: opacity 0.7s var(--mv-ease-standard);
-  }
-
-  .mv-hrv-port-recess {
-    fill: var(--mv-hrv-vent-recess);
-  }
-
-  .mv-hrv-port-glow.is-supply {
-    fill: var(--mv-hrv-supply);
-  }
-
-  .mv-hrv-port-glow.is-exhaust {
-    fill: var(--mv-hrv-exhaust);
-  }
-
-  .mv-hrv-port-frame {
-    fill: none;
-    stroke-width: 1;
-    stroke-linejoin: round;
-    opacity: 0.72;
-    transition: stroke 0.5s var(--mv-ease-standard);
-  }
-
-  .mv-hrv-port-frame.is-supply {
-    stroke: var(--mv-hrv-supply);
-  }
-
-  .mv-hrv-port-frame.is-exhaust {
-    stroke: var(--mv-hrv-exhaust);
-  }
-
-  .mv-hrv-port-frame.is-idle {
-    stroke: var(--mv-hex-edge);
   }
 
   .mv-hrv-slot-recess {
@@ -893,11 +849,8 @@ export const HRV_CARD_STYLES = css`
     .mv-hrv-core-badge,
     .mv-hrv-ring-arc,
     .mv-hrv-amb-glow,
-    .mv-hrv-port-glow,
-    .mv-hrv-port-frame,
     .mv-hrv-slot-accent,
     .mv-hrv-ribbon,
-    .mv-hrv-interior-glow,
     .mv-hrv-stream-group,
     .mv-hrv-stream-flow,
     .mv-hrv-kpi-tile-wrap {

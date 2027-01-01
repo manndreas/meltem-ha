@@ -27,9 +27,6 @@ export const MV_HOUSE_FLOW_STYLES = css`
     --mv-hf-balanced-soft: color-mix(in srgb, var(--primary-text-color, #212121) 7%, transparent);
     --mv-hf-balanced-border: var(--mv-divider);
 
-    --mv-hf-card-border: color-mix(in srgb, var(--primary-text-color, #212121) 8%, transparent);
-    --mv-hf-card-shadow: 0 2px 10px rgba(15, 23, 42, 0.06);
-
     --mv-iso-roof-a: #cbd5e1;
     --mv-iso-roof-b: #dce4ee;
     --mv-iso-wall-left-a: #e7edf5;
@@ -72,9 +69,6 @@ export const MV_HOUSE_FLOW_STYLES = css`
     --mv-hf-balanced-strong: #cbd5e1;
     --mv-hf-balanced-soft: rgba(148, 163, 184, 0.12);
     --mv-hf-balanced-border: rgba(148, 163, 184, 0.24);
-
-    --mv-hf-card-border: rgba(255, 255, 255, 0.08);
-    --mv-hf-card-shadow: 0 2px 12px rgba(0, 0, 0, 0.18);
 
     --mv-iso-roof-a: #363e4a;
     --mv-iso-roof-b: #252b34;

@@ -1551,22 +1551,33 @@ class TestOptionsFlow:
         )
         field_names = [field["name"] for field in room_fields]
         # External outdoor sensor appears first; rooms follow default alphabetical order
-        # (Bathroom before Hallway); humidity profile gets volume + surface, plain gets volume only.
+        # (Bathroom before Hallway) as expandable sections; humidity profile gets volume + surface,
+        # plain gets volume only.
         assert field_names == [
             CONF_OUTDOOR_TEMPERATURE_ENTITY,
-            "volume_slave_4",
-            "surface_slave_4",
-            "volume_slave_2",
+            "room_slave_4",
+            "room_slave_2",
         ]
+        section_fields = {
+            field["name"]: [child["name"] for child in field["schema"]]
+            for field in room_fields
+            if field.get("type") == "expandable"
+        }
+        assert section_fields == {
+            "room_slave_4": ["room_volume", "surface_temperature_entity"],
+            "room_slave_2": ["room_volume"],
+        }
 
         saved = await _async_configure(
             hass,
             form["flow_id"],
             {
                 CONF_OUTDOOR_TEMPERATURE_ENTITY: "sensor.weather_outdoor_temp",
-                "volume_slave_2": 32.5,
-                "volume_slave_4": 18.0,
-                "surface_slave_4": "sensor.bath_wall_temperature",
+                "room_slave_2": {"room_volume": 32.5},
+                "room_slave_4": {
+                    "room_volume": 18.0,
+                    "surface_temperature_entity": "sensor.bath_wall_temperature",
+                },
             },
         )
         assert saved.get("type") == FlowResultType.CREATE_ENTRY
@@ -1593,7 +1604,11 @@ class TestOptionsFlow:
         reopened = await _async_configure(
             hass, submenu_2["flow_id"], {"next_step_id": "room_physics"}
         )
-        cleared = await _async_configure(hass, reopened["flow_id"], {})
+        cleared = await _async_configure(
+            hass,
+            reopened["flow_id"],
+            {"room_slave_2": {}, "room_slave_4": {}},
+        )
         assert cleared.get("type") == FlowResultType.CREATE_ENTRY
         assert CONF_OUTDOOR_TEMPERATURE_ENTITY not in entry.options
         assert CONF_ROOM_VOLUMES not in entry.options

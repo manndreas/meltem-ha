@@ -36,9 +36,9 @@ body:
     id: unit
     attributes:
       label: Affected unit(s), if relevant
-      description: Include the model from the type plate, firmware version if known, and the profile selected in the integration. Do not include the app setup code.
+      description: Include the model from the type plate, unit firmware and product ID if known, and the profile selected in the integration. Do not include the app setup code.
       placeholder: |
-        Model: M-WRG-S/Z-T-F
+        Model: M-WRG-S/Z-T-F (PID 51283, FW 2326)
         Selected profile: M-WRG-S (-F)
         Affected units: 1 of 8
     validations:
@@ -48,11 +48,13 @@ body:
     id: environment
     attributes:
       label: Versions and connection
-      description: Home Assistant version is under **Settings → About**; Meltem Modbus version is under **Settings → Devices & services → Meltem Modbus**. Add what you know; it is fine to leave unknown details out.
+      description: Home Assistant version is under **Settings → About**; Meltem Modbus version is under **Settings → Devices & services → Meltem Modbus**; M-WRG-GW model and firmware are shown on the **System & Modbus health** card. Add what you know; it is fine to leave unknown details out.
       placeholder: |
-        Home Assistant: 2026.x.y
+        Home Assistant: 2026.x.y (HA OS / Container / Core)
         Meltem Modbus: 6.x.y
-        Gateway connection: USB serial, RTU over TCP, or Modbus TCP (MBAP)
+        Gateway firmware: M-WRG-GW (e.g. BRDG-02EM23, FW 65332)
+        Gateway connection: USB serial, RTU over TCP, or Modbus TCP (MBAP) + adapter/bridge model
+        Browser / HA App (if UI issue): e.g. Chrome 135 / HA iOS App
     validations:
       required: false
 

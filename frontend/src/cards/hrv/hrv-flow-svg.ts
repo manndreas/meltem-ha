@@ -2,9 +2,9 @@
  * 2.5D isometric glass-slate hexagon heat exchanger SVG template ("Iso Glass Core")
  * for `custom:meltem-heat-recovery-card`.
  *
- * Shares the glass-slate facet lighting, recessed 3D side-wall vents, flush
- * illuminated edge slots, translucent counterflow interior, and 3-layer glowing
- * laminar streams of the whole-house Iso Glass Stage on a `260x156` stage.
+ * Shares the calm glass-slate facet lighting, slim 2.5D depth rim, flush
+ * illuminated edge slots, and 3-layer glowing laminar streams of the whole-house
+ * Iso Glass Stage on a `260x156` stage.
  */
 
 import { html, nothing, type SVGTemplateResult, svg, type TemplateResult } from "lit";
@@ -57,24 +57,7 @@ const _EXHAUST_PATHS = [
   "M 91.5 101.0 C 75.0 110.5, 38 123.0, 4 127",
 ] as const;
 
-/* Translucent counterflow streams crossing inside the frosted-glass exchanger core with C1 tangent continuity at every edge slot. */
-const _INTERIOR_SUPPLY_PATHS = [
-  "M 91.5 41.0 C 119 56.8, 148 73.2, 175.5 89.0",
-  "M 88.0 47.0 C 116 63.0, 144 79.0, 172.0 95.0",
-  "M 84.5 53.0 C 112 68.8, 141 85.2, 168.5 101.0",
-] as const;
-
-const _INTERIOR_EXTRACT_PATHS = [
-  "M 168.5 41.0 C 141 56.8, 112 73.2, 84.5 89.0",
-  "M 172.0 47.0 C 144 63.0, 116 79.0, 88.0 95.0",
-  "M 175.5 53.0 C 148 68.8, 119 85.2, 91.5 101.0",
-] as const;
-
-/* Recessed side-wall vents nestled inside the 9px tall 3D lower side facets (matching the house side vents). */
-const _SIDE_PORT_BL = "82.4,86.9 93.6,106.1 93.6,112.1 82.4,92.9";
-const _SIDE_PORT_BR = "177.6,86.9 166.4,106.1 166.4,112.1 177.6,92.9";
-
-/* Flush illuminated edge collars sitting directly in all 4 diagonal hexagon edges (zero sticker box on top glass). */
+/* Flush illuminated edge slots sitting directly in all 4 diagonal hexagon edges. */
 const _EDGE_SLOTS = {
   tl: { x1: 82.4, y1: 56.6, x2: 93.6, y2: 37.4 },
   tr: { x1: 177.6, y1: 56.6, x2: 166.4, y2: 37.4 },
@@ -196,59 +179,6 @@ function _renderStreamBundle(opts: {
   `;
 }
 
-function _renderInteriorBundle(opts: {
-  readonly stream: "supply" | "extract";
-  readonly paths: readonly string[];
-  readonly gradUrl: string;
-  readonly blurUrl: string;
-  readonly ratio: number;
-}): SVGTemplateResult {
-  const norm = _clampNorm(opts.ratio);
-  const waveOpacity = (0.28 + norm * 0.24).toFixed(2);
-  const glowOpacity = (0.14 + norm * 0.14).toFixed(2);
-  const streamCls = opts.stream === "supply" ? "is-supply" : "is-extract";
-
-  return svg`
-    <g class="mv-hrv-interior-group" fill="none" stroke-linecap="round">
-      <g class="mv-hrv-interior-glow" filter=${opts.blurUrl} opacity=${glowOpacity}>
-        ${opts.paths.map(
-          (d, i) => svg`
-            <path
-              d=${d}
-              stroke=${opts.gradUrl}
-              stroke-width=${i === 1 ? 4.8 : 3.8}
-            />
-          `,
-        )}
-      </g>
-      ${opts.paths.map(
-        (d, i) => svg`
-          <path
-            class="mv-hrv-interior-guide"
-            d=${d}
-            stroke=${opts.gradUrl}
-            stroke-width=${i === 1 ? 1.15 : 0.95}
-          />
-        `,
-      )}
-      ${opts.paths.map(
-        (d, i) => svg`
-          <path
-            class="mv-hrv-stream-flow ${streamCls}"
-            data-mv-flow-stream=${opts.stream}
-            data-mv-flow-strand=${String(i)}
-            d=${d}
-            stroke=${opts.gradUrl}
-            opacity=${waveOpacity}
-            stroke-width=${i === 1 ? 1.85 : 1.45}
-            stroke-dasharray=${i === 1 ? "34 34" : "28 40"}
-          />
-        `,
-      )}
-    </g>
-  `;
-}
-
 function _renderEdgeSlot(opts: {
   readonly slot: {
     readonly x1: number;
@@ -283,8 +213,6 @@ export function renderHrvFlowSvg(opts: HrvFlowSvgOptions): TemplateResult {
   const { uid } = opts;
   const sNorm = opts.supplyActive ? _clampNorm(opts.supplyRatio) : 0;
   const eNorm = opts.extractActive ? _clampNorm(opts.extractRatio) : 0;
-  const sRecessOpacity = (0.18 + sNorm * 0.34).toFixed(2);
-  const eRecessOpacity = (0.18 + eNorm * 0.34).toFixed(2);
   const sAmbOpacity = (0.22 + sNorm * 0.45).toFixed(2);
   const eAmbOpacity = (0.22 + eNorm * 0.45).toFixed(2);
 
@@ -293,16 +221,12 @@ export function renderHrvFlowSvg(opts: HrvFlowSvgOptions): TemplateResult {
   const wallLeftId = `mv-hrv-wl-${uid}`;
   const wallFrontId = `mv-hrv-wf-${uid}`;
   const wallRightId = `mv-hrv-wr-${uid}`;
-  const sheenId = `mv-hrv-sheen-${uid}`;
-  const clipId = `mv-hrv-clip-${uid}`;
   const glowTlId = `mv-hrv-gl-tl-${uid}`;
   const glowTrId = `mv-hrv-gl-tr-${uid}`;
   const glowBlId = `mv-hrv-gl-bl-${uid}`;
   const glowBrId = `mv-hrv-gl-br-${uid}`;
   const fadeGradId = `mv-hrv-fade-g-${uid}`;
   const fadeMaskId = `mv-hrv-fade-${uid}`;
-  const inSupGradId = `mv-hrv-in-sup-${uid}`;
-  const inExtGradId = `mv-hrv-in-ext-${uid}`;
   const blurId = `mv-hrv-blur-${uid}`;
   const blurUrl = `url(#${blurId})`;
 
@@ -342,15 +266,6 @@ export function renderHrvFlowSvg(opts: HrvFlowSvgOptions): TemplateResult {
           <stop class="mv-hrv-stop-wr-a" offset="0%" />
           <stop class="mv-hrv-stop-wr-b" offset="100%" />
         </linearGradient>
-        <linearGradient id=${sheenId} x1="15%" y1="0%" x2="85%" y2="100%">
-          <stop class="mv-hrv-stop-sheen" offset="0%" stop-opacity="0.14" />
-          <stop class="mv-hrv-stop-sheen" offset="42%" stop-opacity="0.03" />
-          <stop class="mv-hrv-stop-sheen" offset="100%" stop-opacity="0" />
-        </linearGradient>
-
-        <clipPath id=${clipId}>
-          <polygon points="102,23 158,23 186,71 158,119 102,119 74,71" />
-        </clipPath>
 
         <radialGradient id=${glowTlId} cx="50%" cy="50%" r="50%">
           <stop class="mv-hrv-stop-outdoor" offset="0%" stop-opacity="0.34" />
@@ -373,29 +288,6 @@ export function renderHrvFlowSvg(opts: HrvFlowSvgOptions): TemplateResult {
           <stop class="mv-hrv-stop-supply" offset="100%" stop-opacity="0" />
         </radialGradient>
 
-        <linearGradient
-          id=${inSupGradId}
-          gradientUnits="userSpaceOnUse"
-          x1="88"
-          y1="47"
-          x2="172"
-          y2="95"
-        >
-          <stop class="mv-hrv-stop-outdoor" offset="0%" />
-          <stop class="mv-hrv-stop-supply" offset="100%" />
-        </linearGradient>
-        <linearGradient
-          id=${inExtGradId}
-          gradientUnits="userSpaceOnUse"
-          x1="172"
-          y1="47"
-          x2="88"
-          y2="95"
-        >
-          <stop class="mv-hrv-stop-extract" offset="0%" />
-          <stop class="mv-hrv-stop-exhaust" offset="100%" />
-        </linearGradient>
-
         <linearGradient id=${fadeGradId} x1="0%" y1="0%" x2="100%" y2="0%">
           <stop offset="0%" stop-color="#ffffff" stop-opacity="0" />
           <stop offset="8%" stop-color="#ffffff" stop-opacity="0" />
@@ -417,8 +309,8 @@ export function renderHrvFlowSvg(opts: HrvFlowSvgOptions): TemplateResult {
       </defs>
 
       <g aria-hidden="true">
-        <!-- Elliptical Ground Shadow & Ambient Port Glows -->
-        <ellipse cx="130" cy="134" rx="58" ry="11" fill=${`url(#${shadowId})`} />
+        <!-- Elliptical Ground Shadow & Soft Ambient Port Glows -->
+        <ellipse cx="130" cy="133" rx="56" ry="10" fill=${`url(#${shadowId})`} />
         <ellipse
           class="mv-hrv-amb-glow"
           cx="86"
@@ -456,97 +348,32 @@ export function renderHrvFlowSvg(opts: HrvFlowSvgOptions): TemplateResult {
           opacity=${opts.extractActive ? eAmbOpacity : "0"}
         />
 
-        <!-- 2.5D Extruded Side Facets (Left / Front Base / Right) -->
+        <!-- Smooth 2.5D Extruded Base Facets (Left / Front / Right) -->
         <polygon
           class="mv-hrv-hex-side"
-          points="74,71 102,119 102,128 74,80"
+          points="74,71 102,119 102,126 74,78"
           fill=${`url(#${wallLeftId})`}
         />
         <polygon
           class="mv-hrv-hex-side"
-          points="102,119 158,119 158,128 102,128"
+          points="102,119 158,119 158,126 102,126"
           fill=${`url(#${wallFrontId})`}
         />
         <polygon
           class="mv-hrv-hex-side"
-          points="158,119 186,71 186,80 158,128"
+          points="158,119 186,71 186,78 158,126"
           fill=${`url(#${wallRightId})`}
         />
 
-        <!-- Recessed 3D Side-Wall Vents Inside Lower Facets -->
-        <polygon class="mv-hrv-port-recess" points=${_SIDE_PORT_BL} />
-        <polygon
-          class="mv-hrv-port-glow is-exhaust"
-          points=${_SIDE_PORT_BL}
-          opacity=${opts.extractActive ? eRecessOpacity : "0"}
-        />
-        <polygon
-          class="mv-hrv-port-frame is-exhaust${opts.extractActive ? "" : " is-idle"}"
-          points=${_SIDE_PORT_BL}
-        />
-
-        <polygon class="mv-hrv-port-recess" points=${_SIDE_PORT_BR} />
-        <polygon
-          class="mv-hrv-port-glow is-supply"
-          points=${_SIDE_PORT_BR}
-          opacity=${opts.supplyActive ? sRecessOpacity : "0"}
-        />
-        <polygon
-          class="mv-hrv-port-frame is-supply${opts.supplyActive ? "" : " is-idle"}"
-          points=${_SIDE_PORT_BR}
-        />
-
-        <!-- Top Frosted Glass-Slate Hexagon Face + Translucent Counterflow Streams -->
+        <!-- Calm Glass-Slate Hexagon Face, Outer Edge & Crisp Upper Light Rim -->
         <polygon
           class="mv-hrv-box"
           points="102,23 158,23 186,71 158,119 102,119 74,71"
           fill=${`url(#${fillId})`}
         />
-        <g clip-path=${`url(#${clipId})`}>
-          ${
-            opts.supplyActive
-              ? svg`
-                  <circle cx="92" cy="46" r="36" fill=${`url(#${glowTlId})`} />
-                  <circle cx="168" cy="96" r="36" fill=${`url(#${glowBrId})`} />
-                  ${_renderInteriorBundle({
-                    stream: "supply",
-                    paths: _INTERIOR_SUPPLY_PATHS,
-                    gradUrl: `url(#${inSupGradId})`,
-                    blurUrl,
-                    ratio: opts.supplyRatio,
-                  })}
-                `
-              : nothing
-          }
-          ${
-            opts.extractActive
-              ? svg`
-                  <circle cx="168" cy="46" r="36" fill=${`url(#${glowTrId})`} />
-                  <circle cx="92" cy="96" r="36" fill=${`url(#${glowBlId})`} />
-                  ${_renderInteriorBundle({
-                    stream: "extract",
-                    paths: _INTERIOR_EXTRACT_PATHS,
-                    gradUrl: `url(#${inExtGradId})`,
-                    blurUrl,
-                    ratio: opts.extractRatio,
-                  })}
-                `
-              : nothing
-          }
-          <polygon
-            points="102,23 158,23 186,71 158,119 102,119 74,71"
-            fill=${`url(#${sheenId})`}
-          />
-        </g>
-
-        <!-- Glass-Slate Edges, Inner Bevel, and Crisp Upper Light Rim -->
         <polygon
           class="mv-hrv-hex-edge"
           points="102,23 158,23 186,71 158,119 102,119 74,71"
-        />
-        <polygon
-          class="mv-hrv-hex-inner"
-          points="105.5,28 154.5,28 179.5,71 154.5,114 105.5,114 80.5,71"
         />
         <polyline class="mv-hrv-hex-hi" points="74,71 102,23 158,23 186,71" />
 
