@@ -28,7 +28,7 @@ endif
 	ship deploy-check deploy deploy-official \
 	lint hygiene format mypy test coverage-tools drift-check \
 	frontend-build js-check test-browser update-visual-baselines \
-	brand-assets brand-assets-check ws-types ws-types-check i18n-sync i18n-check \
+	ws-types ws-types-check i18n-sync i18n-check \
 	docs-lint screenshots screenshots-debug
 
 help:
@@ -55,8 +55,6 @@ help:
 	@echo "  make js-check             Verify ws_types, Biome, tsc, bundle check, JS syntax, and Vitest coverage"
 	@echo "  make test-browser         Run real-Chromium Vitest Browser Mode Lit component tests"
 	@echo "  make update-visual-baselines  Regenerate Chromium visual regression baselines for this platform"
-	@echo "  make brand-assets         Regenerate brand SVGs (docs/images/brand/) and banner/HA brand PNGs (BRAND_ASSETS_ARGS optional)"
-	@echo "  make brand-assets-check   Verify brand SVGs and banner/HA brand PNGs are in sync without writing (BRAND_ASSETS_ARGS optional)"
 	@echo "  make ws-types             Regenerate frontend/src/generated/ws_types.ts from custom_components/meltem_ventilation/frontend/schemas.py"
 	@echo "  make ws-types-check       Verify frontend/src/generated/ws_types.ts is in sync without writing"
 	@echo "  make i18n-sync            Sync translations/en.json & per-card i18n/*.ts and validate locale parity"
@@ -202,12 +200,6 @@ test-browser:
 
 update-visual-baselines:
 	./node_modules/.bin/vitest run --config vitest.browser.config.ts frontend/tests/browser/visual_regression.browser.test.ts --update
-
-brand-assets:
-	$(PYTHON) tools/generate_brand_assets.py $(BRAND_ASSETS_ARGS)
-
-brand-assets-check:
-	$(PYTHON) tools/generate_brand_assets.py --check $(BRAND_ASSETS_ARGS)
 
 ws-types:
 	$(PYTHON) tools/generate_ws_types.py

@@ -226,8 +226,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `meltem_ventilation.filter_change_due` trigger, optional half-year filter
   check, device/data-health faults, and offline alerts).
 - **Dashboard guide & documentation:** Added
-  [docs/DASHBOARD.md](./docs/DASHBOARD.md) and updated
-  [README.md](./README.md) with light/dark diagrams and screenshots.
+  [docs/DASHBOARD.md](./docs/DASHBOARD.md), refreshed the Home Assistant
+  integration icon and adaptive light/dark README banner and architecture
+  diagram, and updated [README.md](./README.md) with light/dark screenshots.
 
 ### Changed
 

@@ -13,7 +13,7 @@ they never disagree:
 | Stage | Maintainer / Agent | `.github/workflows/release.yml` + `tools/release_helpers.py` |
 | --- | --- | --- |
 | Version & changelog | Pick SemVer version, bump `manifest.json`, move `CHANGELOG.md` entries, update compare links, check `hacs.json` | Validates SemVer tag format (`vX.Y.Z` or `vX.Y.Z-<pre>`) and verifies `manifest.json` domain and version parity |
-| Quality & assets | Run `make sync`, `make check-full`, `make brand-assets-check` (if needed), `make screenshots` (if UI/copy changed), the mandatory ~10-minute live-gateway smoke checklist (`make deploy`), and deeper `LIVE_GATEWAY_TESTS.md` checks when Modbus/polling/write paths changed | Verifies a completed successful `CI` (`ci.yml`) run on `main` for the exact release commit SHA (polls up to 30 min if in progress) |
+| Quality & assets | Run `make sync`, `make check-full`, `make screenshots` (if UI/copy changed), the mandatory ~10-minute live-gateway smoke checklist (`make deploy`), and deeper `LIVE_GATEWAY_TESTS.md` checks when Modbus/polling/write paths changed | Verifies a completed successful `CI` (`ci.yml`) run on `main` for the exact release commit SHA (polls up to 30 min if in progress) |
 | Local rehearsal | Run `python3 -m tools.release_helpers dry-run` to inspect parity, ZIP contents, and extracted notes | Re-runs the same deterministic archive builder and changelog extractor on the tagged commit |
 | Release PR & tag | Open `chore(release): prepare vX.Y.Z` PR (including the §3 live-gateway smoke-check block), squash-merge to `main`, confirm `main` CI is green, push tag `vX.Y.Z` (or dispatch `release.yml`) | Ensures any existing `refs/tags/vX.Y.Z` (unwrapping annotated tags) resolves to the same commit SHA |
 | Publish & verify | Verify GitHub Release page, ZIP asset, and notes; optionally test live with `make deploy-official` | Builds deterministic `meltem-ha-vX.Y.Z.zip`, sets `--prerelease` for prerelease tags, extracts `CHANGELOG.md` notes, and creates/updates the GitHub Release |
@@ -73,10 +73,7 @@ they never disagree:
    make check-full
    ```
 
-4. **Brand assets (if artwork changed):** When `tools/generate_brand_assets.py`
-   or brand assets were touched, verify parity with `make brand-assets-check`
-   (or regenerate with `make brand-assets`).
-5. **Screenshots (whenever visible UI or copy changed):** Regenerate the
+4. **Screenshots (whenever visible UI or copy changed):** Regenerate the
    documentation screenshots whenever dashboard views, custom cards,
    setup/options flow text, or entity presentation changed:
 
@@ -88,7 +85,7 @@ they never disagree:
    themes) and check output for `[WARN: >80px blank bottom]` layout warnings.
    *(CI's `tools/check_changed.py --screenshot-staleness` emits a non-blocking
    hint if UI or locale files change without refreshing screenshots.)*
-6. **Snapshots:** Confirm any intentional entity or diagnostics changes already
+5. **Snapshots:** Confirm any intentional entity or diagnostics changes already
    have updated, line-reviewed snapshots under
    `tests/components/meltem_ventilation/snapshots/`.
 

@@ -1702,7 +1702,6 @@ class TestMakefile:
             "$(CHECK_CHANGED_ARGS)",
             "$(SHIP_ARGS)",
             "$(DEPLOY_ARGS)",
-            "$(BRAND_ASSETS_ARGS)",
             "$(SCREENSHOT_ARGS)",
             "$(TEST_ARGS)",
             "$(COVERAGE_TOOLS_ARGS)",
