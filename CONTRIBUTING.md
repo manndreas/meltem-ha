@@ -63,10 +63,7 @@ After changing `frontend/src/`,
 `custom_components/meltem_ventilation/frontend/schemas.py`, or
 `custom_components/meltem_ventilation/{locale/*.json,strings.json}`, regenerate
 derived artifacts and auto-format with `make sync` (runs `ws-types`,
-`i18n-sync`, `format`, and `frontend-build`). If you update brand artwork in
-`tools/generate_brand_assets.py`, regenerate SVGs and PNGs with
-`make brand-assets` (requires `rsvg-convert` and Pillow; verify with
-`make brand-assets-check`).
+`i18n-sync`, `format`, and `frontend-build`).
 
 CI (`.github/workflows/ci.yml`) runs the tests as
 `uv run --no-sync pytest -n auto --dist worksteal --cov --cov-report=term`,

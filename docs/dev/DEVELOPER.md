@@ -1570,8 +1570,7 @@ Common local `Makefile` targets:
 - `make pre-push` / `make install-hooks`: 2–3 s sanity gate (`lint`, `hygiene`,
   `i18n-check`, `ws-types-check`, Biome, `build:check`).
 - `make ws-types` / `make ws-types-check`, `make i18n-sync` / `make i18n-check`,
-  `make brand-assets` / `make brand-assets-check`, `make hygiene`,
-  `make js-check`, `make test-browser`, `make docs-lint`.
+  `make hygiene`, `make js-check`, `make test-browser`, `make docs-lint`.
 - `make deploy-check` / `make deploy` / `make deploy-official`: safe local HA
   deploy, rollback, and official GitHub Release restore via `tools/deploy_ha.py`.
 - `make screenshots` / `make screenshots-debug`: regenerate README/docs shots

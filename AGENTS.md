@@ -54,8 +54,6 @@ make test coverage-tools test-browser
 
 Standalone developer helpers (not wired into `sync`, `pre-push`, or `check`):
 
-- `make brand-assets` / `make brand-assets-check`: regenerate or verify brand
-  SVGs and banner/HA PNGs
 - `make screenshots` / `make screenshots-debug`: regenerate docs screenshots or
   responsive debug captures using `.venv-screenshots`
 - `make deploy-check` / `make deploy` / `make deploy-official`: dry-run,
@@ -94,7 +92,7 @@ and review the diff line by line.
 | `blueprints/automation/meltem_ventilation/` | 4 ready-to-import Home Assistant automation blueprints (`bathroom_humidity_boost.yaml`, `window_open_pause.yaml`, `away_mode.yaml`, `maintenance_and_fault_notifications.yaml`), schema- and runtime-validated by `tests/components/meltem_ventilation/test_blueprints.py` |
 | `docs/` & `docs/dev/` | User-facing integration, setup, dashboard, control, automation, diagnostics, and removal guides (`docs/`); developer docs (`docs/dev/`): [ADRS.md](./docs/dev/ADRS.md) (durable architectural decisions `ADR-1`–`ADR-13`), `DEVELOPER.md`, `MELTEM.md`, `UI_STYLE_GUIDE.md`, [plans/README.md](./docs/dev/plans/README.md) (active multi-slice plans & Remove-on-Ship lifecycle), `reference/` (summaries of manufacturer PDFs; originals live in gitignored `docs/meltem/`), `HARDWARE_BACKLOG.md`, `LIVE_GATEWAY_TESTS.md`, `SETTING_RE_BACKLOG.md`, `TECHNICAL_DEBT.md`, `IDEAS.md`, `RELEASING.md`, `MOCK_GATEWAY.md`, `INTEGRATION_QUALITY_SCALE.md`, and `FEATURE_INVENTORY.md` |
 | `tests/` | Integration tests (`tests/components/meltem_ventilation/`, incl. shared `common.py`, E2E `test_mock_gateway.py`, `test_module_purity.py`, `test_module_exports.py`, `test_security_surface.py`, `test_blueprints.py`, `test_snapshots.py`), developer-tool & docs-governance tests (`tests/tooling/`, incl. [test_docs_links.py](./tests/tooling/test_docs_links.py) for PR-blocking relative Markdown links, GFM heading anchors, and ADR reference integrity, plus `test_cross_repo_drift.py`), repository-wide tracking-ID and typing hygiene (`tests/test_code_hygiene.py`, enforcing zero `Any` in `tools/` and zero `# type: ignore` in runtime & `tools/`), and shared `tests/_paths.py` (`REPO_ROOT`) |
-| `tools/` | Live-gateway scripts (`tools/_link.py`, `mock_gateway.py`, benchmarks, register scanners/watchers) and local/CI workflows (`_atomic_io.py`, `_codegen.py`, `check_changed.py`, `check_cross_repo_drift.py` via `make drift-check`, `ci_helpers.py`, `release_helpers.py`, `scheduled_ci_helpers.py`, `ship_pr.py`, `generate_ws_types.py`, `sync_translations.py`, `generate_brand_assets.py`, `capture_screenshots.py` + `_screenshots/`, and `deploy_ha.py` + `_ha_deploy/` using local `.env` from `.env.example` with optional `--blueprints` sync) |
+| `tools/` | Live-gateway scripts (`tools/_link.py`, `mock_gateway.py`, benchmarks, register scanners/watchers) and local/CI workflows (`_atomic_io.py`, `_codegen.py`, `check_changed.py`, `check_cross_repo_drift.py` via `make drift-check`, `ci_helpers.py`, `release_helpers.py`, `scheduled_ci_helpers.py`, `ship_pr.py`, `generate_ws_types.py`, `sync_translations.py`, `capture_screenshots.py` + `_screenshots/`, and `deploy_ha.py` + `_ha_deploy/` using local `.env` from `.env.example` with optional `--blueprints` sync) |
 
 ## Invariants
 

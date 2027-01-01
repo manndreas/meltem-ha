@@ -16,7 +16,7 @@
 custom_components/meltem_ventilation/frontend/bundle/** linguist-generated=true
 frontend/src/generated/** linguist-generated=true
 custom_components/meltem_ventilation/translations/en.json linguist-generated=true
-docs/images/brand/*.svg linguist-generated=true
+docs/images/logo-banner.svg linguist-generated=true
 *.ambr -linguist-generated
 package-lock.json linguist-generated=true
 uv.lock linguist-generated=true

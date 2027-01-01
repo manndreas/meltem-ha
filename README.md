@@ -1,4 +1,4 @@
-# <picture><source media="(prefers-color-scheme: dark)" srcset="./docs/images/logo-banner-dark.png"><source media="(prefers-color-scheme: light)" srcset="./docs/images/logo-banner.png"><img alt="Meltem Modbus — Local M-WRG airflow, heat recovery, and cross-ventilation" src="./docs/images/logo-banner-dark.png"></picture>
+# ![Meltem Modbus — Local M-WRG airflow, heat recovery & cross-ventilation](./docs/images/logo-banner.svg)
 
 [![Home Assistant](https://img.shields.io/badge/Home%20Assistant-2026.12%2B-18BCF2.svg?logo=homeassistant&logoColor=white)](https://www.home-assistant.io)
 [![HA Marketplace Custom](https://img.shields.io/badge/HA%20Marketplace-Custom-41BDF5.svg)](https://www.home-assistant.io/integrations/marketplace)
@@ -35,11 +35,7 @@ It communicates 100% locally over USB serial, raw RTU over TCP, or experimental 
 
 ## Architecture and Polling
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="./docs/images/how-it-works-dark.svg">
-  <source media="(prefers-color-scheme: light)" srcset="./docs/images/how-it-works-light.svg">
-  <img alt="Meltem Modbus architecture: decentralized M-WRG room units communicate over local RF with the M-WRG-GW gateway, connected via local Modbus to the rate-limited coordinator driving Home Assistant entities and the built-in dashboard" src="./docs/images/how-it-works-dark.svg">
-</picture>
+![Meltem Modbus architecture: local M-WRG-II and M-WRG-S units communicate over 868 MHz RF with the M-WRG-GW gateway and local Modbus into the Home Assistant rate-limited coordinator, controls, automations, local physics, and built-in dashboard](./docs/images/how-it-works.svg)
 
 The `M-WRG-GW` gateway relays Modbus requests to each room unit over Meltem's internal radio link. Uncoordinated polling bursts can saturate this bus and cause dropped RF replies. The coordinator therefore serializes all gateway traffic under a shared request-rate cap (`4 req/s` by default, configurable from `0.5` to `10 req/s`), reads data in grouped blocks, applies per-unit backoff on errors, and schedules read groups by priority:
 
