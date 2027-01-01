@@ -119,7 +119,7 @@ export const MV_HOUSE_FLOW_STYLES = css`
     background: var(--mv-hf-balanced-soft);
     color: var(--primary-text-color, #212121);
     font-family: inherit;
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     font-weight: 600;
     line-height: 1.15;
     font-variant-numeric: tabular-nums;

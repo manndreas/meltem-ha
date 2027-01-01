@@ -585,54 +585,74 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
           }
 
           if (width === 1280) {
-            expectGridColumns(
-              requireEl(root, ".us-curves-grid", ctxLabel),
-              2,
-              `${ctxLabel} curves`,
-            );
-            expectGridColumns(
-              requireEl(root, ".us-split-cols", ctxLabel),
-              2,
-              `${ctxLabel} cross-air`,
-            );
-            // Subgrid keeps Intensive Airflow slider row and Intensive Duration stepper row level
-            // despite the duration quick-select chips in the right-hand header.
+            // Desktop uses a single-setting-per-row layout: label + description on the left,
+            // aligned control column on the right, with stacked intensive rows.
+            const airflowField = requireEl(
+              root,
+              '[data-field-key="intensive_airflow"]',
+              ctxLabel,
+            ).getBoundingClientRect();
+            const durationField = requireEl(
+              root,
+              '[data-field-key="intensive_duration"]',
+              ctxLabel,
+            ).getBoundingClientRect();
+            expect(
+              durationField.top,
+              `${ctxLabel} intensive rows must stack one per row`,
+            ).toBeGreaterThanOrEqual(airflowField.bottom - 1);
+
+            const airflowCopy = requireEl(
+              root,
+              '[data-field-key="intensive_airflow"] .us-field-copy',
+              ctxLabel,
+            ).getBoundingClientRect();
             const airflowCtrl = requireEl(
               root,
-              '[data-field-key="intensive_airflow"] .us-slider-row',
-              ctxLabel,
-            ).getBoundingClientRect();
-            const durationCtrl = requireEl(
-              root,
-              '[data-field-key="intensive_duration"] .us-stepper',
-              ctxLabel,
-            ).getBoundingClientRect();
-            expect(
-              Math.abs(airflowCtrl.top - durationCtrl.top),
-              `${ctxLabel} intensive controls must align horizontally`,
-            ).toBeLessThanOrEqual(1);
-            expect(
-              Math.abs(airflowCtrl.height - durationCtrl.height),
-              `${ctxLabel} intensive control rows must share height`,
-            ).toBeLessThanOrEqual(1);
-            // Range/hint caption in `.us-field-foot` sits centered under the stepper value box.
-            const durationBox = requireEl(
-              root,
-              '[data-field-key="intensive_duration"] .us-num-wrap',
-              ctxLabel,
-            ).getBoundingClientRect();
-            const durationFootText = requireEl(
-              root,
-              '[data-field-key="intensive_duration"] .us-field-foot > span:first-child',
+              '[data-field-key="intensive_airflow"] .us-field-control',
               ctxLabel,
             ).getBoundingClientRect();
             expect(
               Math.abs(
-                durationFootText.left +
-                  durationFootText.width / 2 -
-                  (durationBox.left + durationBox.width / 2),
+                airflowCopy.top +
+                  airflowCopy.height / 2 -
+                  (airflowCtrl.top + airflowCtrl.height / 2),
               ),
-              `${ctxLabel} stepper range hint must be centered under value`,
+              `${ctxLabel} slider title and control must align on one desktop row`,
+            ).toBeLessThanOrEqual(8);
+
+            const key1Slider = requireEl(
+              root,
+              '[data-field-key="keypad_low_airflow"] .us-slider-row',
+              ctxLabel,
+            ).getBoundingClientRect();
+            const key2Slider = requireEl(
+              root,
+              '[data-field-key="keypad_medium_airflow"] .us-slider-row',
+              ctxLabel,
+            ).getBoundingClientRect();
+            expect(
+              Math.abs(key1Slider.left - key2Slider.left),
+              `${ctxLabel} stacked slider tracks must share left alignment`,
+            ).toBeLessThanOrEqual(1);
+            expect(
+              Math.abs(key1Slider.width - key2Slider.width),
+              `${ctxLabel} stacked slider tracks must share width`,
+            ).toBeLessThanOrEqual(1);
+
+            const sliderPlus = requireEl(
+              root,
+              '[data-field-key="intensive_airflow"] .us-slider-row .us-step-btn:last-of-type',
+              ctxLabel,
+            ).getBoundingClientRect();
+            const stepperPlus = requireEl(
+              root,
+              '[data-field-key="intensive_duration"] .us-stepper .us-step-btn:last-of-type',
+              ctxLabel,
+            ).getBoundingClientRect();
+            expect(
+              Math.abs(sliderPlus.right - stepperPlus.right),
+              `${ctxLabel} slider and stepper '+' buttons must align on the same right edge`,
             ).toBeLessThanOrEqual(1);
           }
 

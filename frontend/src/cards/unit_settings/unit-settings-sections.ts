@@ -147,6 +147,7 @@ export interface UnitSettingsSectionsView {
   readonly startingProgram: string | null;
   readonly expandedSections: ReadonlySet<UnitSettingsSectionId>;
   readonly effectiveAvailable: boolean;
+  readonly curveWidth: number;
   readonly t: (
     key: UnitSettingsCardI18nKey,
     vars?: Readonly<Record<string, string | number>>,
@@ -256,10 +257,10 @@ function _renderSliderField(
 
   return html`
     <div
-      class="us-field ${dirty ? "is-dirty" : ""} ${isInvalid ? "is-invalid" : ""} ${opts.extraDisabled ? "is-disabled" : ""}"
+      class="us-field us-field-slider ${dirty ? "is-dirty" : ""} ${isInvalid ? "is-invalid" : ""} ${opts.extraDisabled ? "is-disabled" : ""}"
       data-field-key=${field.key}
     >
-      <div class="us-field-head">
+      <div class="us-field-copy">
         <span class="us-field-label-wrap">
           ${
             opts.icon
@@ -273,61 +274,66 @@ function _renderSliderField(
           <span class="us-field-label" title=${label}>${label}</span>
           ${dirty ? html`<span class="us-dirty-dot" aria-hidden="true"></span>` : nothing}
         </span>
+        ${
+          approxM3h !== null || field.write_status
+            ? html`
+                <div class="us-field-foot">
+                  ${
+                    approxM3h !== null
+                      ? html`<span class="us-m3h-hint">
+                          ${view.t("level_m3h_hint", { m3h: formatInteger(approxM3h, lang) })}
+                        </span>`
+                      : nothing
+                  }
+                  ${_renderWriteTag(view, field.write_status, field.write_status_detail, scopedLabel)}
+                </div>
+              `
+            : nothing
+        }
+      </div>
+
+      <div class="us-field-control">
+        <div class="us-slider-row">
+          <button
+            type="button"
+            class="us-step-btn"
+            aria-label=${view.t("decrease_value", { field: scopedLabel })}
+            ?disabled=${isDisabled || (val !== null && val <= field.min_value)}
+            @click=${() => view.onStep(field, -1)}
+          >
+            <ha-icon icon="mdi:minus" aria-hidden="true"></ha-icon>
+          </button>
+          <mv-airflow-slider
+            class="us-slider"
+            .value=${val ?? field.min_value}
+            .min=${field.min_value}
+            .max=${field.max_value}
+            .step=${field.step}
+            .tone=${opts.tone ?? "balanced"}
+            .label=${scopedLabel}
+            .unitLabel=${unitLabel}
+            .language=${lang}
+            ?disabled=${isDisabled}
+            ?invalid=${isInvalid}
+            @airflow-preview=${(ev: CustomEvent<{ value: number }>) =>
+              view.onSliderPreview(field, ev)}
+            @airflow-commit=${(ev: CustomEvent<{ value: number }>) => view.onSliderCommit(field, ev)}
+            @airflow-cancel=${() => view.onSliderCancel(field)}
+          ></mv-airflow-slider>
+          <button
+            type="button"
+            class="us-step-btn"
+            aria-label=${view.t("increase_value", { field: scopedLabel })}
+            ?disabled=${isDisabled || (val !== null && val >= field.max_value)}
+            @click=${() => view.onStep(field, 1)}
+          >
+            <ha-icon icon="mdi:plus" aria-hidden="true"></ha-icon>
+          </button>
+        </div>
         <span class="us-value-text ${isInvalid ? "is-invalid" : dirty ? "is-dirty" : ""}">
           ${valueDisplay}
         </span>
       </div>
-
-      <div class="us-slider-row">
-        <button
-          type="button"
-          class="us-step-btn"
-          aria-label=${view.t("decrease_value", { field: scopedLabel })}
-          ?disabled=${isDisabled || (val !== null && val <= field.min_value)}
-          @click=${() => view.onStep(field, -1)}
-        >
-          <ha-icon icon="mdi:minus" aria-hidden="true"></ha-icon>
-        </button>
-        <mv-airflow-slider
-          class="us-slider"
-          .value=${val ?? field.min_value}
-          .min=${field.min_value}
-          .max=${field.max_value}
-          .step=${field.step}
-          .tone=${opts.tone ?? "balanced"}
-          .label=${scopedLabel}
-          .unitLabel=${unitLabel}
-          .language=${lang}
-          ?disabled=${isDisabled}
-          ?invalid=${isInvalid}
-          @airflow-preview=${(ev: CustomEvent<{ value: number }>) =>
-            view.onSliderPreview(field, ev)}
-          @airflow-commit=${(ev: CustomEvent<{ value: number }>) => view.onSliderCommit(field, ev)}
-          @airflow-cancel=${() => view.onSliderCancel(field)}
-        ></mv-airflow-slider>
-        <button
-          type="button"
-          class="us-step-btn"
-          aria-label=${view.t("increase_value", { field: scopedLabel })}
-          ?disabled=${isDisabled || (val !== null && val >= field.max_value)}
-          @click=${() => view.onStep(field, 1)}
-        >
-          <ha-icon icon="mdi:plus" aria-hidden="true"></ha-icon>
-        </button>
-      </div>
-
-      ${
-        approxM3h !== null || field.write_status
-          ? html`
-              <div class="us-field-foot">
-                <span class=${approxM3h !== null ? "us-m3h-hint" : ""}>
-                  ${approxM3h !== null ? view.t("level_m3h_hint", { m3h: formatInteger(approxM3h, lang) }) : ""}
-                </span>
-                ${_renderWriteTag(view, field.write_status, field.write_status_detail, scopedLabel)}
-              </div>
-            `
-          : nothing
-      }
     </div>
   `;
 }
@@ -366,16 +372,23 @@ function _renderStepperField(
 
   return html`
     <div
-      class="us-field ${dirty ? "is-dirty" : ""} ${isInvalid ? "is-invalid" : ""} ${opts.extraDisabled ? "is-disabled" : ""}"
+      class="us-field us-field-stepper ${dirty ? "is-dirty" : ""} ${isInvalid ? "is-invalid" : ""} ${opts.extraDisabled ? "is-disabled" : ""}"
       role="group"
       aria-label=${scopedLabel}
       data-field-key=${field.key}
     >
-      <div class="us-field-head">
+      <div class="us-field-copy">
         <span class="us-field-label-wrap">
           <span class="us-field-label" title=${label}>${label}</span>
           ${dirty ? html`<span class="us-dirty-dot" aria-hidden="true"></span>` : nothing}
         </span>
+        <div class="us-field-foot">
+          <span id=${footId}>${val === null && !field.synced ? view.common("unsynced") : rangeText}</span>
+          ${_renderWriteTag(view, field.write_status, field.write_status_detail, scopedLabel)}
+        </div>
+      </div>
+
+      <div class="us-field-control">
         ${
           opts.quickChips && opts.quickChips.length > 0
             ? html`
@@ -396,57 +409,51 @@ function _renderStepperField(
               `
             : nothing
         }
-      </div>
-
-      <div class="us-stepper">
-        <button
-          type="button"
-          class="us-step-btn"
-          aria-label=${view.t("decrease_value", { field: scopedLabel })}
-          ?disabled=${isDisabled || (val !== null && val <= field.min_value)}
-          @click=${() => view.onStep(field, -1)}
-        >
-          <ha-icon icon="mdi:minus" aria-hidden="true"></ha-icon>
-        </button>
-        <label class="us-num-wrap" title=${rangeText}>
-          <span class="us-num-inner">
-            <input
-              type=${isDecimal ? "text" : "number"}
-              inputmode=${isDecimal ? "decimal" : "numeric"}
-              dir="ltr"
-              class="us-num-input"
-              aria-label=${scopedLabel}
-              aria-invalid=${isInvalid ? "true" : nothing}
-              aria-describedby=${describedBy}
-              min=${isDecimal ? nothing : field.min_value}
-              max=${isDecimal ? nothing : field.max_value}
-              step=${isDecimal ? nothing : field.step}
-              style=${`width: ${inputCh}ch`}
-              .value=${live(displayValue)}
-              placeholder="—"
-              ?disabled=${isDisabled}
-              @input=${(ev: Event) => view.onNumberTyping(field, ev)}
-              @keydown=${(ev: KeyboardEvent) => view.onNumberKeyDown(field, ev)}
-              @blur=${(ev: Event) => view.onNumberBlur(field, ev)}
-              @change=${(ev: Event) => view.onNumberInput(field, ev)}
-            />
-            <span class="us-num-unit" aria-hidden="true">${displayUnit}</span>
-          </span>
-        </label>
-        <button
-          type="button"
-          class="us-step-btn"
-          aria-label=${view.t("increase_value", { field: scopedLabel })}
-          ?disabled=${isDisabled || (val !== null && val >= field.max_value)}
-          @click=${() => view.onStep(field, 1)}
-        >
-          <ha-icon icon="mdi:plus" aria-hidden="true"></ha-icon>
-        </button>
-      </div>
-
-      <div class="us-field-foot">
-        <span id=${footId}>${val === null && !field.synced ? view.common("unsynced") : rangeText}</span>
-        ${_renderWriteTag(view, field.write_status, field.write_status_detail, scopedLabel)}
+        <div class="us-stepper">
+          <button
+            type="button"
+            class="us-step-btn"
+            aria-label=${view.t("decrease_value", { field: scopedLabel })}
+            ?disabled=${isDisabled || (val !== null && val <= field.min_value)}
+            @click=${() => view.onStep(field, -1)}
+          >
+            <ha-icon icon="mdi:minus" aria-hidden="true"></ha-icon>
+          </button>
+          <label class="us-num-wrap" title=${rangeText}>
+            <span class="us-num-inner">
+              <input
+                type=${isDecimal ? "text" : "number"}
+                inputmode=${isDecimal ? "decimal" : "numeric"}
+                dir="ltr"
+                class="us-num-input"
+                aria-label=${scopedLabel}
+                aria-invalid=${isInvalid ? "true" : nothing}
+                aria-describedby=${describedBy}
+                min=${isDecimal ? nothing : field.min_value}
+                max=${isDecimal ? nothing : field.max_value}
+                step=${isDecimal ? nothing : field.step}
+                style=${`width: ${inputCh}ch`}
+                .value=${live(displayValue)}
+                placeholder="—"
+                ?disabled=${isDisabled}
+                @input=${(ev: Event) => view.onNumberTyping(field, ev)}
+                @keydown=${(ev: KeyboardEvent) => view.onNumberKeyDown(field, ev)}
+                @blur=${(ev: Event) => view.onNumberBlur(field, ev)}
+                @change=${(ev: Event) => view.onNumberInput(field, ev)}
+              />
+              <span class="us-num-unit" aria-hidden="true">${displayUnit}</span>
+            </span>
+          </label>
+          <button
+            type="button"
+            class="us-step-btn"
+            aria-label=${view.t("increase_value", { field: scopedLabel })}
+            ?disabled=${isDisabled || (val !== null && val >= field.max_value)}
+            @click=${() => view.onStep(field, 1)}
+          >
+            <ha-icon icon="mdi:plus" aria-hidden="true"></ha-icon>
+          </button>
+        </div>
       </div>
     </div>
   `;
@@ -858,7 +865,17 @@ function _renderCurveColumn(
   const minVal = minField ? effectiveSettingValue(minField, view.drafts, applied) : null;
   const maxVal = maxField ? effectiveSettingValue(maxField, view.drafts, applied) : null;
   const finiteLive = finiteNumber(liveValue);
-  const geom = buildControlCurveGeometry(kind, startVal, minVal, maxVal, finiteLive);
+  const curveW = Math.max(240, Math.min(740, Math.round(view.curveWidth)));
+  const curveH = curveW >= 480 ? 156 : 136;
+  const geom = buildControlCurveGeometry(
+    kind,
+    startVal,
+    minVal,
+    maxVal,
+    finiteLive,
+    curveW,
+    curveH,
+  );
   const curveActive = view.effectiveAvailable && isCurveModeActive(kind, data.operation_mode);
   const liveShortText =
     finiteLive !== null

@@ -20,9 +20,11 @@ import type {
   IntegrationSettingsRoomPayload,
 } from "../../types.ts";
 import {
+  type MenuItemOption,
   renderActionErrorBox,
   renderAlertRow,
   renderLiveRegion,
+  renderMenuPanel,
   renderPostLoadErrorBanner,
 } from "../chrome.ts";
 import { canNavigateRoom, handleSpaLinkClick, navigateToLovelacePath } from "../shared.ts";
@@ -61,6 +63,7 @@ export interface SettingsWorkspaceRenderContext extends IntegrationSettingsSecti
   readonly hubPayload: DeviceConfigHubPayload | null;
   readonly activeNode: WorkspaceNodeId;
   readonly roomSubpage: WorkspaceRoomSubpage;
+  readonly roomMenuOpen?: boolean;
   readonly devicesExpanded: boolean;
   readonly dirtySections: ReadonlySet<IntegrationSettingsSectionId>;
   readonly dirtyCount: number;
@@ -69,6 +72,10 @@ export interface SettingsWorkspaceRenderContext extends IntegrationSettingsSecti
   readonly actionError: string | null;
   readonly onSelectNode: (node: WorkspaceNodeId) => void;
   readonly onSelectRoomSubpage: (page: WorkspaceRoomSubpage) => void;
+  readonly onToggleRoomMenu?: () => void;
+  readonly onCloseRoomMenu?: () => void;
+  readonly onRefreshUnit?: () => void;
+  readonly onCopyUnit?: () => void;
   readonly onToggleDevicesBranch: () => void;
   readonly onRetryWidget: () => void;
   readonly onReloadPage: () => void;
@@ -662,6 +669,7 @@ function _renderRoomDetailPane(
     show_header: false,
     show_unit_badge: false,
     show_profile_badge: false,
+    hide_toolbar_actions: true,
     active_section: resolvedSubpage === "schedule" ? "keypad" : resolvedSubpage,
   };
   if (entryId) unitSettingsConfig.entry_id = entryId;
@@ -676,6 +684,66 @@ function _renderRoomDetailPane(
 
   const deviceUrl = canNavigateRoom(room.device_url, false) ? room.device_url.trim() : null;
   const showOpenRoom = Boolean(canOpenRoom && hubUnit?.room_path);
+  const isSettingsSubpage = resolvedSubpage !== "schedule";
+  const unitAvailable = hubUnit ? hubUnit.available : true;
+  const closeMenu = () => ctx.onCloseRoomMenu?.();
+
+  const unitActionItems: MenuItemOption[] = [];
+  if (isSettingsSubpage && ctx.canManage) {
+    unitActionItems.push({
+      label: t("workspace_refresh_unit"),
+      icon: "mdi:refresh",
+      disabled: !unitAvailable,
+      onSelect: () => {
+        closeMenu();
+        ctx.onRefreshUnit?.();
+      },
+    });
+    if (ctx.payload.rooms.length > 1) {
+      unitActionItems.push({
+        label: t("workspace_copy_unit"),
+        icon: "mdi:content-copy",
+        disabled: !unitAvailable,
+        onSelect: () => {
+          closeMenu();
+          ctx.onCopyUnit?.();
+        },
+      });
+    }
+  }
+
+  const navActionItems: MenuItemOption[] = [];
+  if (deviceUrl) {
+    navActionItems.push({
+      label: t("workspace_open_device"),
+      icon: "mdi:devices",
+      trailingIcon: "mdi:open-in-new",
+      href: deviceUrl,
+      onSelect: (ev: Event) => {
+        closeMenu();
+        handleSpaLinkClick(ev as MouseEvent, deviceUrl);
+      },
+    });
+  }
+  if (showOpenRoom && hubUnit?.room_path) {
+    navActionItems.push({
+      label: t("workspace_open_room"),
+      icon: "mdi:door-open",
+      trailingIcon: "mdi:open-in-new",
+      onSelect: () => {
+        closeMenu();
+        navigateToLovelacePath(hubUnit.room_path, { host });
+      },
+    });
+  }
+
+  const menuItems: (MenuItemOption | "divider")[] = [
+    ...unitActionItems,
+    ...(unitActionItems.length > 0 && navActionItems.length > 0 ? (["divider"] as const) : []),
+    ...navActionItems,
+  ];
+  const roomMenuOpen = Boolean(ctx.roomMenuOpen && menuItems.length > 0);
+  const triggerEl = host.shadowRoot?.querySelector<HTMLElement>(".ig-ws-room-menu-btn") ?? null;
 
   return html`
     <div class="ig-ws-detail-body">
@@ -691,37 +759,29 @@ function _renderRoomDetailPane(
             <p class="ig-ws-detail-desc">${t("workspace_room_subtitle")}</p>
           </div>
           ${
-            deviceUrl || showOpenRoom
+            menuItems.length > 0
               ? html`
-                  <div class="ig-ws-room-actions">
-                    ${
-                      deviceUrl
-                        ? html`
-                            <a
-                              class="mv-btn-secondary ig-toolbar-btn ig-ws-open-device-btn"
-                              href=${deviceUrl}
-                              @click=${(ev: MouseEvent) => handleSpaLinkClick(ev, deviceUrl)}
-                            >
-                              <span>${t("workspace_open_device")}</span>
-                              <ha-icon icon="mdi:open-in-new" aria-hidden="true"></ha-icon>
-                            </a>
-                          `
-                        : nothing
-                    }
-                    ${
-                      showOpenRoom && hubUnit?.room_path
-                        ? html`
-                            <button
-                              type="button"
-                              class="mv-btn-secondary ig-toolbar-btn ig-ws-open-room-btn"
-                              @click=${() => navigateToLovelacePath(hubUnit.room_path, { host })}
-                            >
-                              <span>${t("workspace_open_room")}</span>
-                              <ha-icon icon="mdi:open-in-new" aria-hidden="true"></ha-icon>
-                            </button>
-                          `
-                        : nothing
-                    }
+                  <div class="mv-menu-anchor ig-ws-room-menu-anchor" data-menu="room-actions">
+                    <button
+                      type="button"
+                      class="mv-btn-secondary ig-ws-room-menu-btn ${roomMenuOpen ? "is-active" : ""}"
+                      aria-haspopup="menu"
+                      aria-expanded=${roomMenuOpen ? "true" : "false"}
+                      aria-label=${t("workspace_room_actions_aria")}
+                      title=${t("workspace_room_actions_aria")}
+                      @click=${() => ctx.onToggleRoomMenu?.()}
+                    >
+                      <ha-icon icon="mdi:dots-vertical" aria-hidden="true"></ha-icon>
+                    </button>
+                    ${renderMenuPanel({
+                      open: roomMenuOpen,
+                      items: menuItems,
+                      ariaLabel: t("workspace_room_actions_aria"),
+                      align: "end",
+                      extraClass: "ig-ws-room-menu",
+                      onClose: closeMenu,
+                      restoreFocusTo: triggerEl,
+                    })}
                   </div>
                 `
               : nothing

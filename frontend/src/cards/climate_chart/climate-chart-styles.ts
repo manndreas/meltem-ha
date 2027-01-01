@@ -54,7 +54,7 @@ export const CLIMATE_CHART_STYLES = css`
     min-height: var(--mc-control-height);
     height: var(--mc-control-height);
     padding-inline: 10px 32px;
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     max-width: min(210px, 100%);
   }
 
@@ -142,7 +142,7 @@ export const CLIMATE_CHART_STYLES = css`
     align-items: center;
     gap: 4px;
     max-width: 100%;
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     font-weight: 600;
     color: var(--mv-subtle-muted);
     line-height: 1.25;
@@ -174,7 +174,7 @@ export const CLIMATE_CHART_STYLES = css`
   }
 
   .mc-tab-val {
-    font-size: var(--mv-font-s);
+    font-size: var(--mv-font-m);
     font-weight: 700;
     font-variant-numeric: tabular-nums;
     color: var(--primary-text-color, #212121);
@@ -215,7 +215,7 @@ export const CLIMATE_CHART_STYLES = css`
     align-items: center;
     flex-wrap: wrap;
     gap: 6px;
-    font-size: var(--mv-font-m);
+    font-size: var(--mv-font-l);
     font-weight: 700;
     color: var(--primary-text-color, #212121);
     font-variant-numeric: tabular-nums;
@@ -256,7 +256,7 @@ export const CLIMATE_CHART_STYLES = css`
   }
 
   .mc-span-text {
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     color: var(--mv-subtle-muted);
     font-variant-numeric: tabular-nums;
     line-height: 1.3;
@@ -280,7 +280,7 @@ export const CLIMATE_CHART_STYLES = css`
     display: inline-flex;
     align-items: center;
     gap: 5px;
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     font-weight: 600;
     color: var(--primary-text-color, #212121);
     font-variant-numeric: tabular-nums;
@@ -321,7 +321,7 @@ export const CLIMATE_CHART_STYLES = css`
     border: 1px solid var(--mv-control-border);
     background: var(--mv-surface-card);
     box-shadow: var(--mv-shadow-popover);
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     line-height: 1.35;
     color: var(--primary-text-color, #212121);
     pointer-events: none;
@@ -349,7 +349,7 @@ export const CLIMATE_CHART_STYLES = css`
   }
 
   .mc-scrub-avg-tag {
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     font-weight: 500;
     color: var(--mv-subtle-muted);
   }
@@ -443,7 +443,7 @@ export const CLIMATE_CHART_STYLES = css`
     align-items: center;
     justify-content: flex-end;
     text-align: end;
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     font-weight: 600;
     color: var(--mv-subtle-muted);
     line-height: 1;
@@ -464,7 +464,7 @@ export const CLIMATE_CHART_STYLES = css`
     height: 0;
     overflow: hidden;
     visibility: hidden;
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
   }
@@ -473,7 +473,7 @@ export const CLIMATE_CHART_STYLES = css`
     position: absolute;
     inset-inline-end: 0;
     transform: translateY(-50%);
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     color: var(--mv-subtle-muted);
     font-variant-numeric: tabular-nums;
     line-height: 1;
@@ -516,7 +516,7 @@ export const CLIMATE_CHART_STYLES = css`
     padding: 2px 7px;
     border-radius: var(--mv-radius-pill);
     background: var(--mv-surface-tonal);
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     font-weight: 500;
     line-height: 1.15;
     color: var(--mv-subtle-muted);
@@ -534,7 +534,7 @@ export const CLIMATE_CHART_STYLES = css`
     border-radius: 4px;
     background: color-mix(in srgb, var(--mv-surface-card, #fff) 90%, transparent);
     border: 1px solid var(--mc-color-threshold);
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     font-weight: 600;
     line-height: 1.15;
     color: var(--primary-text-color, #212121);
@@ -580,7 +580,7 @@ export const CLIMATE_CHART_STYLES = css`
     width: 100%;
     height: 16px;
     margin-block-start: 3px;
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     line-height: 1.25;
     color: var(--mv-subtle-muted);
     font-variant-numeric: tabular-nums;
@@ -645,7 +645,7 @@ export const CLIMATE_CHART_STYLES = css`
     background: var(--mv-surface-card);
     border: 1px solid var(--mv-control-border);
     box-shadow: var(--mv-shadow-popover);
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     line-height: 1.35;
     color: var(--primary-text-color, #212121);
     pointer-events: none;
@@ -722,7 +722,7 @@ export const CLIMATE_CHART_STYLES = css`
     gap: 6px 8px;
     min-height: 28px;
     margin-block-start: 12px;
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     color: var(--mv-subtle-muted);
     line-height: 1.3;
   }
@@ -758,7 +758,7 @@ export const CLIMATE_CHART_STYLES = css`
       color-mix(in srgb, var(--mc-leg-color, var(--mv-primary-accent)) 38%, var(--mv-divider));
     color: var(--primary-text-color, #212121);
     font-family: inherit;
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     font-weight: 500;
     line-height: 1.25;
     cursor: pointer;
@@ -889,7 +889,7 @@ export const CLIMATE_CHART_STYLES = css`
     border-radius: 4px;
     background: color-mix(in srgb, var(--card-background-color, #fff) 92%, transparent);
     border: 1px solid var(--mv-warn-accent);
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     font-weight: 600;
     line-height: 1.15;
     color: var(--primary-text-color, #212121);
@@ -916,7 +916,7 @@ export const CLIMATE_CHART_STYLES = css`
     border-radius: var(--mv-radius-m);
     background: var(--mv-surface-tonal);
     color: var(--mv-subtle-muted);
-    font-size: var(--mv-font-s);
+    font-size: var(--mv-font-m);
     line-height: var(--mv-lh-normal, 1.45);
     text-align: center;
     box-sizing: border-box;

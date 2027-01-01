@@ -14,14 +14,15 @@ export const MV_TOKENS = css`
   :host {
     display: block;
 
-    /* HA-native typography scale with readable >= 12px floor */
-    --mv-font-xs: max(12px, var(--ha-font-size-s, 0.78rem));
-    --mv-font-s: max(12.5px, var(--ha-font-size-s, 0.8125rem));
+    /* HA-native 1:1 typography scale with a >= 12px readability floor (HA xs=10px omitted) */
+    --mv-font-s: max(12px, var(--ha-font-size-s, 0.75rem));
     --mv-font-m: var(--ha-font-size-m, 0.875rem);
     --mv-font-l: var(--ha-font-size-l, 1rem);
-    --mv-font-kpi: 1.25rem;
-    --mv-font-hero: 1.5rem;
-    --mv-card-title-size: var(--ha-font-size-l, 1rem);
+    --mv-font-xl: var(--ha-font-size-xl, 1.25rem);
+    --mv-font-2xl: var(--ha-font-size-2xl, 1.5rem);
+    --mv-font-kpi: var(--mv-font-xl);
+    --mv-font-hero: var(--mv-font-2xl);
+    --mv-card-title-size: calc(var(--ha-font-size-l, 1rem) + 2px);
 
     --mv-lh-tight: var(--ha-line-height-condensed, 1.28);
     --mv-lh-normal: var(--ha-line-height-normal, 1.45);
@@ -290,7 +291,7 @@ export const MV_ALERT_STYLES = css`
     border-inline-start: 3px solid var(--mv-alert-icon-color, var(--mv-alert-color));
     background: color-mix(in srgb, var(--mv-alert-color) 11%, transparent);
     color: var(--primary-text-color, #212121);
-    font-size: var(--mv-font-s);
+    font-size: var(--mv-font-m);
     line-height: var(--mv-lh-normal);
   }
 
@@ -354,7 +355,7 @@ export const MV_ALERT_STYLES = css`
   }
 
   .mv-alert-row-title {
-    font-size: var(--mv-font-s);
+    font-size: var(--mv-font-m);
     font-weight: 600;
     line-height: var(--mv-lh-tight);
     color: var(--primary-text-color, #212121);
@@ -362,7 +363,7 @@ export const MV_ALERT_STYLES = css`
   }
 
   .mv-alert-row-detail {
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     line-height: var(--mv-lh-normal);
     color: var(--mv-subtle-muted);
     overflow-wrap: anywhere;
@@ -529,7 +530,7 @@ export const MV_CARD_CHROME_STYLES = css`
 
   .mv-card-title {
     margin: 0;
-    font-size: var(--mv-card-title-size, 1rem);
+    font-size: var(--mv-card-title-size, 1.125rem);
     font-weight: 600;
     line-height: var(--mv-lh-tight, 1.28);
     display: inline-flex;
@@ -632,7 +633,7 @@ export const MV_CARD_CHROME_STYLES = css`
     background: var(--mv-tint-error);
     border: 1px solid color-mix(in srgb, var(--error-color, #e53935) 40%, transparent);
     border-inline-start: 3px solid var(--mv-error-accent);
-    font-size: var(--mv-font-s);
+    font-size: var(--mv-font-m);
     line-height: var(--mv-lh-normal);
     color: var(--primary-text-color, #212121);
   }
@@ -673,7 +674,7 @@ export const MV_CARD_CHROME_STYLES = css`
     background: var(--mv-surface-tonal);
     color: var(--primary-text-color, #212121);
     font-family: inherit;
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     font-weight: 600;
     line-height: 1.2;
     cursor: pointer;
@@ -802,7 +803,7 @@ export const MV_BUTTON_STYLES = css`
     background: var(--mv-primary-fill);
     color: var(--text-primary-color, #fff);
     font-family: inherit;
-    font-size: var(--mv-font-s);
+    font-size: var(--mv-font-m);
     font-weight: 600;
     line-height: 1.2;
     vertical-align: middle;
@@ -849,7 +850,7 @@ export const MV_BUTTON_STYLES = css`
     background: var(--mv-active-fill);
     color: var(--primary-text-color, #212121);
     font-family: inherit;
-    font-size: var(--mv-font-s);
+    font-size: var(--mv-font-m);
     font-weight: 600;
     line-height: 1.2;
     vertical-align: middle;
@@ -888,7 +889,7 @@ export const MV_BUTTON_STYLES = css`
     background: var(--mv-surface-tonal);
     color: var(--primary-text-color, #212121);
     font-family: inherit;
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-m);
     font-weight: 600;
     line-height: 1.2;
     vertical-align: middle;
@@ -1086,7 +1087,7 @@ export const MV_SEGMENTED_STYLES = css`
     background: transparent;
     color: var(--mv-subtle-muted);
     font-family: inherit;
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-m);
     font-weight: 600;
     line-height: 1.2;
     font-variant-numeric: tabular-nums;
@@ -1324,7 +1325,7 @@ export const MV_CONFIRM_BAR_STYLES = css`
     border-radius: var(--mv-radius-m);
     border: 1px solid color-mix(in srgb, var(--primary-color, #03a9f4) 42%, transparent);
     background: var(--mv-active-fill);
-    font-size: var(--mv-font-s);
+    font-size: var(--mv-font-m);
     line-height: var(--mv-lh-normal);
     color: var(--primary-text-color, #212121);
     overflow-wrap: break-word;
@@ -1390,7 +1391,7 @@ export const MV_CHIP_STYLES = css`
     margin: 0;
     padding: 4px 10px;
     border-radius: var(--mv-radius-pill);
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     font-weight: 600;
     line-height: 1.2;
     font-variant-numeric: tabular-nums;
@@ -1658,7 +1659,8 @@ export const MV_MENU_STYLES = css`
     display: flex;
     flex-direction: column;
     gap: 2px;
-    min-width: 196px;
+    width: max-content;
+    min-width: max(220px, 100%);
     max-width: min(320px, calc(100vw - 24px));
     padding: 6px;
     border-radius: var(--mv-radius-m);
@@ -1689,7 +1691,7 @@ export const MV_MENU_STYLES = css`
     background: transparent;
     color: var(--primary-text-color, #212121);
     font-family: inherit;
-    font-size: var(--mv-font-s);
+    font-size: var(--mv-font-m);
     font-weight: 500;
     line-height: var(--mv-lh-tight);
     text-align: start;
@@ -1751,7 +1753,7 @@ export const MV_MENU_STYLES = css`
 
   .mv-menu-item-meta {
     margin-inline-start: auto;
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     font-weight: 500;
     color: var(--mv-subtle-muted);
     font-variant-numeric: tabular-nums;
@@ -1773,7 +1775,7 @@ export const MV_MENU_STYLES = css`
     padding: 6px 10px;
     border-top: 1px solid var(--mv-divider);
     margin-top: 2px;
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     color: var(--mv-subtle-muted);
   }
 
@@ -1856,7 +1858,7 @@ export const MV_KPI_TILE_STYLES = css`
     background: var(--mv-kpi-bg, var(--mv-surface-tonal));
     color: var(--primary-text-color, #212121);
     font-family: inherit;
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     line-height: 1.25;
     text-align: start;
     transition: background-color var(--mv-dur-normal) var(--mv-ease-standard);
@@ -1884,7 +1886,7 @@ export const MV_KPI_TILE_STYLES = css`
   }
 
   .mv-kpi-val {
-    font-size: var(--mv-font-m);
+    font-size: var(--mv-font-l);
     font-weight: 700;
     line-height: 1.25;
     color: var(--primary-text-color, #212121);
@@ -1954,7 +1956,7 @@ export const MV_DISCLOSURE_STYLES = css`
     background: transparent;
     color: var(--primary-text-color, #212121);
     font-family: inherit;
-    font-size: var(--mv-font-s);
+    font-size: var(--mv-font-m);
     font-weight: 600;
     line-height: var(--mv-lh-tight);
     cursor: pointer;
@@ -2101,7 +2103,7 @@ export const MV_CROSS_BANNER_STYLES = css`
   }
 
   .mv-cross-banner-title {
-    font-size: var(--mv-font-s);
+    font-size: var(--mv-font-m);
     font-weight: 700;
     line-height: var(--mv-lh-tight);
     color: var(--primary-text-color, #212121);
@@ -2109,7 +2111,7 @@ export const MV_CROSS_BANNER_STYLES = css`
   }
 
   .mv-cross-banner-flow {
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     color: var(--mv-subtle-muted);
     font-variant-numeric: tabular-nums;
     overflow-wrap: anywhere;
@@ -2148,7 +2150,7 @@ export const MV_EXTERNAL_LINK_STYLES = css`
     padding: 2px 3px;
     border-radius: var(--mv-radius-s);
     color: inherit;
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     line-height: 1.25;
     white-space: nowrap;
     text-decoration: underline dotted;

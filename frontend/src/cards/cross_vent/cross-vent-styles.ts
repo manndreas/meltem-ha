@@ -78,13 +78,13 @@ export const CROSS_VENT_CARD_STYLES = css`
   }
 
   .mv-cv-section-label {
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     font-weight: 600;
     color: var(--mv-subtle-muted);
   }
 
   .mv-cv-fav-local-note {
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     color: var(--mv-subtle-muted);
     line-height: 1.3;
   }
@@ -164,7 +164,7 @@ export const CROSS_VENT_CARD_STYLES = css`
     background: transparent;
     color: var(--primary-text-color, #212121);
     font-family: inherit;
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     font-weight: 600;
     line-height: 1.2;
     cursor: pointer;
@@ -317,7 +317,7 @@ export const CROSS_VENT_CARD_STYLES = css`
   }
 
   .mv-cv-unit-name {
-    font-size: var(--mv-font-m);
+    font-size: var(--mv-font-l);
     font-weight: 600;
     line-height: 1.25;
     color: var(--primary-text-color, #212121);
@@ -336,7 +336,7 @@ export const CROSS_VENT_CARD_STYLES = css`
     align-items: center;
     flex-wrap: wrap;
     gap: 2px 10px;
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     color: var(--mv-subtle-muted);
     font-variant-numeric: tabular-nums;
   }
@@ -421,7 +421,7 @@ export const CROSS_VENT_CARD_STYLES = css`
   }
 
   .mv-cv-slider-val {
-    font-size: var(--mv-font-l);
+    font-size: var(--mv-font-xl);
     font-weight: 700;
     font-variant-numeric: tabular-nums;
     color: var(--primary-text-color, #212121);
@@ -486,7 +486,7 @@ export const CROSS_VENT_CARD_STYLES = css`
     background: transparent;
     color: var(--primary-text-color, #212121);
     font-family: inherit;
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     font-weight: 600;
     line-height: 1.25;
     text-align: start;
@@ -525,7 +525,7 @@ export const CROSS_VENT_CARD_STYLES = css`
   }
 
   .mv-cv-preview-empty {
-    font-size: var(--mv-font-s);
+    font-size: var(--mv-font-m);
     color: var(--mv-subtle-muted);
     line-height: var(--mv-lh-normal);
   }
@@ -619,7 +619,7 @@ export const CROSS_VENT_CARD_STYLES = css`
   }
 
   .mv-cv-stage-unit {
-    font-size: var(--mv-font-s);
+    font-size: var(--mv-font-m);
     font-weight: 600;
     line-height: 1.15;
     color: var(--mv-subtle-muted);
@@ -627,7 +627,7 @@ export const CROSS_VENT_CARD_STYLES = css`
   }
 
   .mv-cv-stage-label {
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     font-weight: 500;
     line-height: 1.15;
     color: var(--mv-subtle-muted);
@@ -710,7 +710,7 @@ export const CROSS_VENT_CARD_STYLES = css`
   }
 
   .mv-cv-neutral-note {
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     color: var(--mv-subtle-muted);
     line-height: 1.3;
     flex: 1 1 160px;
@@ -721,7 +721,7 @@ export const CROSS_VENT_CARD_STYLES = css`
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     font-weight: 600;
     line-height: 1.25;
     color: var(--mv-subtle-muted);
@@ -744,7 +744,7 @@ export const CROSS_VENT_CARD_STYLES = css`
   }
 
   .mv-cv-save-limit {
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     color: var(--mv-subtle-muted);
     font-variant-numeric: tabular-nums;
   }
@@ -771,7 +771,7 @@ export const CROSS_VENT_CARD_STYLES = css`
     background: var(--mv-surface-card);
     color: var(--primary-text-color, #212121);
     font-family: inherit;
-    font-size: var(--mv-font-s);
+    font-size: var(--mv-font-m);
     line-height: 1.25;
   }
 
@@ -830,7 +830,7 @@ export const CROSS_VENT_CARD_STYLES = css`
     }
 
     .mv-cv-stage-unit {
-      font-size: var(--mv-font-xs);
+      font-size: var(--mv-font-s);
     }
 
     .mv-cv-balance-prefix {

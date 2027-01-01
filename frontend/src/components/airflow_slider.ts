@@ -68,7 +68,7 @@ export class MeltemAirflowSlider extends LitElement {
         background: var(--mv-surface-card);
         color: var(--primary-text-color, #212121);
         box-shadow: var(--mv-shadow-popover);
-        font-size: var(--mv-font-xs);
+        font-size: var(--mv-font-s);
         font-weight: 700;
         line-height: 1.2;
         font-variant-numeric: tabular-nums;
@@ -315,7 +315,7 @@ export class MeltemAirflowSlider extends LitElement {
         background: transparent;
         color: var(--mv-subtle-muted);
         font-family: inherit;
-        font-size: var(--mv-font-xs);
+        font-size: var(--mv-font-s);
         font-weight: 500;
         line-height: 1.2;
         font-variant-numeric: tabular-nums;

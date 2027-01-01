@@ -41,7 +41,7 @@ export const HOUSE_CARD_STYLES = css`
   .mv-house-alerts-summary-text {
     flex: 1 1 auto;
     min-width: 0;
-    font-size: var(--mv-font-s);
+    font-size: var(--mv-font-m);
     font-weight: 600;
     line-height: 1.3;
     color: var(--primary-text-color, #212121);
@@ -159,7 +159,7 @@ export const HOUSE_CARD_STYLES = css`
     background: transparent;
     color: var(--primary-text-color, #212121);
     font-family: inherit;
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     line-height: 1.15;
     text-align: start;
     overflow: visible;
@@ -288,14 +288,14 @@ export const HOUSE_CARD_STYLES = css`
   }
 
   .mv-flow-unit {
-    font-size: var(--mv-font-s);
+    font-size: var(--mv-font-m);
     font-weight: 600;
     line-height: 1.15;
     color: var(--mv-subtle-muted);
   }
 
   .mv-flow-partial {
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     font-weight: 600;
     line-height: 1.15;
     color: var(--mv-subtle-muted);
@@ -304,7 +304,7 @@ export const HOUSE_CARD_STYLES = css`
   }
 
   .mv-flow-meta {
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     font-weight: 500;
     line-height: 1.15;
     color: var(--mv-subtle-muted);
@@ -376,7 +376,7 @@ export const HOUSE_CARD_STYLES = css`
     gap: 6px 10px;
     padding: 10px 12px;
     color: var(--primary-text-color);
-    font-size: var(--mv-font-s);
+    font-size: var(--mv-font-m);
     font-weight: 600;
     line-height: var(--mv-lh-tight);
     cursor: pointer;
@@ -454,7 +454,7 @@ export const HOUSE_CARD_STYLES = css`
   }
 
   .hc-din-summary-cov {
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     font-weight: 500;
     color: var(--mv-subtle-muted);
     font-variant-numeric: tabular-nums;
@@ -473,7 +473,7 @@ export const HOUSE_CARD_STYLES = css`
     display: flex;
     align-items: flex-start;
     gap: 6px;
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     line-height: var(--mv-lh-normal);
     color: var(--mv-subtle-muted);
   }
@@ -494,7 +494,7 @@ export const HOUSE_CARD_STYLES = css`
     display: flex;
     align-items: center;
     gap: 7px;
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     line-height: var(--mv-lh-normal);
     color: var(--mv-subtle-muted);
   }
@@ -527,7 +527,7 @@ export const HOUSE_CARD_STYLES = css`
   }
 
   .hc-din-current-flow {
-    font-size: var(--mv-font-s);
+    font-size: var(--mv-font-m);
     font-weight: 600;
     color: var(--primary-text-color);
     font-variant-numeric: tabular-nums;
@@ -548,7 +548,7 @@ export const HOUSE_CARD_STYLES = css`
     background: transparent;
     color: var(--mv-subtle-muted);
     font-family: inherit;
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     font-weight: 600;
     line-height: 1.2;
     cursor: pointer;
@@ -755,7 +755,7 @@ export const HOUSE_CARD_STYLES = css`
   }
 
   .hc-din-stage-code {
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     font-weight: 700;
     letter-spacing: 0.02em;
     color: var(--mv-subtle-muted);
@@ -763,7 +763,7 @@ export const HOUSE_CARD_STYLES = css`
   }
 
   .hc-din-stage-sep {
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     color: var(--mv-subtle-muted);
     flex-shrink: 0;
   }
@@ -801,7 +801,7 @@ export const HOUSE_CARD_STYLES = css`
   }
 
   .hc-din-stage-val {
-    font-size: var(--mv-font-m);
+    font-size: var(--mv-font-l);
     font-weight: 700;
     line-height: 1.2;
     font-variant-numeric: tabular-nums;
@@ -810,7 +810,7 @@ export const HOUSE_CARD_STYLES = css`
   }
 
   .hc-din-stage-name {
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     font-weight: 600;
     line-height: 1.25;
     color: var(--primary-text-color);
@@ -820,7 +820,7 @@ export const HOUSE_CARD_STYLES = css`
   }
 
   .hc-din-stage-desc {
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     line-height: 1.3;
     color: var(--mv-subtle-muted);
     overflow-wrap: anywhere;
@@ -841,14 +841,14 @@ export const HOUSE_CARD_STYLES = css`
   }
 
   .hc-din-confirm-title {
-    font-size: var(--mv-font-s);
+    font-size: var(--mv-font-m);
     font-weight: 700;
     line-height: 1.25;
     color: var(--primary-text-color);
   }
 
   .hc-din-confirm-text {
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     line-height: var(--mv-lh-normal);
     color: var(--primary-text-color);
   }
@@ -881,7 +881,7 @@ export const HOUSE_CARD_STYLES = css`
   }
 
   .hc-din-ach-heading {
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     font-weight: 600;
     line-height: 1.25;
     color: var(--mv-subtle-muted);
@@ -892,7 +892,7 @@ export const HOUSE_CARD_STYLES = css`
     align-items: center;
     gap: 5px;
     margin-inline-start: auto;
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     font-weight: 600;
     line-height: 1.25;
     color: var(--primary-text-color);
@@ -949,7 +949,7 @@ export const HOUSE_CARD_STYLES = css`
     gap: 5px;
     padding-block-start: 8px;
     border-block-start: 1px solid var(--mv-divider);
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     line-height: var(--mv-lh-normal);
     color: var(--mv-subtle-muted);
   }
@@ -1049,7 +1049,7 @@ export const HOUSE_CARD_STYLES = css`
     gap: 8px;
     flex-wrap: nowrap;
     min-height: 24px;
-    font-size: var(--mv-font-s);
+    font-size: var(--mv-font-m);
     font-weight: 600;
     color: var(--mv-subtle-muted);
   }
@@ -1130,7 +1130,7 @@ export const HOUSE_CARD_STYLES = css`
 
   .mv-house-menu-heading {
     padding: 5px 10px 3px;
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     font-weight: 700;
     line-height: 1.2;
     letter-spacing: 0.04em;
@@ -1258,7 +1258,7 @@ export const HOUSE_CARD_STYLES = css`
   }
 
   .mv-custom-link-status {
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     font-weight: 600;
     line-height: 1.25;
     color: var(--mv-subtle-muted);
@@ -1318,7 +1318,7 @@ export const HOUSE_CARD_STYLES = css`
   }
 
   .mv-custom-hero-unit {
-    font-size: var(--mv-font-s);
+    font-size: var(--mv-font-m);
     font-weight: 600;
     line-height: 1.15;
     color: var(--mv-subtle-muted);
@@ -1406,7 +1406,7 @@ export const HOUSE_CARD_STYLES = css`
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     font-weight: 600;
     color: var(--mv-subtle-muted);
     white-space: nowrap;
@@ -1440,7 +1440,7 @@ export const HOUSE_CARD_STYLES = css`
   }
 
   .mv-custom-guard-hint {
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     font-weight: 600;
     color: var(--mv-warn-accent);
   }
@@ -1624,7 +1624,7 @@ export const HOUSE_CARD_STYLES = css`
     }
 
     .mv-flow-unit {
-      font-size: var(--mv-font-xs);
+      font-size: var(--mv-font-s);
     }
 
     .mv-hf-balance-prefix {
@@ -1689,7 +1689,7 @@ export const HOUSE_CARD_STYLES = css`
 
   .mv-house-empty-title {
     margin: 0;
-    font-size: var(--mv-font-m);
+    font-size: var(--mv-font-l);
     font-weight: 600;
     line-height: var(--mv-lh-tight);
     color: var(--primary-text-color, #212121);
@@ -1697,7 +1697,7 @@ export const HOUSE_CARD_STYLES = css`
 
   .mv-house-empty-body {
     margin: 0;
-    font-size: var(--mv-font-s);
+    font-size: var(--mv-font-m);
     line-height: var(--mv-lh-normal);
     color: var(--mv-subtle-muted);
     overflow-wrap: anywhere;

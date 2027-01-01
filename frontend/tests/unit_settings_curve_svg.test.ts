@@ -80,9 +80,9 @@ describe("renderControlCurveSvg", () => {
     const co2DeLabels = Array.from(co2De.querySelectorAll(".us-svg-label")).map((el) =>
       el.textContent?.trim(),
     );
-    // At 14.5px readable SVG font size, 800 ppm hides the nearby 400 min tick while keeping 1.600 ppm clear.
-    expect(co2DeLabels).toEqual(["0\u00a0%", "50\u00a0%", "100\u00a0%", "1.600\u00a0ppm"]);
-    expect(co2De.querySelector("circle")).toBeNull();
+    // At 12.5px/13px 1:1 SVG font size, 400, 800 ppm, and 1.600 ppm all fit cleanly without overlap.
+    expect(co2DeLabels).toEqual(["0\u00a0%", "50\u00a0%", "100\u00a0%", "400", "1.600\u00a0ppm"]);
+    expect(co2De.querySelector("[data-live-marker]")).toBeNull();
   });
 
   it("clamps axis labels at boundaries, avoids overlap at start === rampEnd and loPct === hiPct, and sanitizes IDs", () => {
@@ -103,7 +103,7 @@ describe("renderControlCurveSvg", () => {
       `url(#${leftGradId})`,
     );
     const leftTrigger = co2Left.querySelector(".us-svg-trigger");
-    expect(leftTrigger?.getAttribute("x")).toBe("50.0");
+    expect(leftTrigger?.getAttribute("x")).toBe("52.0");
     expect(leftTrigger?.getAttribute("text-anchor")).toBe("start");
     const leftAxisTexts = Array.from(co2Left.querySelectorAll(".us-svg-label")).map((el) =>
       el.textContent?.trim(),
@@ -166,9 +166,29 @@ describe("renderControlCurveSvg", () => {
       ariaLabel: "Oversized draft",
       lang: "fr",
     });
-    expect(oversized.querySelector(".us-svg-trigger")?.getAttribute("x")).toBe("149.0");
+    expect(oversized.querySelector(".us-svg-trigger")?.getAttribute("x")).toBe("150.0");
     expect(oversized.querySelector(".us-svg-trigger")?.getAttribute("text-anchor")).toBe("middle");
     expect(oversized.querySelectorAll(".us-svg-label")).toHaveLength(3);
+
+    // Responsive 1:1 viewBox sizing spans wide containers symmetrically and clamps narrow containers.
+    const wideGeom = buildControlCurveGeometry("humidity", 55, 20, 60, 66, 680, 156);
+    expect(wideGeom.width).toBe(680);
+    expect(wideGeom.height).toBe(156);
+    expect(wideGeom.padLeft).toBe(wideGeom.padRight);
+    const narrowGeom = buildControlCurveGeometry("co2", 800, 20, 80, null, 240, 136);
+    expect(narrowGeom.width).toBe(240);
+    expect(narrowGeom.padLeft).toBe(44);
+    const nonFiniteGeom = buildControlCurveGeometry(
+      "humidity",
+      55,
+      20,
+      60,
+      null,
+      Number.NaN,
+      Number.NaN,
+    );
+    expect(nonFiniteGeom.width).toBe(300);
+    expect(nonFiniteGeom.height).toBe(132);
   });
 
   it("guards null, non-finite, and out-of-bounds live readings and start values cleanly", () => {
@@ -184,7 +204,7 @@ describe("renderControlCurveSvg", () => {
       lang: "en",
     });
     expect(nanLiveSvg.querySelector(".us-svg-trigger")?.textContent?.trim()).toBe("—");
-    expect(nanLiveSvg.querySelector("circle")).toBeNull();
+    expect(nanLiveSvg.querySelector("[data-live-marker]")).toBeNull();
     expect(nanLiveSvg.innerHTML).not.toContain("NaN");
 
     const infLiveYSvg = renderSvg({
@@ -198,7 +218,7 @@ describe("renderControlCurveSvg", () => {
       lang: "en",
     });
     expect(infLiveYSvg.querySelector(".us-svg-trigger")?.textContent?.trim()).toBe("—");
-    expect(infLiveYSvg.querySelector("circle")).toBeNull();
+    expect(infLiveYSvg.querySelector("[data-live-marker]")).toBeNull();
 
     // Synthetic out-of-bounds live coordinates clamp cleanly inside the plot rectangle.
     const clampedLiveSvg = renderSvg({
@@ -211,8 +231,8 @@ describe("renderControlCurveSvg", () => {
       ariaLabel: "Clamped live",
       lang: "en",
     });
-    const dot = clampedLiveSvg.querySelector("circle");
-    expect(dot?.getAttribute("cx")).toBe("50.0");
-    expect(dot?.getAttribute("cy")).toBe("106.0");
+    const dot = clampedLiveSvg.querySelector("[data-live-marker]");
+    expect(dot?.getAttribute("cx")).toBe("52.0");
+    expect(dot?.getAttribute("cy")).toBe("104.0");
   });
 });

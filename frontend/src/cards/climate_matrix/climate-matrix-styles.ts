@@ -59,7 +59,7 @@ function _compactMatrixRules(maxWidth: number, scope = ""): CSSResult {
         justify-content: flex-start;
         margin-block: 0;
         text-align: start;
-        font-size: var(--mv-font-xs);
+        font-size: var(--mv-font-s);
       }
 
       ${p}.cm-val-inner {
@@ -114,7 +114,7 @@ export const CLIMATE_MATRIX_CARD_STYLES = css`
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     font-weight: 600;
     color: var(--mv-subtle-muted);
     text-align: end;
@@ -181,7 +181,7 @@ export const CLIMATE_MATRIX_CARD_STYLES = css`
     background: transparent;
     color: var(--primary-text-color, #212121);
     font: inherit;
-    font-size: var(--mv-font-s);
+    font-size: var(--mv-font-m);
     font-weight: 600;
     line-height: 1.25;
     cursor: pointer;
@@ -216,7 +216,7 @@ export const CLIMATE_MATRIX_CARD_STYLES = css`
     min-height: 28px;
     min-width: 0;
     max-width: 100%;
-    font-size: var(--mv-font-s);
+    font-size: var(--mv-font-m);
     font-weight: 600;
     line-height: 1.25;
     color: var(--primary-text-color, #212121);
@@ -265,7 +265,7 @@ export const CLIMATE_MATRIX_CARD_STYLES = css`
     background: transparent;
     color: var(--primary-text-color, #212121);
     font: inherit;
-    font-size: var(--mv-font-s);
+    font-size: var(--mv-font-m);
     font-variant-numeric: tabular-nums;
     line-height: 1.2;
     text-align: end;
@@ -301,7 +301,7 @@ export const CLIMATE_MATRIX_CARD_STYLES = css`
 
   .cm-cell-lbl {
     display: none;
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     font-weight: 500;
     color: var(--mv-subtle-muted);
   }
@@ -332,7 +332,7 @@ export const CLIMATE_MATRIX_CARD_STYLES = css`
     min-height: 22px;
     padding: 2px 8px;
     border-radius: var(--mv-radius-pill);
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     border: 1px solid transparent;
   }
 
@@ -383,7 +383,7 @@ export const CLIMATE_MATRIX_CARD_STYLES = css`
   }
 
   .cm-val-sub {
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     font-weight: 500;
     color: var(--mv-subtle-muted);
     line-height: 1.15;

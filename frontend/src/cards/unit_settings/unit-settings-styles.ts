@@ -44,13 +44,8 @@ export const UNIT_SETTINGS_STYLES = css`
   }
 
   .us-sync-status {
-    font-size: var(--mv-font-xs);
-    font-weight: 500;
-    line-height: var(--mv-lh-tight);
-    color: var(--mv-subtle-muted);
     font-variant-numeric: tabular-nums;
-    min-width: 0;
-    overflow-wrap: anywhere;
+    max-width: 100%;
   }
 
   .us-toolbar-actions {
@@ -73,7 +68,7 @@ export const UNIT_SETTINGS_STYLES = css`
   }
 
   .us-mode-hint-text {
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     font-weight: 500;
     line-height: var(--mv-lh-normal);
     color: var(--primary-text-color, #212121);
@@ -183,7 +178,7 @@ export const UNIT_SETTINGS_STYLES = css`
   }
 
   .us-disclosure-title {
-    font-size: var(--mv-font-m);
+    font-size: var(--mv-font-l);
     font-weight: 600;
     line-height: var(--mv-lh-tight);
     color: var(--primary-text-color, #212121);
@@ -191,7 +186,7 @@ export const UNIT_SETTINGS_STYLES = css`
   }
 
   .us-disclosure-sub {
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     font-weight: 500;
     line-height: 1.3;
     color: var(--mv-subtle-muted);
@@ -284,7 +279,7 @@ export const UNIT_SETTINGS_STYLES = css`
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     font-weight: 700;
     letter-spacing: 0.03em;
     text-transform: uppercase;
@@ -322,7 +317,7 @@ export const UNIT_SETTINGS_STYLES = css`
 
   .us-note {
     margin: 0;
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-m);
     line-height: var(--mv-lh-normal);
     color: var(--mv-subtle-muted);
     overflow-wrap: anywhere;
@@ -339,42 +334,19 @@ export const UNIT_SETTINGS_STYLES = css`
     background: var(--mv-active-fill-hover);
   }
 
-  /* ── Responsive Flat Grids & Vertical Hairline Split ────────────────────── */
-  .us-grid-3 {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    grid-template-rows: auto auto auto;
-    gap: 0 16px;
-    min-width: 0;
-  }
-
+  /* ── Single-Column Settings Rows (1 Setting per Row on All Viewports) ───── */
+  .us-grid-3,
   .us-grid-2 {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    grid-template-rows: auto auto auto;
-    gap: 0 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
     min-width: 0;
-  }
-
-  /* Align sibling field headers, controls, and footers across columns via CSS Subgrid
-     (e.g. slider next to stepper with quick-select chips). */
-  :is(.us-grid-2, .us-grid-3) > .us-field {
-    display: grid;
-    /* Same-cascade fallback: ignored when subgrid is supported. */
-    grid-template-rows: auto auto auto;
-    grid-template-rows: subgrid;
-    grid-row: span 3;
-    gap: 0;
-  }
-
-  :is(.us-grid-2, .us-grid-3) > .us-field > :is(.us-slider-row, .us-stepper, .us-field-foot) {
-    margin-block-start: 6px;
   }
 
   .us-split-cols {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 14px 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0;
     min-width: 0;
   }
 
@@ -385,17 +357,55 @@ export const UNIT_SETTINGS_STYLES = css`
     min-width: 0;
   }
 
-  .us-split-col:first-child {
-    padding-inline-end: 16px;
-  }
-
   .us-split-col + .us-split-col {
-    padding-inline-start: 16px;
-    border-inline-start: 1px solid var(--mv-divider);
+    margin-top: 14px;
+    padding-top: 14px;
+    border-top: 1px solid var(--mv-divider);
   }
 
-  /* ── Flat Field (Slider or Stepper Directly on Card Surface) ────────────── */
+  /* ── Flat Field (Mobile: stacked; Desktop >= 560px: Title left · Control right) */
   .us-field {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+  }
+
+  .us-field-slider {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 6px 10px;
+  }
+
+  .us-field-slider > .us-field-copy {
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  .us-field-slider > .us-field-control {
+    display: contents;
+  }
+
+  .us-field-slider .us-value-text {
+    grid-column: 2;
+    grid-row: 1;
+    justify-self: end;
+  }
+
+  .us-field-slider .us-slider-row {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+
+  .us-field-copy {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+
+  .us-field-stepper > .us-field-control {
     display: flex;
     flex-direction: column;
     gap: 6px;
@@ -406,29 +416,20 @@ export const UNIT_SETTINGS_STYLES = css`
     opacity: 0.55;
   }
 
-  .us-field-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    flex-wrap: wrap;
-    gap: 4px 8px;
-    min-width: 0;
-  }
-
   .us-field-label-wrap {
     display: inline-flex;
     align-items: center;
-    gap: 5px;
+    gap: 6px;
     min-width: 0;
-    --mdc-icon-size: 14px;
+    --mdc-icon-size: 15px;
   }
 
   .us-field-label-wrap ha-icon {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 14px;
-    height: 14px;
+    width: 15px;
+    height: 15px;
     line-height: 1;
     flex-shrink: 0;
   }
@@ -447,13 +448,11 @@ export const UNIT_SETTINGS_STYLES = css`
   .us-field-label {
     display: block;
     min-width: 0;
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-m);
     font-weight: 600;
     color: var(--primary-text-color, #212121);
     line-height: 1.3;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    overflow-wrap: anywhere;
   }
 
   .us-dirty-dot {
@@ -465,7 +464,7 @@ export const UNIT_SETTINGS_STYLES = css`
   }
 
   .us-value-text {
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-m);
     font-weight: 700;
     font-variant-numeric: tabular-nums;
     color: var(--primary-text-color, #212121);
@@ -508,7 +507,7 @@ export const UNIT_SETTINGS_STYLES = css`
     min-height: 24px;
     min-width: 24px;
     padding: 2px 8px;
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     font-variant-numeric: tabular-nums;
   }
 
@@ -635,7 +634,7 @@ export const UNIT_SETTINGS_STYLES = css`
     background: transparent;
     color: var(--primary-text-color, #212121);
     font-family: inherit;
-    font-size: var(--mv-font-s);
+    font-size: var(--mv-font-m);
     font-weight: 700;
     line-height: 1.2;
     font-variant-numeric: tabular-nums;
@@ -658,7 +657,7 @@ export const UNIT_SETTINGS_STYLES = css`
   }
 
   .us-num-unit {
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     font-weight: 600;
     line-height: 1.2;
     color: var(--mv-subtle-muted);
@@ -678,33 +677,25 @@ export const UNIT_SETTINGS_STYLES = css`
   }
 
   .us-field-foot {
-    display: grid;
-    grid-template-columns: 1fr minmax(0, auto) 1fr;
+    display: flex;
     align-items: center;
-    gap: 6px;
+    flex-wrap: wrap;
+    gap: 4px 8px;
     min-width: 0;
-    min-height: 20px;
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     color: var(--mv-subtle-muted);
     font-variant-numeric: tabular-nums;
-    line-height: 1.25;
+    line-height: 1.3;
   }
 
   .us-field-foot > span:first-child {
-    grid-column: 2;
     min-width: 0;
-    text-align: center;
     overflow-wrap: anywhere;
-  }
-
-  .us-field-foot > :is(.us-write-tag, .us-write-tip) {
-    grid-column: 3;
-    justify-self: end;
   }
 
   .us-m3h-hint {
     font-weight: 600;
-    color: var(--primary-text-color, #212121);
+    color: var(--mv-subtle-muted);
   }
 
   /* ── Temperature Program 0–50 °C Visual Window Bar (Always LTR) ─────────── */
@@ -720,7 +711,7 @@ export const UNIT_SETTINGS_STYLES = css`
     align-items: baseline;
     justify-content: space-between;
     gap: 8px;
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     font-variant-numeric: tabular-nums;
     color: var(--mv-subtle-muted);
   }
@@ -784,14 +775,14 @@ export const UNIT_SETTINGS_STYLES = css`
     align-items: center;
     flex-wrap: wrap;
     gap: 6px;
-    font-size: var(--mv-font-s);
+    font-size: var(--mv-font-m);
     font-weight: 600;
     line-height: var(--mv-lh-tight);
     color: var(--primary-text-color, #212121);
   }
 
   .us-switch-desc {
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     line-height: var(--mv-lh-normal);
     color: var(--mv-subtle-muted);
     overflow-wrap: anywhere;
@@ -805,24 +796,28 @@ export const UNIT_SETTINGS_STYLES = css`
   .us-curves-grid {
     display: flex;
     flex-direction: column;
-    gap: 16px;
+    gap: 0;
     min-width: 0;
   }
 
   .us-curve-col {
-    container-type: inline-size;
-    container-name: us-curve;
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: 12px;
     min-width: 0;
+  }
+
+  .us-curve-col + .us-curve-col {
+    margin-top: 16px;
+    padding-top: 16px;
+    border-top: 1px solid var(--mv-divider);
   }
 
   .us-curve-wrap {
     border-radius: var(--mv-radius-m);
     border: none;
     background: var(--mv-surface-recessed);
-    padding: 8px 8px 6px;
+    padding: 12px 14px 10px;
   }
 
   .us-curve-plot-head {
@@ -830,26 +825,25 @@ export const UNIT_SETTINGS_STYLES = css`
     align-items: center;
     justify-content: flex-end;
     min-width: 0;
-    margin-block-end: 4px;
+    margin-block-end: 6px;
   }
 
   .us-curve-svg {
     display: block;
     width: 100%;
     height: auto;
-    max-height: 148px;
   }
 
-  /* 14.5px within viewBox="0 0 300 132" stays >= 12px even at 320px viewport width. */
+  /* 1:1 viewBox tracks container width (floor-snapped), so 13px stays >= 12px on all viewports. */
   .us-svg-label {
-    font-size: 14.5px;
+    font-size: 13px;
     fill: var(--mv-subtle-muted);
     font-variant-numeric: tabular-nums;
   }
 
   .us-svg-trigger,
   .us-svg-level {
-    font-size: 14.5px;
+    font-size: 13px;
     font-weight: 700;
     fill: var(--primary-text-color, #212121);
     font-variant-numeric: tabular-nums;
@@ -955,7 +949,7 @@ export const UNIT_SETTINGS_STYLES = css`
   .us-copy-title {
     flex: 1 1 auto;
     min-width: 0;
-    font-size: var(--mv-font-s);
+    font-size: var(--mv-font-m);
     font-weight: 700;
     color: var(--primary-text-color, #212121);
     overflow-wrap: anywhere;
@@ -976,7 +970,7 @@ export const UNIT_SETTINGS_STYLES = css`
     align-items: center;
     justify-content: space-between;
     gap: 8px;
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     font-weight: 600;
     color: var(--mv-subtle-muted);
   }
@@ -1010,7 +1004,7 @@ export const UNIT_SETTINGS_STYLES = css`
   }
 
   .us-copy-progress {
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     font-weight: 600;
     font-variant-numeric: tabular-nums;
     color: var(--primary-text-color, #212121);
@@ -1027,7 +1021,7 @@ export const UNIT_SETTINGS_STYLES = css`
     border-radius: var(--mv-radius-m);
     border: none;
     background: var(--mv-surface-tonal);
-    font-size: var(--mv-font-s);
+    font-size: var(--mv-font-m);
     line-height: var(--mv-lh-normal);
     color: var(--mv-subtle-muted);
   }
@@ -1046,7 +1040,7 @@ export const UNIT_SETTINGS_STYLES = css`
     gap: 4px 10px;
     padding: 8px 4px 2px;
     border-top: 1px solid var(--mv-divider);
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     line-height: var(--mv-lh-normal);
     color: var(--mv-subtle-muted);
   }
@@ -1079,7 +1073,7 @@ export const UNIT_SETTINGS_STYLES = css`
     padding: 2px 4px;
     border-radius: var(--mv-radius-s);
     color: var(--mv-primary-ink);
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     font-weight: 600;
     text-decoration: none;
     --mdc-icon-size: 14px;
@@ -1124,13 +1118,13 @@ export const UNIT_SETTINGS_STYLES = css`
       width: auto;
     }
 
-    .us-copy-anchor {
+    .us-copy-anchor:not(.is-inline) {
       display: inline-flex;
       position: relative;
       align-items: center;
     }
 
-    .us-copy-panel {
+    .us-copy-anchor:not(.is-inline) > .us-copy-panel {
       position: absolute;
       top: calc(100% + 8px);
       inset-inline-end: 0;
@@ -1154,106 +1148,70 @@ export const UNIT_SETTINGS_STYLES = css`
     }
   }
 
-  @container (min-width: 760px) {
-    .us-curves-grid.has-two {
+  @container us-section (min-width: 560px) {
+    .us-field-slider {
+      grid-template-columns: minmax(160px, 1fr) minmax(280px, 420px);
+      align-items: center;
+      gap: 4px 20px;
+    }
+
+    .us-field-slider > .us-field-copy {
+      grid-column: 1;
+      grid-row: 1;
+    }
+
+    .us-field-slider > .us-field-control {
+      grid-column: 2;
+      grid-row: 1;
       display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 16px 0;
-      align-items: start;
+      grid-template-columns: 74px minmax(0, 1fr);
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
     }
 
-    .us-curves-grid.has-two > .us-curve-col:first-child {
-      padding-inline-end: 16px;
+    .us-field-slider .us-value-text {
+      grid-column: 1;
+      grid-row: 1;
+      justify-self: end;
+      text-align: end;
     }
 
-    .us-curves-grid.has-two > .us-curve-col + .us-curve-col {
-      padding-inline-start: 16px;
-      border-inline-start: 1px solid var(--mv-divider);
+    .us-field-slider .us-slider-row {
+      grid-column: 2;
+      grid-row: 1;
     }
 
-    .us-curves-grid:not(.has-two) .us-curve-col {
-      max-width: 680px;
+    .us-field-stepper {
+      display: grid;
+      grid-template-columns: minmax(160px, 1fr) auto;
+      align-items: center;
+      gap: 4px 20px;
     }
 
-    .us-curves-grid .us-curve-svg {
-      max-height: 164px;
-    }
-  }
-
-  @container us-section (max-width: 580px) {
-    .us-grid-3 {
-      grid-template-columns: minmax(0, 1fr);
-      grid-template-rows: auto;
-      gap: 12px;
+    .us-field-stepper > .us-field-control {
+      display: inline-flex;
+      flex-direction: row;
+      align-items: center;
+      justify-content: flex-end;
+      flex-wrap: wrap;
+      gap: 6px 10px;
     }
 
-    .us-grid-3 > .us-field {
-      display: flex;
-      flex-direction: column;
-      grid-row: auto;
-      gap: 6px;
+    .us-field-stepper .us-stepper {
+      flex-shrink: 0;
     }
 
-    .us-grid-3 > .us-field > :is(.us-slider-row, .us-stepper, .us-field-foot) {
-      margin-block-start: 0;
+    .us-field-stepper .us-num-wrap {
+      flex: 0 0 auto;
+      min-width: 104px;
+      max-width: 148px;
     }
   }
 
   @container us-section (max-width: 520px) {
-    .us-split-cols {
-      grid-template-columns: minmax(0, 1fr);
-      gap: 14px;
-    }
-
-    .us-split-col:first-child {
-      padding-inline-end: 0;
-    }
-
-    .us-split-col + .us-split-col {
-      padding-inline-start: 0;
-      border-inline-start: none;
-      padding-top: 14px;
-      border-top: 1px solid var(--mv-divider);
-    }
-
     .us-disclosure-body {
       padding-inline-start: 0;
-    }
-
-    .us-grid-2 {
-      grid-template-columns: minmax(0, 1fr);
-      grid-template-rows: auto;
-      gap: 12px;
-    }
-
-    .us-grid-2 > .us-field {
-      display: flex;
-      flex-direction: column;
-      grid-row: auto;
-      gap: 6px;
-    }
-
-    .us-grid-2 > .us-field > :is(.us-slider-row, .us-stepper, .us-field-foot) {
-      margin-block-start: 0;
-    }
-  }
-
-  @container us-curve (max-width: 400px) {
-    .us-grid-2 {
-      grid-template-columns: minmax(0, 1fr);
-      grid-template-rows: auto;
-      gap: 12px;
-    }
-
-    .us-grid-2 > .us-field {
-      display: flex;
-      flex-direction: column;
-      grid-row: auto;
-      gap: 6px;
-    }
-
-    .us-grid-2 > .us-field > :is(.us-slider-row, .us-stepper, .us-field-foot) {
-      margin-block-start: 0;
     }
   }
 

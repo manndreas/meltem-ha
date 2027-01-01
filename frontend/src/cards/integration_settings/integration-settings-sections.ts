@@ -357,59 +357,67 @@ function _renderPhysicsSection(ctx: IntegrationSettingsSectionContext): Template
 
   return html`
     <div class="ig-field-grid">
-      <div class="ig-field">
-        <label class="ig-label" for="${uid}-living-area">${t("living_area_label")}</label>
-        <div class="ig-input-wrap">
-          <input
-            id="${uid}-living-area"
-            name="living_area_m2"
-            type="text"
-            inputmode="decimal"
-            class="ig-input"
-            .value=${draft.living_area_m2}
-            placeholder=${t("living_area_placeholder")}
-            aria-invalid=${areaErr ? "true" : "false"}
-            aria-describedby="${uid}-living-area-hint${areaErr ? ` ${uid}-living-area-err` : ""}"
-            ?disabled=${disabled}
-            @input=${(ev: Event) => {
-              const value = (ev.target as HTMLInputElement).value;
-              ctx.onUpdateDraft((prev) => ({ ...prev, living_area_m2: value }));
-            }}
-          />
-          <span class="ig-unit" aria-hidden="true">m²</span>
+      <div class="ig-field ig-field-row">
+        <div class="ig-field-copy">
+          <label class="ig-label" for="${uid}-living-area">${t("living_area_label")}</label>
+          <p class="ig-hint" id="${uid}-living-area-hint">${t("living_area_hint")}</p>
+          ${
+            areaErr
+              ? html`<p class="ig-error-text" id="${uid}-living-area-err">
+                  ${formatValidationError(areaErr, ctx)}
+                </p>`
+              : nothing
+          }
         </div>
-        <p class="ig-hint" id="${uid}-living-area-hint">${t("living_area_hint")}</p>
-        ${
-          areaErr
-            ? html`<p class="ig-error-text" id="${uid}-living-area-err">
-                ${formatValidationError(areaErr, ctx)}
-              </p>`
-            : nothing
-        }
+        <div class="ig-field-control">
+          <div class="ig-input-wrap">
+            <input
+              id="${uid}-living-area"
+              name="living_area_m2"
+              type="text"
+              inputmode="decimal"
+              class="ig-input ig-input-compact"
+              .value=${draft.living_area_m2}
+              placeholder=${t("living_area_placeholder")}
+              aria-invalid=${areaErr ? "true" : "false"}
+              aria-describedby="${uid}-living-area-hint${areaErr ? ` ${uid}-living-area-err` : ""}"
+              ?disabled=${disabled}
+              @input=${(ev: Event) => {
+                const value = (ev.target as HTMLInputElement).value;
+                ctx.onUpdateDraft((prev) => ({ ...prev, living_area_m2: value }));
+              }}
+            />
+            <span class="ig-unit" aria-hidden="true">m²</span>
+          </div>
+        </div>
       </div>
 
-      <div class="ig-field">
-        <label class="ig-label" for="${uid}-insulation">${t("insulation_label")}</label>
-        <select
-          id="${uid}-insulation"
-          name="din_insulation_level"
-          class="ig-select"
-          ?disabled=${disabled}
-          @change=${(ev: Event) => {
-            const val = (ev.target as HTMLSelectElement).value as DinInsulationLevelKind;
-            ctx.onUpdateDraft((prev) => ({
-              ...prev,
-              din_insulation_level: val === "low" ? "low" : "high",
-            }));
-          }}
-        >
-          <option value="high" ?selected=${draft.din_insulation_level === "high"}>
-            ${t("insulation_high")}
-          </option>
-          <option value="low" ?selected=${draft.din_insulation_level === "low"}>
-            ${t("insulation_low")}
-          </option>
-        </select>
+      <div class="ig-field ig-field-row">
+        <div class="ig-field-copy">
+          <label class="ig-label" for="${uid}-insulation">${t("insulation_label")}</label>
+        </div>
+        <div class="ig-field-control">
+          <select
+            id="${uid}-insulation"
+            name="din_insulation_level"
+            class="ig-select"
+            ?disabled=${disabled}
+            @change=${(ev: Event) => {
+              const val = (ev.target as HTMLSelectElement).value as DinInsulationLevelKind;
+              ctx.onUpdateDraft((prev) => ({
+                ...prev,
+                din_insulation_level: val === "low" ? "low" : "high",
+              }));
+            }}
+          >
+            <option value="high" ?selected=${draft.din_insulation_level === "high"}>
+              ${t("insulation_high")}
+            </option>
+            <option value="low" ?selected=${draft.din_insulation_level === "low"}>
+              ${t("insulation_low")}
+            </option>
+          </select>
+        </div>
       </div>
     </div>
 
@@ -426,25 +434,29 @@ function _renderPhysicsSection(ctx: IntegrationSettingsSectionContext): Template
           ${plannerSpecs.map((spec) => {
             const fieldErr = _fieldError(ctx, spec.field);
             return html`
-              <div class="ig-field">
-                <label class="ig-label" for="${uid}-${spec.field}">${t(spec.labelKey)}</label>
-                <div class="ig-input-wrap">
-                  <input
-                    id="${uid}-${spec.field}"
-                    name=${spec.field}
-                    type="text"
-                    inputmode="decimal"
-                    class="ig-input"
-                    .value=${draft[spec.field]}
-                    placeholder=${t("planner_placeholder")}
-                    aria-invalid=${fieldErr || orderErr ? "true" : "false"}
-                    ?disabled=${disabled}
-                    @input=${(ev: Event) => {
-                      const value = (ev.target as HTMLInputElement).value;
-                      ctx.onUpdateDraft((prev) => ({ ...prev, [spec.field]: value }));
-                    }}
-                  />
-                  <span class="ig-unit" aria-hidden="true">m³/h</span>
+              <div class="ig-field ig-field-row">
+                <div class="ig-field-copy">
+                  <label class="ig-label" for="${uid}-${spec.field}">${t(spec.labelKey)}</label>
+                </div>
+                <div class="ig-field-control">
+                  <div class="ig-input-wrap">
+                    <input
+                      id="${uid}-${spec.field}"
+                      name=${spec.field}
+                      type="text"
+                      inputmode="decimal"
+                      class="ig-input ig-input-compact"
+                      .value=${draft[spec.field]}
+                      placeholder=${t("planner_placeholder")}
+                      aria-invalid=${fieldErr || orderErr ? "true" : "false"}
+                      ?disabled=${disabled}
+                      @input=${(ev: Event) => {
+                        const value = (ev.target as HTMLInputElement).value;
+                        ctx.onUpdateDraft((prev) => ({ ...prev, [spec.field]: value }));
+                      }}
+                    />
+                    <span class="ig-unit" aria-hidden="true">m³/h</span>
+                  </div>
                 </div>
               </div>
             `;
@@ -462,22 +474,26 @@ function _renderPhysicsSection(ctx: IntegrationSettingsSectionContext): Template
       </div>
     </details>
 
-    <div class="ig-field">
-      <label class="ig-label" for="${uid}-outdoor-sensor">${t("outdoor_sensor_label")}</label>
-      <select
-        id="${uid}-outdoor-sensor"
-        name="outdoor_temperature_entity"
-        class="ig-select"
-        aria-describedby="${uid}-outdoor-sensor-hint"
-        ?disabled=${disabled}
-        @change=${(ev: Event) => {
-          const value = (ev.target as HTMLSelectElement).value;
-          ctx.onUpdateDraft((prev) => ({ ...prev, outdoor_temperature_entity: value }));
-        }}
-      >
-        ${_renderSensorOptions(draft.outdoor_temperature_entity, sensors, ctx)}
-      </select>
-      <p class="ig-hint" id="${uid}-outdoor-sensor-hint">${t("outdoor_sensor_hint")}</p>
+    <div class="ig-field ig-field-row">
+      <div class="ig-field-copy">
+        <label class="ig-label" for="${uid}-outdoor-sensor">${t("outdoor_sensor_label")}</label>
+        <p class="ig-hint" id="${uid}-outdoor-sensor-hint">${t("outdoor_sensor_hint")}</p>
+      </div>
+      <div class="ig-field-control">
+        <select
+          id="${uid}-outdoor-sensor"
+          name="outdoor_temperature_entity"
+          class="ig-select"
+          aria-describedby="${uid}-outdoor-sensor-hint"
+          ?disabled=${disabled}
+          @change=${(ev: Event) => {
+            const value = (ev.target as HTMLSelectElement).value;
+            ctx.onUpdateDraft((prev) => ({ ...prev, outdoor_temperature_entity: value }));
+          }}
+        >
+          ${_renderSensorOptions(draft.outdoor_temperature_entity, sensors, ctx)}
+        </select>
+      </div>
     </div>
 
     ${
@@ -579,60 +595,68 @@ function _renderFiltersSection(ctx: IntegrationSettingsSectionContext): Template
   const daysErr = _fieldError(ctx, "filter_check_days");
 
   return html`
-    <fieldset class="ig-fieldset">
-      <legend class="ig-legend">${t("filter_mode_label")}</legend>
-      <div class="ig-segmented" role="group" aria-label=${t("filter_mode_label")}>
-        ${FILTER_CHECK_MODES.map(
-          (mode) => html`
-            <button
-              type="button"
-              class="mv-btn-secondary ig-seg-btn"
-              aria-pressed=${draft.filter_check_mode === mode ? "true" : "false"}
-              ?disabled=${disabled}
-              @click=${() =>
-                ctx.onUpdateDraft((prev) => ({
-                  ...prev,
-                  filter_check_mode: mode,
-                }))}
-            >
-              ${t(_FILTER_MODE_LABELS[mode])}
-            </button>
-          `,
-        )}
+    <div class="ig-field ig-field-row">
+      <div class="ig-field-copy">
+        <span class="ig-label" id="${uid}-filter-mode-label">${t("filter_mode_label")}</span>
       </div>
-    </fieldset>
+      <div class="ig-field-control">
+        <div class="ig-segmented" role="group" aria-labelledby="${uid}-filter-mode-label">
+          ${FILTER_CHECK_MODES.map(
+            (mode) => html`
+              <button
+                type="button"
+                class="mv-btn-secondary ig-seg-btn"
+                aria-pressed=${draft.filter_check_mode === mode ? "true" : "false"}
+                ?disabled=${disabled}
+                @click=${() =>
+                  ctx.onUpdateDraft((prev) => ({
+                    ...prev,
+                    filter_check_mode: mode,
+                  }))}
+              >
+                ${t(_FILTER_MODE_LABELS[mode])}
+              </button>
+            `,
+          )}
+        </div>
+      </div>
+    </div>
 
     ${
       draft.filter_check_mode === "custom"
         ? html`
-            <div class="ig-field">
-              <label class="ig-label" for="${uid}-filter-days">${t("filter_days_label")}</label>
-              <div class="ig-input-wrap">
-                <input
-                  id="${uid}-filter-days"
-                  name="filter_check_days"
-                  type="text"
-                  inputmode="numeric"
-                  class="ig-input ig-input-compact"
-                  .value=${draft.filter_check_days}
-                  aria-invalid=${daysErr ? "true" : "false"}
-                  aria-describedby="${uid}-filter-days-hint${daysErr ? ` ${uid}-filter-days-err` : ""}"
-                  ?disabled=${disabled}
-                  @input=${(ev: Event) => {
-                    const value = (ev.target as HTMLInputElement).value;
-                    ctx.onUpdateDraft((prev) => ({ ...prev, filter_check_days: value }));
-                  }}
-                />
-                <span class="ig-unit" aria-hidden="true">d</span>
+            <div class="ig-field ig-field-row">
+              <div class="ig-field-copy">
+                <label class="ig-label" for="${uid}-filter-days">${t("filter_days_label")}</label>
+                <p class="ig-hint" id="${uid}-filter-days-hint">${t("filter_days_hint")}</p>
+                ${
+                  daysErr
+                    ? html`<p class="ig-error-text" id="${uid}-filter-days-err">
+                        ${formatValidationError(daysErr, ctx)}
+                      </p>`
+                    : nothing
+                }
               </div>
-              <p class="ig-hint" id="${uid}-filter-days-hint">${t("filter_days_hint")}</p>
-              ${
-                daysErr
-                  ? html`<p class="ig-error-text" id="${uid}-filter-days-err">
-                      ${formatValidationError(daysErr, ctx)}
-                    </p>`
-                  : nothing
-              }
+              <div class="ig-field-control">
+                <div class="ig-input-wrap">
+                  <input
+                    id="${uid}-filter-days"
+                    name="filter_check_days"
+                    type="text"
+                    inputmode="numeric"
+                    class="ig-input ig-input-compact"
+                    .value=${draft.filter_check_days}
+                    aria-invalid=${daysErr ? "true" : "false"}
+                    aria-describedby="${uid}-filter-days-hint${daysErr ? ` ${uid}-filter-days-err` : ""}"
+                    ?disabled=${disabled}
+                    @input=${(ev: Event) => {
+                      const value = (ev.target as HTMLInputElement).value;
+                      ctx.onUpdateDraft((prev) => ({ ...prev, filter_check_days: value }));
+                    }}
+                  />
+                  <span class="ig-unit" aria-hidden="true">d</span>
+                </div>
+              </div>
             </div>
           `
         : nothing
@@ -669,39 +693,43 @@ function _renderAdvancedSection(ctx: IntegrationSettingsSectionContext): Templat
   const rateErr = _fieldError(ctx, "max_requests_per_second");
 
   return html`
-    <div class="ig-field">
-      <label class="ig-label" for="${uid}-request-rate">${t("request_rate_label")}</label>
-      <div class="ig-input-wrap">
-        <input
-          id="${uid}-request-rate"
-          name="max_requests_per_second"
-          type="text"
-          inputmode="decimal"
-          class="ig-input ig-input-compact"
-          .value=${draft.max_requests_per_second}
-          aria-invalid=${rateErr ? "true" : "false"}
-          aria-describedby="${uid}-rate-hint${rateErr ? ` ${uid}-rate-err` : ""}"
-          ?disabled=${disabled}
-          @input=${(ev: Event) => {
-            const value = (ev.target as HTMLInputElement).value;
-            ctx.onUpdateDraft((prev) => ({ ...prev, max_requests_per_second: value }));
-          }}
-        />
-        <span class="ig-unit" aria-hidden="true">${t("request_rate_unit")}</span>
+    <div class="ig-field ig-field-row">
+      <div class="ig-field-copy">
+        <label class="ig-label" for="${uid}-request-rate">${t("request_rate_label")}</label>
+        <p class="ig-hint" id="${uid}-rate-hint">
+          ${t("request_rate_hint", {
+            min: formatDecimal(payload.min_requests_per_second, 1, lang),
+            max: formatDecimal(payload.max_requests_per_second_limit, 1, lang),
+          })}
+        </p>
+        ${
+          rateErr
+            ? html`<p class="ig-error-text" id="${uid}-rate-err">
+                ${formatValidationError(rateErr, ctx)}
+              </p>`
+            : nothing
+        }
       </div>
-      <p class="ig-hint" id="${uid}-rate-hint">
-        ${t("request_rate_hint", {
-          min: formatDecimal(payload.min_requests_per_second, 1, lang),
-          max: formatDecimal(payload.max_requests_per_second_limit, 1, lang),
-        })}
-      </p>
-      ${
-        rateErr
-          ? html`<p class="ig-error-text" id="${uid}-rate-err">
-              ${formatValidationError(rateErr, ctx)}
-            </p>`
-          : nothing
-      }
+      <div class="ig-field-control">
+        <div class="ig-input-wrap">
+          <input
+            id="${uid}-request-rate"
+            name="max_requests_per_second"
+            type="text"
+            inputmode="decimal"
+            class="ig-input ig-input-compact"
+            .value=${draft.max_requests_per_second}
+            aria-invalid=${rateErr ? "true" : "false"}
+            aria-describedby="${uid}-rate-hint${rateErr ? ` ${uid}-rate-err` : ""}"
+            ?disabled=${disabled}
+            @input=${(ev: Event) => {
+              const value = (ev.target as HTMLInputElement).value;
+              ctx.onUpdateDraft((prev) => ({ ...prev, max_requests_per_second: value }));
+            }}
+          />
+          <span class="ig-unit" aria-hidden="true">${t("request_rate_unit")}</span>
+        </div>
+      </div>
     </div>
 
     ${(() => {

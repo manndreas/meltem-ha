@@ -83,8 +83,8 @@ is shared by two or more cards, promote it into
 
 | Token / Primitive | Source | Purpose |
 | --- | --- | --- |
-| `--mv-font-xs` .. `--mv-font-l` | `MV_TOKENS` | HA-native type scale with a `>= 12px` readability floor (`max(12px, var(--ha-font-size-s, ...))`) |
-| `--mv-card-title-size` | `MV_TOKENS` | Card header title (`var(--ha-font-size-l, 1rem)`) |
+| `--mv-font-s` .. `--mv-font-2xl` | `MV_TOKENS` | HA-native 1:1 type scale (`--ha-font-size-s` `12px` .. `--ha-font-size-2xl` `24px`, with a `>= 12px` readability floor; HA `xs=10px` omitted) |
+| `--mv-card-title-size` | `MV_TOKENS` | Card header title (`calc(var(--ha-font-size-l, 1rem) + 2px)`, `18px`) |
 | `--mv-lh-tight` / `--mv-lh-normal` | `MV_TOKENS` | Condensed (`1.25–1.28`) for headings/pills, normal (`1.45`) for body copy |
 | `--mv-radius-s` / `-m` / `-l` / `-card` / `-pill` | `MV_TOKENS` | HA-aligned radii (`--ha-border-radius-md: 8px`, `-lg: 12px`, `-xl: 16px`, `--ha-card-border-radius: 12px`, `-pill: 9999px`) |
 | `--mv-space-1` .. `--mv-space-5` | `MV_TOKENS` | Shared `4px`-based spacing ramp (`4px`, `8px`, `12px`, `16px`, `20px`) for padding, stack gaps, and section rhythm |
@@ -495,7 +495,7 @@ instead of phase-jumping CSS `animation-duration` buckets:
   / `mdi:chevron-right`) `11–12px` (`opacity: 0.78–0.85` at rest; `opacity: 1`
   and `var(--mv-primary-accent)` on hover).
 - **Readability floor & tabular digits:** Never render text smaller than `12px`
-  (`--mv-font-xs`), including SVG labels after `viewBox` scaling at `360px`
+  (`--mv-font-s`), including SVG labels after `viewBox` scaling at `360px`
   width (`cssFontSize * scale >= 12`). Apply
   `font-variant-numeric: tabular-nums` to all airflows (`m³/h`), temperatures,
   CO₂, humidity, percentages, and timestamps.

@@ -28,9 +28,11 @@ interface TriggerLabelLayout {
 const _Y_GRID_TICKS: readonly number[] = [0, 50, 100];
 const _MIN_LEVEL_LABEL_GAP_PX = 16;
 const _MIN_AXIS_LABEL_GAP_PX = 8;
-const _Y_LABEL_OFFSET_PX = 5;
-const _TEXT_BASELINE_OFFSET_PX = 4.5;
-const _LIVE_MARKER_RADIUS_PX = 4.5;
+const _Y_LABEL_OFFSET_PX = 8;
+const _TEXT_BASELINE_OFFSET_PX = 4.2;
+const _KNOT_RADIUS_PX = 3.4;
+const _LIVE_MARKER_RADIUS_PX = 4.8;
+const _LIVE_GLOW_RADIUS_PX = 9.5;
 const _LIVE_CARET_HALF_W_PX = 3.5;
 const _HALO_STROKE = "var(--mv-surface-card, var(--ha-card-background, #fff))";
 
@@ -66,15 +68,15 @@ function _formatAxisValue(
   return formatPercent(value, 0, lang);
 }
 
-/** Conservative width estimate in SVG viewBox units for 14.5px tabular axis labels. */
+/** Conservative width estimate in SVG viewBox units for 12.5px/13px tabular axis labels. */
 function _estimateLabelWidth(text: string, bold = false): number {
   const weightScale = bold ? 1.08 : 1;
   let width = 0;
   for (const ch of text) {
-    if (ch === " " || ch === "\u00a0" || ch === "\u202f") width += 4.1;
-    else if (ch === "," || ch === ".") width += 4.4;
-    else if (ch === "%" || ch === "m" || ch === "—") width += 12.2;
-    else width += 8.7;
+    if (ch === " " || ch === "\u00a0" || ch === "\u202f") width += 3.5;
+    else if (ch === "," || ch === ".") width += 3.8;
+    else if (ch === "%" || ch === "m" || ch === "—") width += 10.6;
+    else width += 7.5;
   }
   return width * weightScale;
 }
@@ -118,8 +120,10 @@ export function renderControlCurveSvg(opts: ControlCurveSvgOptions): TemplateRes
   const liveColor = `color-mix(in srgb, ${liveStroke} 64%, var(--primary-text-color, #212121))`;
 
   const xStart = Math.max(plotLeft, Math.min(plotRight, geom.xStart));
+  const xRampEnd = Math.max(plotLeft, Math.min(plotRight, geom.xRampEnd));
   const yMax = Math.max(plotTop, Math.min(plotBottom, geom.yMax));
   const yMin = Math.max(plotTop, Math.min(plotBottom, geom.yMin));
+  const showRampEndKnot = Math.hypot(xRampEnd - xStart, yMax - yMin) >= 10;
 
   const startText = _formatAxisValue(kind, startVal, lang, true);
   const minAxisText = _formatAxisValue(kind, geom.xDomainMin, lang, false);
@@ -146,7 +150,7 @@ export function renderControlCurveSvg(opts: ControlCurveSvgOptions): TemplateRes
     >
       <defs>
         <linearGradient id=${safeGradId} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stop-color=${accent} stop-opacity="0.24" />
+          <stop offset="0%" stop-color=${accent} stop-opacity="0.28" />
           <stop offset="100%" stop-color=${accent} stop-opacity="0.02" />
         </linearGradient>
       </defs>
@@ -154,6 +158,7 @@ export function renderControlCurveSvg(opts: ControlCurveSvgOptions): TemplateRes
       <g aria-hidden="true">
         ${_Y_GRID_TICKS.map((pct) => {
           const y = plotTop + (1 - pct / 100) * plotHeight;
+          const isBase = pct === 0;
           return svg`
             <line
               x1=${plotLeft}
@@ -162,6 +167,8 @@ export function renderControlCurveSvg(opts: ControlCurveSvgOptions): TemplateRes
               y2=${y.toFixed(1)}
               stroke="var(--mv-divider, var(--divider-color, rgba(127, 127, 127, 0.24)))"
               stroke-width="1"
+              stroke-dasharray=${isBase ? nothing : "3 4"}
+              opacity=${isBase ? "0.8" : "0.6"}
             />
             <text
               class="us-svg-label"
@@ -239,6 +246,29 @@ export function renderControlCurveSvg(opts: ControlCurveSvgOptions): TemplateRes
           stroke-linecap="round"
         />
 
+        <circle
+          cx=${xStart.toFixed(1)}
+          cy=${yMin.toFixed(1)}
+          r=${_KNOT_RADIUS_PX}
+          fill=${curveColor}
+          stroke=${_HALO_STROKE}
+          stroke-width="1.6"
+        />
+        ${
+          showRampEndKnot
+            ? svg`
+                <circle
+                  cx=${xRampEnd.toFixed(1)}
+                  cy=${yMax.toFixed(1)}
+                  r=${_KNOT_RADIUS_PX}
+                  fill=${curveColor}
+                  stroke=${_HALO_STROKE}
+                  stroke-width="1.6"
+                />
+              `
+            : nothing
+        }
+
         ${
           showMinAxis
             ? svg`
@@ -287,7 +317,8 @@ export function renderControlCurveSvg(opts: ControlCurveSvgOptions): TemplateRes
                   y1=${plotTop}
                   y2=${plotBottom}
                   stroke=${liveColor}
-                  stroke-width="1.6"
+                  stroke-width="1.5"
+                  opacity="0.85"
                 />
                 <polygon
                   points=${`${(liveX - _LIVE_CARET_HALF_W_PX).toFixed(1)},${(plotTop - 4).toFixed(1)} ${(liveX + _LIVE_CARET_HALF_W_PX).toFixed(1)},${(plotTop - 4).toFixed(1)} ${liveX.toFixed(1)},${(plotTop + 1).toFixed(1)}`}
@@ -299,10 +330,18 @@ export function renderControlCurveSvg(opts: ControlCurveSvgOptions): TemplateRes
                 <circle
                   cx=${liveX.toFixed(1)}
                   cy=${liveY.toFixed(1)}
+                  r=${_LIVE_GLOW_RADIUS_PX}
+                  fill=${liveColor}
+                  opacity="0.2"
+                />
+                <circle
+                  data-live-marker
+                  cx=${liveX.toFixed(1)}
+                  cy=${liveY.toFixed(1)}
                   r=${_LIVE_MARKER_RADIUS_PX}
                   fill=${liveColor}
                   stroke=${_HALO_STROKE}
-                  stroke-width="1.8"
+                  stroke-width="2"
                 />
               `
             : nothing

@@ -119,7 +119,7 @@ export const INTEGRATION_SETTINGS_STYLES = css`
   }
 
   .ig-disclosure-title {
-    font-size: var(--mv-font-m);
+    font-size: var(--mv-font-l);
     font-weight: 600;
     line-height: var(--mv-lh-tight);
     color: var(--primary-text-color, #212121);
@@ -127,7 +127,7 @@ export const INTEGRATION_SETTINGS_STYLES = css`
   }
 
   .ig-disclosure-sub {
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     font-weight: 500;
     line-height: 1.3;
     color: var(--mv-subtle-muted);
@@ -179,6 +179,8 @@ export const INTEGRATION_SETTINGS_STYLES = css`
   }
 
   .ig-disclosure-body {
+    container-type: inline-size;
+    container-name: ig-section;
     display: flex;
     flex-direction: column;
     gap: 14px;
@@ -202,24 +204,18 @@ export const INTEGRATION_SETTINGS_STYLES = css`
   .ig-subheading {
     margin: 0;
     padding: 0;
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     font-weight: 700;
     letter-spacing: 0.06em;
     text-transform: uppercase;
     color: var(--mv-subtle-muted);
   }
 
-  .ig-field-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
-    gap: 12px 14px;
-    min-width: 0;
-  }
-
+  .ig-field-grid,
   .ig-planner-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(135px, 1fr));
-    gap: 10px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
     min-width: 0;
   }
 
@@ -230,8 +226,38 @@ export const INTEGRATION_SETTINGS_STYLES = css`
     min-width: 0;
   }
 
-  .ig-label {
+  .ig-field-row {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+  }
+
+  .ig-field-copy {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 0;
+  }
+
+  .ig-field-control {
+    display: flex;
+    align-items: center;
+    width: 100%;
+    min-width: 0;
+  }
+
+  .ig-field-control > .ig-input-wrap {
+    width: 100%;
+  }
+
+  .ig-field-row .ig-hint,
+  .ig-switch-copy .ig-hint {
     font-size: var(--mv-font-s);
+  }
+
+  .ig-label {
+    font-size: var(--mv-font-m);
     font-weight: 600;
     line-height: var(--mv-lh-tight);
     color: var(--primary-text-color, #212121);
@@ -239,7 +265,7 @@ export const INTEGRATION_SETTINGS_STYLES = css`
 
   .ig-hint {
     margin: 0;
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-m);
     line-height: var(--mv-lh-normal);
     color: var(--mv-subtle-muted);
     overflow-wrap: anywhere;
@@ -247,7 +273,7 @@ export const INTEGRATION_SETTINGS_STYLES = css`
 
   .ig-error-text {
     margin: 0;
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-m);
     font-weight: 600;
     line-height: var(--mv-lh-normal);
     color: var(--mv-error-accent);
@@ -274,7 +300,7 @@ export const INTEGRATION_SETTINGS_STYLES = css`
     background-color: var(--mv-surface-card);
     color: var(--primary-text-color, #212121);
     font-family: inherit;
-    font-size: var(--mv-font-s);
+    font-size: var(--mv-font-m);
     line-height: 1.3;
     font-variant-numeric: tabular-nums;
     transition:
@@ -325,7 +351,7 @@ export const INTEGRATION_SETTINGS_STYLES = css`
   }
 
   .ig-unit {
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     font-weight: 600;
     color: var(--mv-subtle-muted);
     white-space: nowrap;
@@ -333,7 +359,7 @@ export const INTEGRATION_SETTINGS_STYLES = css`
   }
 
   .ig-input-compact {
-    max-width: 112px;
+    width: 100%;
   }
 
   /* ── Segmented Mode Row ────────────────────────────────────────────────── */
@@ -417,21 +443,21 @@ export const INTEGRATION_SETTINGS_STYLES = css`
     border-radius: var(--mv-radius-pill);
     background: var(--mv-surface-recessed);
     color: var(--mv-subtle-muted);
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     font-weight: 700;
     font-variant-numeric: tabular-nums;
     flex-shrink: 0;
   }
 
   .ig-room-name {
-    font-size: var(--mv-font-s);
+    font-size: var(--mv-font-m);
     font-weight: 600;
     color: var(--primary-text-color, #212121);
     overflow-wrap: anywhere;
   }
 
   .ig-room-meta {
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     font-weight: 500;
     color: var(--mv-subtle-muted);
     font-variant-numeric: tabular-nums;
@@ -488,7 +514,7 @@ export const INTEGRATION_SETTINGS_STYLES = css`
 
   .ig-inline-cell-label {
     display: none;
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     font-weight: 600;
     color: var(--mv-subtle-muted);
   }
@@ -509,7 +535,7 @@ export const INTEGRATION_SETTINGS_STYLES = css`
     gap: 8px;
     padding: 8px 10px;
     cursor: pointer;
-    font-size: var(--mv-font-s);
+    font-size: var(--mv-font-m);
     font-weight: 600;
     color: var(--primary-text-color, #212121);
   }
@@ -553,7 +579,7 @@ export const INTEGRATION_SETTINGS_STYLES = css`
   }
 
   .ig-save-status {
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     font-weight: 600;
     color: var(--primary-text-color, #212121);
   }
@@ -598,7 +624,7 @@ export const INTEGRATION_SETTINGS_STYLES = css`
 
   .ig-ws-header-sub {
     margin: 0;
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     line-height: 1.3;
     color: var(--mv-subtle-muted);
   }
@@ -661,7 +687,7 @@ export const INTEGRATION_SETTINGS_STYLES = css`
 
   .ig-ws-group-title {
     padding: 0 8px 4px;
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     font-weight: 700;
     letter-spacing: 0.05em;
     text-transform: uppercase;
@@ -693,7 +719,7 @@ export const INTEGRATION_SETTINGS_STYLES = css`
     background: transparent;
     color: var(--primary-text-color, #212121);
     font-family: inherit;
-    font-size: var(--mv-font-s);
+    font-size: var(--mv-font-m);
     font-weight: 500;
     line-height: 1.25;
     text-align: start;
@@ -753,7 +779,7 @@ export const INTEGRATION_SETTINGS_STYLES = css`
   }
 
   .ig-ws-nav-meta {
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     font-weight: 500;
     color: var(--mv-subtle-muted);
     font-variant-numeric: tabular-nums;
@@ -764,7 +790,7 @@ export const INTEGRATION_SETTINGS_STYLES = css`
     justify-content: flex-start;
     min-height: 32px;
     padding: 5px 8px;
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     font-weight: 600;
     color: var(--mv-subtle-muted);
   }
@@ -834,7 +860,7 @@ export const INTEGRATION_SETTINGS_STYLES = css`
   .ig-ws-subpage-btn {
     min-height: 32px;
     padding: 5px 10px;
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-m);
     color: var(--mv-subtle-muted);
   }
 
@@ -893,7 +919,7 @@ export const INTEGRATION_SETTINGS_STYLES = css`
 
   .ig-ws-detail-title {
     margin: 0;
-    font-size: var(--mv-font-m);
+    font-size: var(--mv-font-l);
     font-weight: 700;
     line-height: var(--mv-lh-tight);
     color: var(--primary-text-color, #212121);
@@ -901,12 +927,14 @@ export const INTEGRATION_SETTINGS_STYLES = css`
 
   .ig-ws-detail-desc {
     margin: 0;
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-m);
     line-height: var(--mv-lh-normal);
     color: var(--mv-subtle-muted);
   }
 
   .ig-ws-section-fields {
+    container-type: inline-size;
+    container-name: ig-section;
     display: flex;
     flex-direction: column;
     gap: 14px;
@@ -927,7 +955,7 @@ export const INTEGRATION_SETTINGS_STYLES = css`
   }
 
   .ig-ws-save-hint {
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     font-weight: 500;
     color: var(--mv-subtle-muted);
     flex: 1 1 180px;
@@ -947,7 +975,6 @@ export const INTEGRATION_SETTINGS_STYLES = css`
     display: flex;
     align-items: flex-start;
     justify-content: space-between;
-    flex-wrap: wrap;
     gap: 8px 12px;
     min-width: 0;
   }
@@ -962,26 +989,68 @@ export const INTEGRATION_SETTINGS_STYLES = css`
 
   .ig-ws-crumb-room,
   .ig-ws-crumb-sep {
-    font-size: var(--mv-font-s);
+    font-size: var(--mv-font-m);
     font-weight: 500;
     color: var(--mv-subtle-muted);
   }
 
-  .ig-ws-room-actions {
-    display: inline-flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 6px;
+  .ig-ws-room-menu-anchor {
     flex-shrink: 0;
   }
 
-  .ig-ws-open-device-btn,
-  .ig-ws-open-room-btn {
-    flex-shrink: 0;
+  .ig-ws-room-menu-btn {
+    width: 36px;
+    height: 36px;
+    min-height: 36px;
+    padding: 0;
+    border-radius: var(--mv-radius-pill);
+    --mdc-icon-size: 20px;
+  }
+
+  .ig-ws-room-menu-btn.is-active {
+    background: var(--mv-active-fill);
+    box-shadow: inset 0 0 0 1.5px var(--mv-primary-accent);
+  }
+
+  .ig-ws-room-menu .mv-menu-item > ha-icon:last-child:not(:first-child) {
+    margin-inline-start: auto;
+    --mdc-icon-size: 15px;
+    opacity: 0.78;
   }
 
   .ig-ws-tabpanel {
     min-width: 0;
+  }
+
+  @container ig-section (min-width: 540px) {
+    .ig-field-row,
+    .ig-link-row {
+      display: grid;
+      grid-template-columns: minmax(180px, 1fr) auto;
+      align-items: center;
+      gap: 4px 20px;
+    }
+
+    .ig-field-row > .ig-field-control {
+      justify-content: flex-end;
+    }
+
+    .ig-field-row .ig-select {
+      width: clamp(220px, 36cqi, 320px);
+    }
+
+    .ig-field-row .ig-input-wrap {
+      justify-content: flex-end;
+    }
+
+    .ig-field-row .ig-input-compact {
+      width: 112px;
+      max-width: 112px;
+    }
+
+    .ig-field-row .ig-segmented {
+      justify-content: flex-end;
+    }
   }
 
   @container ig-settings-card (min-width: 740px) {
@@ -990,12 +1059,18 @@ export const INTEGRATION_SETTINGS_STYLES = css`
     }
 
     .ig-ws-split {
-      grid-template-columns: 256px minmax(0, 1fr);
+      grid-template-columns: 280px minmax(0, 1fr);
       min-height: 540px;
     }
 
     .ig-ws-sidebar {
       display: flex;
+    }
+  }
+
+  @container ig-settings-card (max-width: 440px) {
+    .ig-ws-mobile-nav.has-subpage {
+      grid-template-columns: 1fr;
     }
   }
 

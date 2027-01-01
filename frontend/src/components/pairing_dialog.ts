@@ -94,7 +94,7 @@ const PAIRING_DIALOG_STYLES = css`
 
   .mv-pd-title {
     margin: 0;
-    font-size: var(--mv-font-l);
+    font-size: var(--mv-font-xl);
     font-weight: 600;
     line-height: var(--mv-lh-tight);
     color: var(--primary-text-color, #212121);
@@ -166,7 +166,7 @@ const PAIRING_DIALOG_STYLES = css`
     border: 1px solid var(--mv-divider);
     background: var(--mv-surface-tonal);
     color: var(--primary-text-color, #212121);
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     font-weight: 500;
     line-height: 1.25;
     overflow-wrap: anywhere;
@@ -213,7 +213,7 @@ const PAIRING_DIALOG_STYLES = css`
   }
 
   .mv-pd-label {
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     font-weight: 600;
     line-height: 1.25;
     color: var(--primary-text-color, #212121);
@@ -221,7 +221,7 @@ const PAIRING_DIALOG_STYLES = css`
 
   .mv-pd-hint {
     margin: 0;
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     line-height: var(--mv-lh-normal);
     color: var(--mv-subtle-muted);
     overflow-wrap: anywhere;
@@ -237,7 +237,7 @@ const PAIRING_DIALOG_STYLES = css`
     background: var(--mv-surface-card);
     color: var(--primary-text-color, #212121);
     font: inherit;
-    font-size: max(1rem, var(--mv-font-s));
+    font-size: max(1rem, var(--mv-font-m));
     line-height: 1.3;
   }
 
@@ -252,7 +252,7 @@ const PAIRING_DIALOG_STYLES = css`
   .mv-pd-select {
     width: 100%;
     min-height: 40px;
-    font-size: max(1rem, var(--mv-font-s));
+    font-size: max(1rem, var(--mv-font-m));
   }
 
   .mv-pd-mode-group {
@@ -291,14 +291,14 @@ const PAIRING_DIALOG_STYLES = css`
     display: flex;
     flex-direction: column;
     gap: 8px;
-    font-size: var(--mv-font-s);
+    font-size: var(--mv-font-m);
     line-height: var(--mv-lh-normal);
     color: var(--primary-text-color, #212121);
   }
 
   .mv-pd-subheading {
     margin: 0;
-    font-size: var(--mv-font-m);
+    font-size: var(--mv-font-l);
     font-weight: 600;
     line-height: var(--mv-lh-tight);
     color: var(--primary-text-color, #212121);
@@ -313,7 +313,7 @@ const PAIRING_DIALOG_STYLES = css`
   }
 
   .mv-pd-countdown {
-    font-size: var(--mv-font-s);
+    font-size: var(--mv-font-m);
     font-weight: 600;
     font-variant-numeric: tabular-nums;
     color: var(--primary-text-color, #212121);
