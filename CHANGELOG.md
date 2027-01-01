@@ -57,18 +57,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     Frost / Cross-vent status bands), temperatures / exhaust (whole-house
     summary and room comparison, including plain-unit exhaust houses and
     external outdoor temperature sensor fallback), humidity, CO₂, VOC, and heat
-    recovery efficiency, plus a compact room comparison table.
+    recovery efficiency, remembering your last chosen metric, time range, and
+    sub-view per scope, plus a compact room comparison table.
   - **Settings workspace (`custom:meltem-integration-settings-card` & 4th
     top-level `Settings` tab):** Dedicated split-pane Settings workspace
     combining **Integration & dashboard** settings (Dashboard & room sorting,
     DIN 1946-6 & building physics + external outdoor temperature sensor, Filter
-    maintenance, and Advanced Modbus request throttling) with **Devices &
-    schedules** (**Device overview** comparison table plus an auto-collapsing
-    per-room tree giving every device category — **Keypad & intensive**,
-    **App programs**, **Cross-ventilation**, **Standby & LEDs**, **Sensor
-    curves**, **External 230 V input**, and **Weekly schedule** — its own flat,
-    accordion-free page). Also available standalone in compact disclosure layout
-    via the Card Picker.
+    maintenance, and Advanced Modbus request throttling + direct **Gateway
+    device** link) with **Devices & schedules** (**Device overview** comparison
+    table plus an auto-collapsing per-room tree giving every device category —
+    **Keypad & intensive**, **App programs**, **Cross-ventilation**, **Standby
+    & LEDs**, **Sensor curves**, **External 230 V input**, and **Weekly
+    schedule** — its own page with direct **Device page** and **Open room**
+    shortcuts). Also available standalone via the Card Picker.
   - **Unit settings (`custom:meltem-unit-settings-card`):** Available on all
     unit profiles (both flat single-section mode inside the Settings workspace
     and 6-section collapsible mode standalone/on room subviews), covering
@@ -211,8 +212,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   with tolerance checks, frost/fault/intensive safety guards, automatic state
   restoration, and results in the System Health card and diagnostics download.
 - **Report a problem link:** Admin shortcut in the System Health card that
-  opens a prefilled GitHub bug report with redacted versions, setup, anonymized
-  unit health, and any recent self-test summary.
+  opens a prefilled GitHub bug report with redacted Home Assistant, Python,
+  integration, and gateway firmware versions, gateway clock and connection
+  summary, anonymized unit hardware/mode/RF health, and any recent self-test
+  summary.
 - **Link supply and extract air switch:** Added a per-unit switch (off by
   default) that keeps supply and extract airflow balanced in one command when
   adjusting either fan.

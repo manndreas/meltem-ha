@@ -121,7 +121,7 @@ export const FILTER_MAINTENANCE_CARD_STYLES = css`
     box-sizing: border-box;
     display: inline-flex;
     flex-direction: row;
-    align-items: baseline;
+    align-items: center;
     justify-content: flex-end;
     gap: 4px;
     margin: 0;
@@ -132,12 +132,18 @@ export const FILTER_MAINTENANCE_CARD_STYLES = css`
     line-height: 1.25;
   }
 
+  .fm-status-inner {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 4px;
+  }
+
   button.fm-status-readout {
     appearance: none;
     min-width: 24px;
-    min-height: 26px;
-    padding: 2px 6px;
-    margin-block: -2px;
+    min-height: 28px;
+    padding: 3px 6px;
+    margin-block: -3px;
     margin-inline: auto -6px;
     border: none;
     border-radius: var(--mv-radius-s);

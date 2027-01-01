@@ -116,7 +116,14 @@ export const HOUSE_CARD_STYLES = css`
     min-width: 0;
   }
 
-  /* ── Iso Glass Stage Architectural House Airflow Sub-Card ───────────────── */
+  .mv-house-side {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    min-width: 0;
+  }
+
+  /* ── Iso Glass Stage Architectural House Airflow Canvas ─────────────────── */
   .mv-house-kpis {
     container-type: inline-size;
     container-name: mv-house-kpis;
@@ -127,16 +134,8 @@ export const HOUSE_CARD_STYLES = css`
     gap: 4px;
     width: 100%;
     min-width: 0;
-    padding: 15px 17px 14px;
-    border-radius: var(--mv-radius-l);
-    border: 1px solid var(--mv-hf-card-border);
-    background: var(--mv-surface-tonal);
-    box-shadow: var(--mv-hf-card-shadow);
+    padding: 4px 2px;
     overflow: visible;
-  }
-
-  .mv-house-kpis.is-crossvent {
-    background: color-mix(in srgb, var(--mv-supply-color) 6%, var(--mv-surface-tonal));
   }
 
   /* Lift the KPI strip above following drawers/confirm bars when its incomplete-totals tooltip opens. */
@@ -339,6 +338,8 @@ export const HOUSE_CARD_STYLES = css`
 
   /* ── Collapsible DIN 1946-6 Ventilation Concept Disclosure ─────────────── */
   .hc-din-disclosure {
+    container-type: inline-size;
+    container-name: hc-din;
     border-radius: var(--mv-radius-m);
     border: none;
     background: var(--mv-surface-tonal);
@@ -739,10 +740,9 @@ export const HOUSE_CARD_STYLES = css`
 
   .hc-din-stage-head {
     display: flex;
-    align-items: baseline;
+    align-items: center;
     justify-content: space-between;
-    flex-wrap: wrap;
-    gap: 2px 8px;
+    gap: 6px;
     min-width: 0;
   }
 
@@ -773,14 +773,6 @@ export const HOUSE_CARD_STYLES = css`
     color: var(--primary-text-color);
   }
 
-  .hc-din-stage-metric {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    margin-inline-start: auto;
-    flex-shrink: 0;
-  }
-
   .hc-din-stage-check {
     display: inline-flex;
     align-items: center;
@@ -788,6 +780,7 @@ export const HOUSE_CARD_STYLES = css`
     inline-size: 14px;
     block-size: 14px;
     --mdc-icon-size: 14px;
+    margin-inline-start: auto;
     color: var(--mv-subtle-muted);
     flex-shrink: 0;
   }
@@ -808,7 +801,7 @@ export const HOUSE_CARD_STYLES = css`
   }
 
   .hc-din-stage-val {
-    font-size: var(--mv-font-s);
+    font-size: var(--mv-font-m);
     font-weight: 700;
     line-height: 1.2;
     font-variant-numeric: tabular-nums;
@@ -821,7 +814,9 @@ export const HOUSE_CARD_STYLES = css`
     font-weight: 600;
     line-height: 1.25;
     color: var(--primary-text-color);
-    overflow-wrap: anywhere;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .hc-din-stage-desc {
@@ -1548,28 +1543,58 @@ export const HOUSE_CARD_STYLES = css`
     }
   }
 
-  /* ── Desktop 2-Zone Command Bar Split (Label Grouped Directly Above Row) ── */
+  /* ── Desktop 2-Zone Command Bar Split (Controls + DIN Concept Beside House) */
   @container mv-house-card (min-width: 860px) {
     .mv-house-main {
       display: grid;
       grid-template-columns: minmax(0, 1.02fr) minmax(0, 0.98fr);
       gap: 16px;
-      align-items: center;
+      align-items: start;
+    }
+
+    .mv-house-side {
+      justify-content: flex-start;
+      gap: 14px;
+      padding-top: 2px;
+      padding-bottom: 4px;
+      padding-inline-start: 16px;
+      border-inline-start: 1px solid var(--mv-divider);
     }
 
     .mv-actions-block {
       border-top: none;
-      padding-top: 4px;
-      padding-bottom: 4px;
-      padding-inline-start: 16px;
-      border-inline-start: 1px solid var(--mv-divider);
-      justify-content: center;
+      padding-top: 0;
     }
   }
 
   @container mv-house-card (min-width: 1160px) {
     .mv-house-main {
       grid-template-columns: minmax(0, 520px) minmax(0, 1fr);
+    }
+  }
+
+  /* Adapt expanded DIN stage tiles to the disclosure's own column width (2x2 in desktop right column & mobile). */
+  @container hc-din (max-width: 720px) {
+    .hc-din-stages {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .hc-din-stage-anchor[data-stage="fl"] > .hc-din-confirm-popout,
+    .hc-din-stage-anchor[data-stage="nl"] > .hc-din-confirm-popout {
+      inset-inline-start: 0;
+      inset-inline-end: auto;
+    }
+
+    .hc-din-stage-anchor[data-stage="rl"] > .hc-din-confirm-popout,
+    .hc-din-stage-anchor[data-stage="il"] > .hc-din-confirm-popout {
+      inset-inline-start: auto;
+      inset-inline-end: 0;
+    }
+  }
+
+  @container hc-din (max-width: 460px) {
+    .hc-din-summary-end {
+      margin-inline-start: 22px;
     }
   }
 
@@ -1635,14 +1660,6 @@ export const HOUSE_CARD_STYLES = css`
     .mv-custom-slider-row {
       grid-template-columns: 1fr;
       gap: 4px;
-    }
-
-    .hc-din-summary-end {
-      margin-inline-start: 22px;
-    }
-
-    .hc-din-stages {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
     }
   }
 

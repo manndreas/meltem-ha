@@ -291,70 +291,177 @@
         "title": "Room volumes & external temperature sensors",
         "description": "Configure an optional external outdoor temperature sensor (shown in the outdoor chip and history temperature curves when no Meltem outdoor sensor is present), room volumes (for air change rate estimation, e.g. 20 m² × 2.5 m = 50 m³), and optional cold-surface temperature sensors (for refined mold risk estimation). Leave a field empty to disable it.",
         "data": {
-          "outdoor_temperature_entity": "External outdoor temperature sensor",
-          "volume_slave_2": "{slave_2_name} — Room volume",
-          "surface_slave_2": "{slave_2_name} — Cold surface temperature sensor",
-          "volume_slave_3": "{slave_3_name} — Room volume",
-          "surface_slave_3": "{slave_3_name} — Cold surface temperature sensor",
-          "volume_slave_4": "{slave_4_name} — Room volume",
-          "surface_slave_4": "{slave_4_name} — Cold surface temperature sensor",
-          "volume_slave_5": "{slave_5_name} — Room volume",
-          "surface_slave_5": "{slave_5_name} — Cold surface temperature sensor",
-          "volume_slave_6": "{slave_6_name} — Room volume",
-          "surface_slave_6": "{slave_6_name} — Cold surface temperature sensor",
-          "volume_slave_7": "{slave_7_name} — Room volume",
-          "surface_slave_7": "{slave_7_name} — Cold surface temperature sensor",
-          "volume_slave_8": "{slave_8_name} — Room volume",
-          "surface_slave_8": "{slave_8_name} — Cold surface temperature sensor",
-          "volume_slave_9": "{slave_9_name} — Room volume",
-          "surface_slave_9": "{slave_9_name} — Cold surface temperature sensor",
-          "volume_slave_10": "{slave_10_name} — Room volume",
-          "surface_slave_10": "{slave_10_name} — Cold surface temperature sensor",
-          "volume_slave_11": "{slave_11_name} — Room volume",
-          "surface_slave_11": "{slave_11_name} — Cold surface temperature sensor",
-          "volume_slave_12": "{slave_12_name} — Room volume",
-          "surface_slave_12": "{slave_12_name} — Cold surface temperature sensor",
-          "volume_slave_13": "{slave_13_name} — Room volume",
-          "surface_slave_13": "{slave_13_name} — Cold surface temperature sensor",
-          "volume_slave_14": "{slave_14_name} — Room volume",
-          "surface_slave_14": "{slave_14_name} — Cold surface temperature sensor",
-          "volume_slave_15": "{slave_15_name} — Room volume",
-          "surface_slave_15": "{slave_15_name} — Cold surface temperature sensor",
-          "volume_slave_16": "{slave_16_name} — Room volume",
-          "surface_slave_16": "{slave_16_name} — Cold surface temperature sensor"
+          "outdoor_temperature_entity": "External outdoor temperature sensor"
         },
         "data_description": {
-          "outdoor_temperature_entity": "Optional external Home Assistant temperature sensor (sensor.* with device_class temperature) used as fallback for outdoor temperature chips and history charts. Sensor entities (unlike weather.*) support 7d/30d/1y long-term statistics.",
-          "volume_slave_2": "Room volume of {slave_2_name} in m³ for estimating the air change rate (h⁻¹).",
-          "surface_slave_2": "Optional external temperature sensor on an exterior wall or cold surface in {slave_2_name}.",
-          "volume_slave_3": "Room volume of {slave_3_name} in m³ for estimating the air change rate (h⁻¹).",
-          "surface_slave_3": "Optional external temperature sensor on an exterior wall or cold surface in {slave_3_name}.",
-          "volume_slave_4": "Room volume of {slave_4_name} in m³ for estimating the air change rate (h⁻¹).",
-          "surface_slave_4": "Optional external temperature sensor on an exterior wall or cold surface in {slave_4_name}.",
-          "volume_slave_5": "Room volume of {slave_5_name} in m³ for estimating the air change rate (h⁻¹).",
-          "surface_slave_5": "Optional external temperature sensor on an exterior wall or cold surface in {slave_5_name}.",
-          "volume_slave_6": "Room volume of {slave_6_name} in m³ for estimating the air change rate (h⁻¹).",
-          "surface_slave_6": "Optional external temperature sensor on an exterior wall or cold surface in {slave_6_name}.",
-          "volume_slave_7": "Room volume of {slave_7_name} in m³ for estimating the air change rate (h⁻¹).",
-          "surface_slave_7": "Optional external temperature sensor on an exterior wall or cold surface in {slave_7_name}.",
-          "volume_slave_8": "Room volume of {slave_8_name} in m³ for estimating the air change rate (h⁻¹).",
-          "surface_slave_8": "Optional external temperature sensor on an exterior wall or cold surface in {slave_8_name}.",
-          "volume_slave_9": "Room volume of {slave_9_name} in m³ for estimating the air change rate (h⁻¹).",
-          "surface_slave_9": "Optional external temperature sensor on an exterior wall or cold surface in {slave_9_name}.",
-          "volume_slave_10": "Room volume of {slave_10_name} in m³ for estimating the air change rate (h⁻¹).",
-          "surface_slave_10": "Optional external temperature sensor on an exterior wall or cold surface in {slave_10_name}.",
-          "volume_slave_11": "Room volume of {slave_11_name} in m³ for estimating the air change rate (h⁻¹).",
-          "surface_slave_11": "Optional external temperature sensor on an exterior wall or cold surface in {slave_11_name}.",
-          "volume_slave_12": "Room volume of {slave_12_name} in m³ for estimating the air change rate (h⁻¹).",
-          "surface_slave_12": "Optional external temperature sensor on an exterior wall or cold surface in {slave_12_name}.",
-          "volume_slave_13": "Room volume of {slave_13_name} in m³ for estimating the air change rate (h⁻¹).",
-          "surface_slave_13": "Optional external temperature sensor on an exterior wall or cold surface in {slave_13_name}.",
-          "volume_slave_14": "Room volume of {slave_14_name} in m³ for estimating the air change rate (h⁻¹).",
-          "surface_slave_14": "Optional external temperature sensor on an exterior wall or cold surface in {slave_14_name}.",
-          "volume_slave_15": "Room volume of {slave_15_name} in m³ for estimating the air change rate (h⁻¹).",
-          "surface_slave_15": "Optional external temperature sensor on an exterior wall or cold surface in {slave_15_name}.",
-          "volume_slave_16": "Room volume of {slave_16_name} in m³ for estimating the air change rate (h⁻¹).",
-          "surface_slave_16": "Optional external temperature sensor on an exterior wall or cold surface in {slave_16_name}."
+          "outdoor_temperature_entity": "Optional external Home Assistant temperature sensor (sensor.* with device_class temperature) used as fallback for outdoor temperature chips and history charts. Sensor entities (unlike weather.*) support 7d/30d/1y long-term statistics."
+        },
+        "sections": {
+          "room_slave_2": {
+            "name": "{slave_2_name}",
+            "data": {
+              "room_volume": "Room volume",
+              "surface_temperature_entity": "Cold surface temperature sensor"
+            },
+            "data_description": {
+              "room_volume": "Room volume in m³ for estimating the air change rate (h⁻¹).",
+              "surface_temperature_entity": "Optional external temperature sensor on an exterior wall or cold surface."
+            }
+          },
+          "room_slave_3": {
+            "name": "{slave_3_name}",
+            "data": {
+              "room_volume": "Room volume",
+              "surface_temperature_entity": "Cold surface temperature sensor"
+            },
+            "data_description": {
+              "room_volume": "Room volume in m³ for estimating the air change rate (h⁻¹).",
+              "surface_temperature_entity": "Optional external temperature sensor on an exterior wall or cold surface."
+            }
+          },
+          "room_slave_4": {
+            "name": "{slave_4_name}",
+            "data": {
+              "room_volume": "Room volume",
+              "surface_temperature_entity": "Cold surface temperature sensor"
+            },
+            "data_description": {
+              "room_volume": "Room volume in m³ for estimating the air change rate (h⁻¹).",
+              "surface_temperature_entity": "Optional external temperature sensor on an exterior wall or cold surface."
+            }
+          },
+          "room_slave_5": {
+            "name": "{slave_5_name}",
+            "data": {
+              "room_volume": "Room volume",
+              "surface_temperature_entity": "Cold surface temperature sensor"
+            },
+            "data_description": {
+              "room_volume": "Room volume in m³ for estimating the air change rate (h⁻¹).",
+              "surface_temperature_entity": "Optional external temperature sensor on an exterior wall or cold surface."
+            }
+          },
+          "room_slave_6": {
+            "name": "{slave_6_name}",
+            "data": {
+              "room_volume": "Room volume",
+              "surface_temperature_entity": "Cold surface temperature sensor"
+            },
+            "data_description": {
+              "room_volume": "Room volume in m³ for estimating the air change rate (h⁻¹).",
+              "surface_temperature_entity": "Optional external temperature sensor on an exterior wall or cold surface."
+            }
+          },
+          "room_slave_7": {
+            "name": "{slave_7_name}",
+            "data": {
+              "room_volume": "Room volume",
+              "surface_temperature_entity": "Cold surface temperature sensor"
+            },
+            "data_description": {
+              "room_volume": "Room volume in m³ for estimating the air change rate (h⁻¹).",
+              "surface_temperature_entity": "Optional external temperature sensor on an exterior wall or cold surface."
+            }
+          },
+          "room_slave_8": {
+            "name": "{slave_8_name}",
+            "data": {
+              "room_volume": "Room volume",
+              "surface_temperature_entity": "Cold surface temperature sensor"
+            },
+            "data_description": {
+              "room_volume": "Room volume in m³ for estimating the air change rate (h⁻¹).",
+              "surface_temperature_entity": "Optional external temperature sensor on an exterior wall or cold surface."
+            }
+          },
+          "room_slave_9": {
+            "name": "{slave_9_name}",
+            "data": {
+              "room_volume": "Room volume",
+              "surface_temperature_entity": "Cold surface temperature sensor"
+            },
+            "data_description": {
+              "room_volume": "Room volume in m³ for estimating the air change rate (h⁻¹).",
+              "surface_temperature_entity": "Optional external temperature sensor on an exterior wall or cold surface."
+            }
+          },
+          "room_slave_10": {
+            "name": "{slave_10_name}",
+            "data": {
+              "room_volume": "Room volume",
+              "surface_temperature_entity": "Cold surface temperature sensor"
+            },
+            "data_description": {
+              "room_volume": "Room volume in m³ for estimating the air change rate (h⁻¹).",
+              "surface_temperature_entity": "Optional external temperature sensor on an exterior wall or cold surface."
+            }
+          },
+          "room_slave_11": {
+            "name": "{slave_11_name}",
+            "data": {
+              "room_volume": "Room volume",
+              "surface_temperature_entity": "Cold surface temperature sensor"
+            },
+            "data_description": {
+              "room_volume": "Room volume in m³ for estimating the air change rate (h⁻¹).",
+              "surface_temperature_entity": "Optional external temperature sensor on an exterior wall or cold surface."
+            }
+          },
+          "room_slave_12": {
+            "name": "{slave_12_name}",
+            "data": {
+              "room_volume": "Room volume",
+              "surface_temperature_entity": "Cold surface temperature sensor"
+            },
+            "data_description": {
+              "room_volume": "Room volume in m³ for estimating the air change rate (h⁻¹).",
+              "surface_temperature_entity": "Optional external temperature sensor on an exterior wall or cold surface."
+            }
+          },
+          "room_slave_13": {
+            "name": "{slave_13_name}",
+            "data": {
+              "room_volume": "Room volume",
+              "surface_temperature_entity": "Cold surface temperature sensor"
+            },
+            "data_description": {
+              "room_volume": "Room volume in m³ for estimating the air change rate (h⁻¹).",
+              "surface_temperature_entity": "Optional external temperature sensor on an exterior wall or cold surface."
+            }
+          },
+          "room_slave_14": {
+            "name": "{slave_14_name}",
+            "data": {
+              "room_volume": "Room volume",
+              "surface_temperature_entity": "Cold surface temperature sensor"
+            },
+            "data_description": {
+              "room_volume": "Room volume in m³ for estimating the air change rate (h⁻¹).",
+              "surface_temperature_entity": "Optional external temperature sensor on an exterior wall or cold surface."
+            }
+          },
+          "room_slave_15": {
+            "name": "{slave_15_name}",
+            "data": {
+              "room_volume": "Room volume",
+              "surface_temperature_entity": "Cold surface temperature sensor"
+            },
+            "data_description": {
+              "room_volume": "Room volume in m³ for estimating the air change rate (h⁻¹).",
+              "surface_temperature_entity": "Optional external temperature sensor on an exterior wall or cold surface."
+            }
+          },
+          "room_slave_16": {
+            "name": "{slave_16_name}",
+            "data": {
+              "room_volume": "Room volume",
+              "surface_temperature_entity": "Cold surface temperature sensor"
+            },
+            "data_description": {
+              "room_volume": "Room volume in m³ for estimating the air change rate (h⁻¹).",
+              "surface_temperature_entity": "Optional external temperature sensor on an exterior wall or cold surface."
+            }
+          }
         }
       },
       "dashboard_settings": {

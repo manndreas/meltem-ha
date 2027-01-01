@@ -2908,3 +2908,88 @@ export function activeStatusBandsAt(
   const order: readonly StatusBandKind[] = ["intensive", "frost", "cross_vent"];
   return order.filter((kind) => active.has(kind));
 }
+
+export type ClimateChartPrefsScope = "house" | "room";
+
+export interface SavedClimateChartPrefs {
+  readonly metric?: MeltemChartMetric;
+  readonly range?: MeltemChartRange;
+  readonly humidityMode?: HumidityChartMode;
+  readonly houseTempMode?: HouseTempMode;
+  readonly houseAirflowMode?: HouseAirflowMode;
+}
+
+const _PREFS_METRICS = new Set<string>([
+  "airflow",
+  "temp",
+  "co2",
+  "voc",
+  "humidity",
+  "hrv",
+  "thermal",
+]);
+const _PREFS_RANGES = new Set<string>(["6h", "24h", "7d", "30d", "365d"]);
+
+/** Build the scoped `localStorage` key for climate-chart view preferences. */
+export function climateChartPrefsStorageKey(scope: ClimateChartPrefsScope): string {
+  return `meltem.climate_chart.prefs.v1:${scope}`;
+}
+
+/** Load and strictly validate persisted climate-chart view preferences. */
+export function loadClimateChartPrefs(
+  storage: Pick<Storage, "getItem"> | null | undefined,
+  scope: ClimateChartPrefsScope,
+): SavedClimateChartPrefs {
+  if (!storage) return {};
+  try {
+    const raw = storage.getItem(climateChartPrefsStorageKey(scope));
+    if (!raw) return {};
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    const rec = parsed as Record<string, unknown>;
+    return {
+      metric:
+        typeof rec.metric === "string" && _PREFS_METRICS.has(rec.metric)
+          ? (rec.metric as MeltemChartMetric)
+          : undefined,
+      range:
+        typeof rec.range === "string" && _PREFS_RANGES.has(rec.range)
+          ? (rec.range as MeltemChartRange)
+          : undefined,
+      humidityMode:
+        rec.humidityMode === "rh" || rec.humidityMode === "abs" ? rec.humidityMode : undefined,
+      houseTempMode:
+        rec.houseTempMode === "summary" || rec.houseTempMode === "rooms"
+          ? rec.houseTempMode
+          : undefined,
+      houseAirflowMode:
+        rec.houseAirflowMode === "total" || rec.houseAirflowMode === "rooms"
+          ? rec.houseAirflowMode
+          : undefined,
+    };
+  } catch {
+    return {};
+  }
+}
+
+/** Merge and persist updated climate-chart view preferences safely. */
+export function saveClimateChartPrefs(
+  storage: Pick<Storage, "getItem" | "setItem"> | null | undefined,
+  scope: ClimateChartPrefsScope,
+  patch: SavedClimateChartPrefs,
+): void {
+  if (!storage) return;
+  try {
+    const prev = loadClimateChartPrefs(storage, scope);
+    const next: Record<string, string> = {};
+    const merged: SavedClimateChartPrefs = { ...prev, ...patch };
+    if (merged.metric) next.metric = merged.metric;
+    if (merged.range) next.range = merged.range;
+    if (merged.humidityMode) next.humidityMode = merged.humidityMode;
+    if (merged.houseTempMode) next.houseTempMode = merged.houseTempMode;
+    if (merged.houseAirflowMode) next.houseAirflowMode = merged.houseAirflowMode;
+    storage.setItem(climateChartPrefsStorageKey(scope), JSON.stringify(next));
+  } catch {
+    // Ignore private-browsing / storage-quota write failures.
+  }
+}

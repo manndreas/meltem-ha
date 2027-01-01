@@ -227,7 +227,10 @@ export async function mountCard<T extends BrowserCardElement>(
         wrap.remove();
         for (let i = window.localStorage.length - 1; i >= 0; i -= 1) {
           const key = window.localStorage.key(i);
-          if (key?.startsWith("meltem_disclosure_v1:")) {
+          if (
+            key?.startsWith("meltem_disclosure_v1:") ||
+            key?.startsWith("meltem.climate_chart.prefs.v1:")
+          ) {
             window.localStorage.removeItem(key);
           }
         }
@@ -1312,6 +1315,7 @@ export function makeBrowserIntegrationSettingsPayload(
     entry_id: "entry_1",
     can_manage: true,
     integration_url: "/config/integrations/integration/meltem_ventilation",
+    gateway_device_url: "/config/devices/device/dev_gateway",
     show_sidebar_dashboard: true,
     room_sort_mode: "floor_and_name",
     room_order: ["slave_2", "slave_3", "slave_4"],
@@ -1338,6 +1342,7 @@ export function makeBrowserIntegrationSettingsPayload(
         has_humidity_sensor: true,
         volume_m3: 55,
         surface_temperature_entity: "sensor.wall_living",
+        device_url: "/config/devices/device/dev_2",
       },
       {
         key: "slave_3",
@@ -1347,6 +1352,7 @@ export function makeBrowserIntegrationSettingsPayload(
         has_humidity_sensor: true,
         volume_m3: 42,
         surface_temperature_entity: null,
+        device_url: "/config/devices/device/dev_3",
       },
       {
         key: "slave_4",
@@ -1356,6 +1362,7 @@ export function makeBrowserIntegrationSettingsPayload(
         has_humidity_sensor: false,
         volume_m3: 18,
         surface_temperature_entity: null,
+        device_url: "/config/devices/device/dev_4",
       },
     ],
     ...overrides,

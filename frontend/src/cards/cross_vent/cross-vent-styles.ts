@@ -511,14 +511,8 @@ export const CROSS_VENT_CARD_STYLES = css`
     display: flex;
     flex-direction: column;
     gap: 8px;
-    padding: 10px 12px;
-    border-radius: var(--mv-radius-m);
-    border: none;
-    background: var(--mv-surface-tonal);
-  }
-
-  .mv-cv-preview.is-unbalanced {
-    background: var(--mv-tint-warn);
+    padding: 12px 2px 2px;
+    border-top: 1px solid var(--mv-divider);
   }
 
   .mv-cv-preview-head {
@@ -1011,7 +1005,6 @@ export const CROSS_VENT_CARD_STYLES = css`
       border-inline-start-color: ButtonBorder;
     }
 
-    .mv-cv-preview,
     .mv-cv-save-bar {
       border: 1px solid CanvasText;
     }

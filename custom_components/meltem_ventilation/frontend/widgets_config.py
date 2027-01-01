@@ -822,6 +822,7 @@ def _empty_integration_settings(
         "entry_id": None,
         "can_manage": False,
         "integration_url": _INTEGRATION_URL if is_admin else None,
+        "gateway_device_url": None,
         "show_sidebar_dashboard": DEFAULT_SHOW_SIDEBAR_DASHBOARD,
         "room_sort_mode": DEFAULT_ROOM_SORT_MODE,
         "room_order": [],
@@ -896,6 +897,10 @@ def build_integration_settings_response(
                 "has_humidity_sensor": room.profile in HUMIDITY_PROFILES,
                 "volume_m3": concept.room_volume(room.key),
                 "surface_temperature_entity": concept.surface_temperature_entity(room.key),
+                "device_url": device_url(
+                    device.id if device is not None else None,
+                    is_admin=is_admin,
+                ),
             }
         )
 
@@ -906,6 +911,7 @@ def build_integration_settings_response(
         "entry_id": coordinator.entry_id,
         "can_manage": is_admin,
         "integration_url": _INTEGRATION_URL if is_admin else None,
+        "gateway_device_url": device_url(coordinator.gateway_device_id, is_admin=is_admin),
         "show_sidebar_dashboard": show_sidebar,
         "room_sort_mode": sort_mode,
         "room_order": room_order,

@@ -24,6 +24,7 @@ function makePayload(
     entry_id: "entry_1",
     can_manage: true,
     integration_url: "/config/integrations/integration/meltem_ventilation",
+    gateway_device_url: "/config/devices/device/dev_gateway",
     show_sidebar_dashboard: true,
     room_sort_mode: "floor_and_name",
     room_order: [],
@@ -50,6 +51,7 @@ function makePayload(
         has_humidity_sensor: true,
         volume_m3: 80,
         surface_temperature_entity: "sensor.wall_living",
+        device_url: "/config/devices/device/dev_living",
       },
       {
         key: "bath",
@@ -59,6 +61,7 @@ function makePayload(
         has_humidity_sensor: true,
         volume_m3: 25,
         surface_temperature_entity: null,
+        device_url: "/config/devices/device/dev_bath",
       },
       {
         key: "office",
@@ -68,6 +71,7 @@ function makePayload(
         has_humidity_sensor: false,
         volume_m3: null,
         surface_temperature_entity: null,
+        device_url: "/config/devices/device/dev_office",
       },
     ],
     ...overrides,
@@ -128,6 +132,7 @@ describe("integration-settings-logic", () => {
           has_humidity_sensor: false,
           volume_m3: null,
           surface_temperature_entity: null,
+          device_url: null,
         },
         {
           key: "a_none",
@@ -137,6 +142,7 @@ describe("integration-settings-logic", () => {
           has_humidity_sensor: false,
           volume_m3: null,
           surface_temperature_entity: null,
+          device_url: null,
         },
         {
           key: "og_bath",
@@ -146,6 +152,7 @@ describe("integration-settings-logic", () => {
           has_humidity_sensor: true,
           volume_m3: 25,
           surface_temperature_entity: null,
+          device_url: null,
         },
         {
           key: "eg_living_2",
@@ -155,6 +162,7 @@ describe("integration-settings-logic", () => {
           has_humidity_sensor: true,
           volume_m3: 60,
           surface_temperature_entity: null,
+          device_url: null,
         },
         {
           key: "eg_living_1",
@@ -164,6 +172,7 @@ describe("integration-settings-logic", () => {
           has_humidity_sensor: true,
           volume_m3: 80,
           surface_temperature_entity: null,
+          device_url: null,
         },
         {
           key: "eg_kitchen",
@@ -173,6 +182,7 @@ describe("integration-settings-logic", () => {
           has_humidity_sensor: true,
           volume_m3: 30,
           surface_temperature_entity: null,
+          device_url: null,
         },
       ],
     });

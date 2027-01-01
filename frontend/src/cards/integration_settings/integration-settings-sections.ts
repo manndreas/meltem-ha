@@ -16,6 +16,7 @@ import type {
   IntegrationSettingsPayload,
   RoomSortModeKind,
 } from "../../types.ts";
+import { canNavigateRoom, handleSpaLinkClick } from "../shared.ts";
 import {
   FILTER_CHECK_MODES,
   type IntegrationSettingsDraft,
@@ -702,6 +703,30 @@ function _renderAdvancedSection(ctx: IntegrationSettingsSectionContext): Templat
           : nothing
       }
     </div>
+
+    ${(() => {
+      const gwDeviceUrl = canNavigateRoom(payload.gateway_device_url, false)
+        ? payload.gateway_device_url.trim()
+        : null;
+      return gwDeviceUrl
+        ? html`
+            <div class="ig-link-row">
+              <div class="ig-switch-copy">
+                <span class="ig-label">${t("gateway_device_label")}</span>
+                <p class="ig-hint">${t("gateway_device_desc")}</p>
+              </div>
+              <a
+                class="mv-btn-secondary ig-link-btn"
+                href=${gwDeviceUrl}
+                @click=${(ev: MouseEvent) => handleSpaLinkClick(ev, gwDeviceUrl)}
+              >
+                <ha-icon icon="mdi:router-wireless-settings" aria-hidden="true"></ha-icon>
+                <span>${t("gateway_device_btn")}</span>
+              </a>
+            </div>
+          `
+        : nothing;
+    })()}
 
     ${
       payload.integration_url

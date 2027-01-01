@@ -583,7 +583,7 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
             `
           : html`<span class="fm-status-secondary">${status.primary}</span>`
       : status.secondary
-        ? html`<span class="fm-status-primary">${status.primary}</span><span class="fm-status-sep"> · </span><span class="fm-status-secondary">${status.secondary}</span>`
+        ? html`<span class="fm-status-inner"><span class="fm-status-primary">${status.primary}</span><span class="fm-status-sep"> · </span><span class="fm-status-secondary">${status.secondary}</span></span>`
         : html`<span class="fm-status-primary">${status.primary}</span>`;
 
     if (targetEntity) {

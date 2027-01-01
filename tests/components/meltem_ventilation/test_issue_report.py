@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import json
+import platform
 from collections.abc import Iterator, Mapping
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
@@ -43,6 +44,8 @@ from custom_components.meltem_ventilation.issue_report import (
 )
 from custom_components.meltem_ventilation.modbus_helpers import MeltemModbusError
 from custom_components.meltem_ventilation.models import (
+    GatewayClockStatus,
+    GatewayIdentityInfo,
     ReadHealth,
     RoomConfig,
     RoomReadError,
@@ -97,6 +100,10 @@ def _build_coordinator(
     backoff_seconds: float | None = None,
     write_confirmations: WriteConfirmations | None = None,
     display_names: Mapping[str, str] | None = None,
+    gateway_identity: GatewayIdentityInfo | None = None,
+    gateway_clock_status: GatewayClockStatus | None = None,
+    gateway_clock_read_at_utc: datetime | None = None,
+    cumulative_diagnostics: Any = None,
 ) -> MagicMock:
     """Create a typed coordinator double populated for issue-report tests."""
 
@@ -126,6 +133,10 @@ def _build_coordinator(
     coordinator.last_room_errors = dict(last_room_errors or {})
     coordinator.backoff_seconds = backoff_seconds
     coordinator.write_confirmations = write_confirmations or WriteConfirmations()
+    coordinator.gateway_identity = gateway_identity
+    coordinator.gateway_clock_status = gateway_clock_status
+    coordinator.gateway_clock_read_at_utc = gateway_clock_read_at_utc
+    coordinator.cumulative_diagnostics = cumulative_diagnostics
     if display_names is not None:
         coordinator.unit_display_name.side_effect = lambda room: display_names.get(
             room.key, room.name
@@ -413,7 +424,9 @@ def test_environment_connection_types_and_request_rates(
     assert params["environment"] == "\n".join(
         (
             f"Home Assistant: {HA_VERSION}",
+            f"Python: {platform.python_version()}",
             f"Meltem Modbus: {cached_manifest_version()}",
+            "Gateway firmware: unknown",
             f"Gateway connection: {expected_conn}",
             f"Request rate cap: {expected_rate}",
         )
@@ -609,9 +622,9 @@ def test_unit_flags_and_diagnostics_details(hass: HomeAssistant) -> None:
         (
             "Configured units: 3/4 online",
             "- Unit 1 (#2): M-WRG-II (-FC), FW 2326, online",
-            "- Unit 2 (#3): M-WRG-S (-F), FW 2100, online, fault, frost, stale, write-issue",
-            "- Unit 3 (#4): M-WRG-II, offline, fault",
-            "- Unit 4 (#5): M-WRG-II (-F), online, fault",
+            "- Unit 2 (#3): M-WRG-S (-F), FW 2100, online, err, frost, stale, write-issue",
+            "- Unit 3 (#4): M-WRG-II, offline, device-fault",
+            "- Unit 4 (#5): M-WRG-II (-F), online, val-err, rf-err",
         )
     )
     diag = params["diagnostics"]
@@ -990,7 +1003,7 @@ def test_hard_trim_unit_and_environment_safeguards(
     # Boundary where diagnostics has room for truncated marker + reminder, but 0 body chars.
     truncated_only_url = issue_report._encode_issue_url(
         cached_issue_new_url(),
-        environment=issue_report._build_environment_section(hass, entry),
+        environment=issue_report._build_environment_section(hass, coordinator, entry),
         unit="Configured units: 1/1 online\n- Unit 1 (#2): M-WRG-II (-FC), online",
         diagnostics=(
             f"{issue_report._TRUNCATED_MARKER}\n{issue_report._ATTACH_DIAGNOSTICS_REMINDER}"
@@ -999,7 +1012,7 @@ def test_hard_trim_unit_and_environment_safeguards(
     monkeypatch.setattr(issue_report, "MAX_ISSUE_URL_LENGTH", len(truncated_only_url))
     url_exact_truncated = issue_report._hard_trim_to_limit(
         cached_issue_new_url(),
-        environment=issue_report._build_environment_section(hass, entry),
+        environment=issue_report._build_environment_section(hass, coordinator, entry),
         unit="Configured units: 1/1 online\n- Unit 1 (#2): M-WRG-II (-FC), online",
         diagnostics_body="Gateway: connected",
     )
@@ -1013,14 +1026,14 @@ def test_hard_trim_unit_and_environment_safeguards(
     small_coordinator = _build_coordinator(rooms=single_room, states={"u1": RoomState()})
     reminder_only_url = issue_report._encode_issue_url(
         cached_issue_new_url(),
-        environment=issue_report._build_environment_section(hass, entry),
+        environment=issue_report._build_environment_section(hass, small_coordinator, entry),
         unit="Configured units: 1/1 online\n- Unit 1 (#2): M-WRG-II (-FC), online",
         diagnostics=issue_report._ATTACH_DIAGNOSTICS_REMINDER,
     )
     monkeypatch.setattr(issue_report, "MAX_ISSUE_URL_LENGTH", len(reminder_only_url))
     url_exact_reminder = issue_report._hard_trim_to_limit(
         cached_issue_new_url(),
-        environment=issue_report._build_environment_section(hass, entry),
+        environment=issue_report._build_environment_section(hass, small_coordinator, entry),
         unit="Configured units: 1/1 online\n- Unit 1 (#2): M-WRG-II (-FC), online",
         diagnostics_body="Gateway: connected",
     )
@@ -1034,7 +1047,7 @@ def test_hard_trim_unit_and_environment_safeguards(
     monkeypatch.setattr(
         issue_report,
         "_build_environment_section",
-        lambda _hass, _entry: "Home Assistant: " + ("E" * 4500),
+        lambda _hass, _coordinator, _entry: "Home Assistant: " + ("E" * 4500),
     )
     url_huge_env = build_issue_report_url(hass, small_coordinator, entry)
     _, params_env = _parse_report_url(url_huge_env)
@@ -1151,3 +1164,219 @@ def test_real_self_test_summary_lines_produce_single_header_and_slave_tag(
     assert "(#3) (#3)" not in diag
     assert "Secret Living Room" not in unquote(url)
     assert "Secret Bathroom" not in unquote(url)
+
+
+def test_gateway_identity_unit_metadata_clock_and_cumulative_diagnostics(
+    hass: HomeAssistant,
+) -> None:
+    """Gateway firmware, unit PID/mode/RF, clock/uptime, recycles, and cumulative stats appear."""
+
+    assert issue_report._format_gateway_identity(None) == "unknown"
+    assert issue_report._format_gateway_identity(GatewayIdentityInfo()) == "unknown"
+    assert (
+        issue_report._format_gateway_identity(
+            GatewayIdentityInfo(
+                product_name="BRDG-02EM23",
+                software_version=65332,
+                software_build_date="2023-10-18",
+            )
+        )
+        == "BRDG-02EM23, FW 65332 (2023-10-18)"
+    )
+    assert (
+        issue_report._format_gateway_identity(GatewayIdentityInfo(software_version=65332))
+        == "FW 65332"
+    )
+    assert (
+        issue_report._format_gateway_identity(GatewayIdentityInfo(software_build_date="2023-10-18"))
+        == "(2023-10-18)"
+    )
+
+    assert issue_report._format_uptime(30) == "<1m"
+    assert issue_report._format_uptime(2520) == "42m"
+    assert issue_report._format_uptime(7200) == "2h"
+    assert issue_report._format_uptime(11700) == "3h 15m"
+    assert issue_report._format_uptime(86400 * 3) == "3d"
+    assert issue_report._format_uptime(86400 * 12 + 3600 * 4) == "12d 4h"
+
+    hass.config.time_zone = "Europe/Berlin"
+    now = datetime(2026, 12, 19, 10, 0, 0, tzinfo=dt_util.UTC)
+    ts = int(now.timestamp())
+
+    synced_parts = issue_report._format_gateway_clock_parts(
+        hass,
+        GatewayClockStatus(
+            utc_timestamp=ts,
+            local_timestamp=ts + 3600,
+            uptime_seconds=86400 * 2 + 7200,
+            dst_type=4,
+            tz_offset_minutes=60,
+        ),
+        now=now,
+        sampled_at_utc=now,
+    )
+    assert synced_parts == ["uptime: 2d 2h", "clock: synced"]
+
+    unset_parts = issue_report._format_gateway_clock_parts(
+        hass,
+        GatewayClockStatus(
+            utc_timestamp=None,
+            local_timestamp=None,
+            uptime_seconds=None,
+            dst_type=0,
+            tz_offset_minutes=0,
+        ),
+        now=now,
+        sampled_at_utc=now,
+    )
+    assert unset_parts == ["clock: unset"]
+
+    tz_mismatch_parts = issue_report._format_gateway_clock_parts(
+        hass,
+        GatewayClockStatus(
+            utc_timestamp=ts,
+            local_timestamp=ts,
+            uptime_seconds=-5,
+            dst_type=0,
+            tz_offset_minutes=0,
+        ),
+        now=now,
+        sampled_at_utc=now,
+    )
+    assert tz_mismatch_parts == ["clock: tz-mismatch"]
+
+    drift_parts = issue_report._format_gateway_clock_parts(
+        hass,
+        GatewayClockStatus(
+            utc_timestamp=ts + 180,
+            local_timestamp=ts + 180 + 3600,
+            uptime_seconds=120,
+            dst_type=4,
+            tz_offset_minutes=60,
+        ),
+        now=now,
+        sampled_at_utc=now,
+    )
+    assert drift_parts == ["uptime: 2m", "clock: drift +180s"]
+
+    cumulative_ok = MagicMock()
+    cumulative_ok.diagnostics.return_value = {
+        "transport": {
+            "request_attempts": 100,
+            "request_failures": 0,
+            "request_failures_by_category": {"no_answer": 0, "modbus_exception": 0, "other": 0},
+            "link_recycles": 0,
+        }
+    }
+    cumulative_bad_shape = MagicMock()
+    cumulative_bad_shape.diagnostics.return_value = {"transport": "invalid"}
+    cumulative_no_cats = MagicMock()
+    cumulative_no_cats.diagnostics.return_value = {
+        "transport": {
+            "request_attempts": 20,
+            "request_failures": 0,
+            "request_failures_by_category": "invalid",
+            "link_recycles": 1,
+        }
+    }
+    cumulative_errors = MagicMock()
+    cumulative_errors.diagnostics.return_value = {
+        "transport": {
+            "request_attempts": 200,
+            "request_failures": 5,
+            "request_failures_by_category": {"no_answer": 3, "modbus_exception": 1, "other": 1},
+            "link_recycles": 2,
+        }
+    }
+
+    cumulative_partial = MagicMock()
+    cumulative_partial.diagnostics.return_value = {
+        "transport": {
+            "request_attempts": 50,
+            "request_failures": 2,
+            "request_failures_by_category": {"no_answer": 2, "modbus_exception": 0, "other": 0},
+            "link_recycles": 0,
+        }
+    }
+    assert (
+        issue_report._build_cumulative_line(
+            _build_coordinator(rooms=[], cumulative_diagnostics=cumulative_partial)
+        )
+        == "Cumulative: 50 req (96.0% ok, 2 no-answer)"
+    )
+
+    assert (
+        issue_report._build_cumulative_line(
+            _build_coordinator(rooms=[], cumulative_diagnostics=cumulative_ok)
+        )
+        is None
+    )
+    assert (
+        issue_report._build_cumulative_line(
+            _build_coordinator(rooms=[], cumulative_diagnostics=cumulative_bad_shape)
+        )
+        is None
+    )
+    assert (
+        issue_report._build_cumulative_line(
+            _build_coordinator(rooms=[], cumulative_diagnostics=cumulative_no_cats)
+        )
+        == "Cumulative: 20 req (100.0% ok, 1 recycles)"
+    )
+
+    entry = _make_entry(hass)
+    room = RoomConfig(
+        key="living",
+        name="Living Room",
+        profile="ii_fc",
+        slave=2,
+        product_id=51316,
+    )
+    coordinator = _build_coordinator(
+        rooms=[room],
+        states={
+            "living": RoomState(
+                software_version=2326,
+                operation_mode="manual",
+                rf_signal_strength=-62,
+            )
+        },
+        transport={
+            "seconds_since_any_answer": 1.0,
+            "request_success_rate": 98.0,
+            "mean_response_time_ms": 22.0,
+            "consecutive_timeouts": 0,
+            "link_recycles": 2,
+        },
+        gateway_identity=GatewayIdentityInfo(
+            product_name="BRDG-02EM23",
+            software_version=65332,
+            software_build_date="2023-10-18",
+        ),
+        gateway_clock_status=GatewayClockStatus(
+            utc_timestamp=int(dt_util.utcnow().timestamp()),
+            local_timestamp=int(dt_util.utcnow().timestamp()) + 3600,
+            uptime_seconds=86400 * 5 + 3600 * 2,
+            dst_type=4,
+            tz_offset_minutes=60,
+        ),
+        gateway_clock_read_at_utc=dt_util.utcnow(),
+        cumulative_diagnostics=cumulative_errors,
+    )
+
+    url = build_issue_report_url(hass, coordinator, entry)
+    _, params = _parse_report_url(url)
+
+    assert "Gateway firmware: BRDG-02EM23, FW 65332 (2023-10-18)" in params["environment"]
+    assert f"Python: {platform.python_version()}" in params["environment"]
+    assert (
+        "- Unit 1 (#2): M-WRG-II (-FC), PID 51316, FW 2326, online, mode=manual, RF -62 dBm"
+        in params["unit"]
+    )
+    assert "recycles: 2" in params["diagnostics"]
+    assert "uptime: 5d 2h" in params["diagnostics"]
+    assert "clock: synced" in params["diagnostics"]
+    assert (
+        "Cumulative: 200 req (97.5% ok, 3 no-answer, 1 modbus-exc, 1 other-err, 2 recycles)"
+        in params["diagnostics"]
+    )

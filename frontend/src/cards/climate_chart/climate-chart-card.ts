@@ -55,15 +55,19 @@ import {
   availableMetricsForMeta,
   type ChartSeriesDescriptor,
   type ClimateChartCardConfig,
+  type ClimateChartPrefsScope,
   defaultHiddenSeries,
   type HouseAirflowMode,
   type HouseTempMode,
   type HumidityChartMode,
+  loadClimateChartPrefs,
   METRIC_COLORS,
   METRIC_ICONS,
   type MeltemChartMetric,
   type MeltemChartRange,
   resolveMetricDisplayUnit,
+  type SavedClimateChartPrefs,
+  saveClimateChartPrefs,
   seriesEntityId,
   seriesForMetric,
   supportsAbsoluteHumidity,
@@ -321,6 +325,24 @@ export class MeltemClimateChartCard extends MeltemWidgetCard<
     return super._configResetAction(prevConfig, nextConfig, hadConfig);
   }
 
+  private _resolveStorage(): Storage | null {
+    try {
+      return this.ownerDocument?.defaultView?.localStorage ?? globalThis.localStorage ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  private _prefsScope(config: ClimateChartCardConfig = this._config): ClimateChartPrefsScope {
+    if (config.scope === "house") return "house";
+    if (config.scope === "room" || config.unit || config.entity) return "room";
+    return "house";
+  }
+
+  private _saveViewPrefs(patch: SavedClimateChartPrefs): void {
+    saveClimateChartPrefs(this._resolveStorage(), this._prefsScope(), patch);
+  }
+
   protected override _onConfigChanged(
     prevConfig: ClimateChartCardConfig,
     nextConfig: ClimateChartCardConfig,
@@ -332,12 +354,14 @@ export class MeltemClimateChartCard extends MeltemWidgetCard<
     const targetChanged = this._isTargetConfigChange(prevConfig, nextConfig);
 
     if (!hadConfig || targetChanged) {
-      this._metric = nextConfig.default_metric ?? "airflow";
-      this._range = nextConfig.default_range ?? "24h";
-      this._humidityMode = "rh";
-      this._houseTempMode = nextConfig.default_house_temp_mode ?? "summary";
-      this._houseAirflowMode = nextConfig.default_house_airflow_mode ?? "total";
-      this._metricChosenByUser = false;
+      const saved = loadClimateChartPrefs(this._resolveStorage(), this._prefsScope(nextConfig));
+      this._metric = saved.metric ?? nextConfig.default_metric ?? "airflow";
+      this._range = saved.range ?? nextConfig.default_range ?? "24h";
+      this._humidityMode = saved.humidityMode ?? "rh";
+      this._houseTempMode = saved.houseTempMode ?? nextConfig.default_house_temp_mode ?? "summary";
+      this._houseAirflowMode =
+        saved.houseAirflowMode ?? nextConfig.default_house_airflow_mode ?? "total";
+      this._metricChosenByUser = Boolean(saved.metric);
       this._hiddenSeriesInitialized = false;
       this._hiddenSeries = [];
     } else {
@@ -594,6 +618,7 @@ export class MeltemClimateChartCard extends MeltemWidgetCard<
     if (this._metric === metric) return;
     this._metric = metric;
     this._metricChosenByUser = true;
+    this._saveViewPrefs({ metric });
     this._hiddenSeries = defaultHiddenSeries(
       metric,
       this._widget.data,
@@ -607,6 +632,7 @@ export class MeltemClimateChartCard extends MeltemWidgetCard<
   private _selectHumidityMode(mode: HumidityChartMode): void {
     if (this._humidityMode === mode) return;
     this._humidityMode = mode;
+    this._saveViewPrefs({ humidityMode: mode });
     this._hiddenSeries = [];
     this._plotCache = null;
     this._scrub.clear();
@@ -616,6 +642,7 @@ export class MeltemClimateChartCard extends MeltemWidgetCard<
   private _selectHouseTempMode(mode: HouseTempMode): void {
     if (this._houseTempMode === mode) return;
     this._houseTempMode = mode;
+    this._saveViewPrefs({ houseTempMode: mode });
     this._hiddenSeries = defaultHiddenSeries(this._metric, this._widget.data, mode);
     this._plotCache = null;
     this._scrub.clear();
@@ -624,6 +651,7 @@ export class MeltemClimateChartCard extends MeltemWidgetCard<
   private _selectHouseAirflowMode(mode: HouseAirflowMode): void {
     if (this._houseAirflowMode === mode) return;
     this._houseAirflowMode = mode;
+    this._saveViewPrefs({ houseAirflowMode: mode });
     this._hiddenSeries = [];
     this._plotCache = null;
     this._scrub.clear();
@@ -633,6 +661,7 @@ export class MeltemClimateChartCard extends MeltemWidgetCard<
   private _selectRange(range: MeltemChartRange): void {
     if (this._range === range) return;
     this._range = range;
+    this._saveViewPrefs({ range });
     this._scrub.clear();
     void this._series.fetchSeries(false);
   }

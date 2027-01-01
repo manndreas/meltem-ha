@@ -967,6 +967,15 @@ export const INTEGRATION_SETTINGS_STYLES = css`
     color: var(--mv-subtle-muted);
   }
 
+  .ig-ws-room-actions {
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+
+  .ig-ws-open-device-btn,
   .ig-ws-open-room-btn {
     flex-shrink: 0;
   }
@@ -1003,8 +1012,13 @@ export const INTEGRATION_SETTINGS_STYLES = css`
       padding: 10px 14px;
     }
 
+    .ig-field-grid,
+    .ig-planner-grid,
     .ig-room-physics-row {
       grid-template-columns: 1fr;
+    }
+
+    .ig-room-physics-row {
       gap: 6px;
     }
 

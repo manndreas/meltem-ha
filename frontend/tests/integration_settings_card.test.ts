@@ -36,6 +36,7 @@ function makePayload(
     entry_id: "entry_1",
     can_manage: true,
     integration_url: "/config/integrations/integration/meltem_ventilation",
+    gateway_device_url: "/config/devices/device/dev_gateway",
     show_sidebar_dashboard: true,
     room_sort_mode: "floor_and_name",
     room_order: [],
@@ -62,6 +63,7 @@ function makePayload(
         has_humidity_sensor: true,
         volume_m3: 80,
         surface_temperature_entity: null,
+        device_url: "/config/devices/device/dev_living",
       },
       {
         key: "bath",
@@ -71,6 +73,7 @@ function makePayload(
         has_humidity_sensor: true,
         volume_m3: 25,
         surface_temperature_entity: null,
+        device_url: "/config/devices/device/dev_bath",
       },
     ],
     ...overrides,

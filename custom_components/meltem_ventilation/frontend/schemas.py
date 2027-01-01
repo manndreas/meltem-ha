@@ -653,6 +653,7 @@ class IntegrationSettingsRoomPayload(TypedDict):
     has_humidity_sensor: bool
     volume_m3: float | None
     surface_temperature_entity: str | None
+    device_url: str | None
 
 
 class IntegrationSettingsPayload(TypedDict):
@@ -664,6 +665,7 @@ class IntegrationSettingsPayload(TypedDict):
     entry_id: str | None
     can_manage: bool
     integration_url: str | None
+    gateway_device_url: str | None
     show_sidebar_dashboard: bool
     room_sort_mode: RoomSortModeKind
     room_order: list[str]
