@@ -232,14 +232,18 @@ function _renderReadGroupsBlock(
   if (unit.read_groups.length === 0) return nothing;
   const { serverNowMs: nowMs, text } = opts;
   const { lang } = text;
-  const { issueGroups, waitingGroups, healthyGroups } = partitionReadGroups(unit.read_groups);
+  const { issueGroups, waitingGroups, healthyGroups, unsupportedGroups } = partitionReadGroups(
+    unit.read_groups,
+  );
   const total = unit.read_groups.length;
+  const activeTotal = issueGroups.length + waitingGroups.length + healthyGroups.length;
+  const allOrdered = [...issueGroups, ...waitingGroups, ...healthyGroups, ...unsupportedGroups];
   const gwOffline = gw?.connected === false;
   const unitStatus = unitHealthStatus(unit, gwOffline);
   const unitOffline = unitStatus === "offline";
   const unitInitializing = unitStatus === "initializing";
   const staleCount = countStaleReadGroups(issueGroups);
-  const allStale = total > 0 && staleCount === total;
+  const allStale = activeTotal > 0 && staleCount === activeTotal;
   const collapseAll = gwOffline || unitOffline || unitInitializing || allStale;
   const isExpanded = opts.expandedReadGroups.has(unit.key);
   const gridId = `sh-unit-groups-${safeDomId(unit.key)}`;
@@ -253,13 +257,13 @@ function _renderReadGroupsBlock(
 
   if (collapseAll) {
     toggleExpanded = isExpanded;
-    visibleGroups = isExpanded ? [...issueGroups, ...waitingGroups, ...healthyGroups] : [];
+    visibleGroups = isExpanded ? allOrdered : [];
     if (gwOffline) {
       if (allStale) {
         summaryText = text.t(
-          total === 1 ? "read_groups_all_stale_gateway_one" : "read_groups_all_stale_gateway",
+          activeTotal === 1 ? "read_groups_all_stale_gateway_one" : "read_groups_all_stale_gateway",
           {
-            total: formatInteger(total, lang),
+            total: formatInteger(activeTotal, lang),
           },
         );
       } else {
@@ -273,12 +277,12 @@ function _renderReadGroupsBlock(
               )
             : text.t("read_groups_gateway_offline_fresh", {
                 fresh: formatInteger(healthyGroups.length, lang),
-                total: formatInteger(total, lang),
+                total: formatInteger(activeTotal, lang),
               });
       }
       summaryTone = "muted";
     } else if (unitInitializing) {
-      const waitingCount = total - healthyGroups.length;
+      const waitingCount = activeTotal - healthyGroups.length;
       summaryText =
         waitingCount > 0
           ? text.t(
@@ -287,13 +291,16 @@ function _renderReadGroupsBlock(
             )
           : text.t("read_groups_summary_ok", {
               fresh: formatInteger(healthyGroups.length, lang),
-              total: formatInteger(total, lang),
+              total: formatInteger(activeTotal, lang),
             });
       summaryTone = "muted";
     } else if (allStale) {
-      summaryText = text.t(total === 1 ? "read_groups_all_stale_one" : "read_groups_all_stale", {
-        total: formatInteger(total, lang),
-      });
+      summaryText = text.t(
+        activeTotal === 1 ? "read_groups_all_stale_one" : "read_groups_all_stale",
+        {
+          total: formatInteger(activeTotal, lang),
+        },
+      );
       summaryTone = "warn";
     } else {
       summaryText =
@@ -306,7 +313,7 @@ function _renderReadGroupsBlock(
             )
           : text.t("read_groups_unit_offline_fresh", {
               fresh: formatInteger(healthyGroups.length, lang),
-              total: formatInteger(total, lang),
+              total: formatInteger(activeTotal, lang),
             });
       summaryTone = "warn";
     }
@@ -316,9 +323,7 @@ function _renderReadGroupsBlock(
       : text.t("read_groups_show_details", { count: formatInteger(total, lang) });
   } else {
     toggleExpanded = total <= COLLAPSED_READ_GROUP_LIMIT || isExpanded;
-    visibleGroups = toggleExpanded
-      ? [...issueGroups, ...waitingGroups, ...healthyGroups]
-      : [...issueGroups, ...waitingGroups];
+    visibleGroups = toggleExpanded ? allOrdered : [...issueGroups, ...waitingGroups];
     summaryText =
       issueGroups.length > 0
         ? text.t(
@@ -328,15 +333,21 @@ function _renderReadGroupsBlock(
             {
               issues: formatInteger(issueGroups.length, lang),
               fresh: formatInteger(healthyGroups.length, lang),
-              total: formatInteger(total, lang),
+              total: formatInteger(activeTotal, lang),
             },
           )
         : text.t("read_groups_summary_ok", {
             fresh: formatInteger(healthyGroups.length, lang),
-            total: formatInteger(total, lang),
+            total: formatInteger(activeTotal, lang),
           });
-    summaryTone = issueGroups.length > 0 ? "warn" : healthyGroups.length === total ? "ok" : "muted";
-    showToggle = total > COLLAPSED_READ_GROUP_LIMIT && healthyGroups.length > 0;
+    summaryTone =
+      issueGroups.length > 0
+        ? "warn"
+        : activeTotal > 0 && healthyGroups.length === activeTotal
+          ? "ok"
+          : "muted";
+    showToggle =
+      total > COLLAPSED_READ_GROUP_LIMIT && healthyGroups.length + unsupportedGroups.length > 0;
     toggleLabel = toggleExpanded
       ? text.t("read_groups_hide_healthy")
       : text.t("read_groups_show_all", { count: formatInteger(total, lang) });

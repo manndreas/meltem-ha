@@ -525,6 +525,57 @@ describe("MeltemSystemHealthCard rendering & diagnostics", () => {
     expect(hallwayLinks[0].getAttribute("href")).toBe("/config/devices/device/dev_3");
   });
 
+  it("keeps healthy summary green and collapses enabled-but-unsupported optional read groups until expanded", async () => {
+    const groupsWithUnsupported = [
+      ...["flow", "flow_control", "status", "temperature", "filter"].map((group) =>
+        makeReadGroup({ group }),
+      ),
+      makeReadGroup({
+        group: "rf_signal",
+        stale: null,
+        consecutive_failures: 1,
+        last_successful_read: null,
+        last_error: "Illegal data address",
+      }),
+    ];
+
+    const card = mountHealthCard(
+      { show_header: true },
+      makeMockHass({
+        callWS: async () =>
+          makePayload({
+            units: [
+              makeUnit({ key: "slave_2", name: "Living Room", read_groups: groupsWithUnsupported }),
+            ],
+          }),
+      }),
+    );
+    await vi.waitFor(() => {
+      expect(query(card, ".sh-unit-summary")).not.toBeNull();
+    });
+
+    mustQuery<HTMLButtonElement>(card, ".sh-unit-summary").click();
+    await card.updateComplete;
+
+    const panel = mustQuery(card, "#sh-unit-panel-slave_2");
+    // Summary excludes the unsupported optional group from the active denominator (5/5 fresh, ok tone)
+    // and keeps the unsupported row collapsed until the user clicks "Show all 6 groups".
+    const summaryChip = mustQuery(panel, ".sh-groups-head-right .mv-chip");
+    expect(summaryChip.textContent?.trim()).toBe("5/5 fresh");
+    expect(summaryChip.classList.contains("is-ok")).toBe(true);
+    expect(queryAll(panel, ".sh-group-row")).toHaveLength(0);
+
+    const toggleBtn = mustQuery<HTMLButtonElement>(panel, ".sh-groups-toggle");
+    expect(toggleBtn.textContent).toContain("Show all 6 groups");
+    toggleBtn.click();
+    await card.updateComplete;
+
+    const expandedRows = queryAll(panel, ".sh-group-row");
+    expect(expandedRows).toHaveLength(6);
+    expect(expandedRows[5].classList.contains("is-warn")).toBe(false);
+    expect(expandedRows[5].textContent).toContain("Unsupported");
+  });
+
   it("hides disabled cumulative disclosure for non-admins and preserves read-only counters across setConfig", async () => {
     // Non-admin (device_url: null) with any_enabled=false hides cumulative disclosure completely.
     const hiddenCard = mountHealthCard(

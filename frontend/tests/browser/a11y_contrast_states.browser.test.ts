@@ -779,7 +779,7 @@ describe("Meltem motion, touch clearance, and design-token WCAG AA contrast in r
               ],
             }),
           ),
-        waitForSelector: ".fm-check-strip",
+        waitForSelector: ".fm-check-banner",
         minTooltips: 1,
       },
     ];

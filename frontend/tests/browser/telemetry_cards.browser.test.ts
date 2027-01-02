@@ -2292,7 +2292,7 @@ describe("Meltem telemetry & analytics cards in real Chromium", () => {
     }
   });
 
-  it("meltem-filter-maintenance-card renders compact elapsed bar, uniform meta row, inline history, subtle check strip with optimistic ack, tabbed Meltem guide with shop links, and responsive LTR/RTL/Dark layout", async () => {
+  it("meltem-filter-maintenance-card renders remaining-life bar, uniform meta row, inline history, shared check banner with compact per-unit ack/pill, tabbed Meltem guide with shop links, and responsive LTR/RTL/Dark layout", async () => {
     const guideII = makeFilterReferenceGuide();
     const guideS = makeFilterReferenceGuide({
       series: "m_wrg_s",
@@ -2412,18 +2412,22 @@ describe("Meltem telemetry & analytics cards in real Chromium", () => {
           sentMessages.push(msg);
           return { ok: true };
         }),
-        waitForSelector: ".fm-check-strip",
+        waitForSelector: ".fm-check-banner",
       });
 
       const root = requireShadowRoot(card, "filter maintenance admin");
       const rows = Array.from(root.querySelectorAll<HTMLElement>(".fm-filter-row"));
       expect(rows).toHaveLength(3);
 
-      // Elapsed runtime bar polarity: due -> 100%, 150 d left -> 59%, 210 d left -> 42%
-      expect(requireEl(rows[0], ".fm-bar-track").getAttribute("aria-valuenow")).toBe("100");
-      expect(requireEl(rows[0], ".fm-bar-fill.due").getAttribute("style")).toContain("width: 100%");
-      expect(requireEl(rows[1], ".fm-bar-track").getAttribute("aria-valuenow")).toBe("59");
-      expect(requireEl(rows[2], ".fm-bar-track").getAttribute("aria-valuenow")).toBe("42");
+      // Remaining-life bar polarity: due -> 0% with .is-due track & >= 6px red stub, 150 d left -> 41%, 210 d left -> 58%
+      const dueTrack = requireEl(rows[0], ".fm-bar-track");
+      expect(dueTrack.classList.contains("is-due")).toBe(true);
+      expect(dueTrack.getAttribute("aria-valuenow")).toBe("0");
+      const dueFill = requireEl(rows[0], ".fm-bar-fill.due");
+      expect(dueFill.getAttribute("style")).toContain("width: 0%");
+      expect(dueFill.getBoundingClientRect().width).toBeGreaterThanOrEqual(6);
+      expect(requireEl(rows[1], ".fm-bar-track").getAttribute("aria-valuenow")).toBe("41");
+      expect(requireEl(rows[2], ".fm-bar-track").getAttribute("aria-valuenow")).toBe("58");
 
       // Single-line compact row header & mixed-series label in uniform-height .fm-meta-row below the bar
       const livingStatus = requireEl(rows[1], ".fm-status-readout");
@@ -2449,11 +2453,9 @@ describe("Meltem telemetry & analytics cards in real Chromium", () => {
       await card.updateComplete;
       expect(historyToggle.getAttribute("aria-expanded")).toBe("true");
 
-      // .fm-history-panel sits immediately beneath .fm-meta-row and BEFORE .fm-check-strip
+      // .fm-history-panel sits immediately beneath .fm-meta-row and BEFORE .fm-season-tip
       const historyPanel = requireEl(rows[1], ".fm-history-panel", "living history panel");
-      const checkStrip = requireEl(rows[1], ".fm-check-strip", "half-year check strip");
       expect(livingMetaRow.nextElementSibling).toBe(historyPanel);
-      expect(historyPanel.nextElementSibling).toBe(checkStrip);
       const historyItems = Array.from(historyPanel.querySelectorAll(".fm-history-item"));
       expect(historyItems).toHaveLength(2);
       expect(historyItems[0].textContent).toContain("12 → 365");
@@ -2477,25 +2479,31 @@ describe("Meltem telemetry & analytics cards in real Chromium", () => {
       card.removeEventListener("hass-more-info", onMoreInfo);
       expect(moreInfoIds).toEqual(["sensor.living_last_change"]);
 
-      // Subtle single-line .fm-check-strip with <mv-tooltip> + admin ack button + optimistic ack
-      expect(checkStrip.textContent).toContain("Halbzeitprüfung");
-      const checkTip = requireEl<MeltemTooltip>(checkStrip, "mv-tooltip", "check strip tooltip");
+      // Single shared .fm-check-banner above .fm-filter-list with <mv-tooltip> + compact per-unit .fm-ack-btn
+      const checkBanner = requireEl(root, ".fm-check-banner", "shared half-year check banner");
+      expect(checkBanner.nextElementSibling?.classList.contains("fm-filter-list")).toBe(true);
+      expect(checkBanner.textContent).toContain("Halbzeitprüfung");
+      const checkTip = requireEl<MeltemTooltip>(checkBanner, "mv-tooltip", "check banner tooltip");
       await checkTip.updateComplete;
       const checkTipBtn = requireEl<HTMLButtonElement>(
-        requireShadowRoot(checkTip, "check strip tooltip"),
+        requireShadowRoot(checkTip, "check banner tooltip"),
         "button.mv-tip-btn",
       );
       checkTipBtn.click();
       await checkTip.updateComplete;
       const checkTipBubble = requireEl(
-        requireShadowRoot(checkTip, "check strip tooltip open"),
+        requireShadowRoot(checkTip, "check banner tooltip open"),
         ".mv-tip-bubble.is-open",
       );
       expect(checkTipBubble.textContent).toContain("DIN 1946-6");
       checkTipBtn.click();
       await checkTip.updateComplete;
 
-      const ackBtn = requireEl<HTMLButtonElement>(checkStrip, "button.fm-ack-btn", "ack button");
+      const ackBtn = requireEl<HTMLButtonElement>(
+        rows[1],
+        ".fm-meta-actions button.fm-ack-btn",
+        "ack button",
+      );
       ackBtn.click();
       await vi.waitFor(() => {
         expect(
@@ -2511,8 +2519,9 @@ describe("Meltem telemetry & analytics cards in real Chromium", () => {
         entry_id: "e1",
         language: "de",
       });
-      // Optimistic ack immediately hides .fm-check-strip and shows .fm-checked-pill
-      expect(rows[1].querySelector(".fm-check-strip")).toBeNull();
+      // Optimistic ack immediately hides .fm-check-banner and replaces .fm-ack-btn with .fm-checked-pill
+      expect(root.querySelector(".fm-check-banner")).toBeNull();
+      expect(rows[1].querySelector(".fm-ack-btn")).toBeNull();
       expect(requireEl(rows[1], ".fm-checked-pill").textContent).toContain("Geprüft");
 
       // Reference guide top divider + modal trigger + segmented WAI-ARIA series tabs + official shop links + swatches
@@ -2588,7 +2597,7 @@ describe("Meltem telemetry & analytics cards in real Chromium", () => {
       cleanup();
     }
 
-    // 2. Non-admin (can_manage: false) hides .fm-ack-btn while keeping check strip, history toggle, and guide
+    // 2. Non-admin (can_manage: false) shows shared banner + compact inline check pill without .fm-ack-btn
     {
       const nonAdminPayload = buildPayload(false);
       const { card, cleanup } = await mountCard<MeltemFilterMaintenanceCard>({
@@ -2597,11 +2606,13 @@ describe("Meltem telemetry & analytics cards in real Chromium", () => {
         hostWidth: 640,
         config: { show_header: true, room_navigation_enabled: true },
         hass: makeBrowserHass(nonAdminPayload),
-        waitForSelector: ".fm-check-strip",
+        waitForSelector: ".fm-check-banner",
       });
       const root = requireShadowRoot(card, "filter maintenance non-admin");
-      expect(root.querySelector(".fm-check-strip")).not.toBeNull();
+      expect(root.querySelectorAll(".fm-check-banner")).toHaveLength(1);
       expect(root.querySelector(".fm-ack-btn")).toBeNull();
+      const checkPill = requireEl(root, ".fm-check-pill", "non-admin inline check pill");
+      expect(checkPill.textContent).toContain("Prüfung empfohlen");
       const toggles = Array.from(root.querySelectorAll<HTMLButtonElement>(".fm-history-toggle"));
       expect(toggles).toHaveLength(1);
       toggles[0].click();
@@ -2612,8 +2623,9 @@ describe("Meltem telemetry & analytics cards in real Chromium", () => {
       cleanup();
     }
 
-    // 3. Responsive layout, >= 24px touch targets, and zero horizontal overflow at 360px LTR, 360px RTL, and 960px Dark
+    // 3. Responsive layout, >= 24px touch targets, and zero horizontal overflow at 320px/360px LTR, 360px RTL, and 960px Dark
     for (const sc of [
+      { label: "320px LTR", width: 320, hostWidth: 304, dark: false, rtl: false },
       { label: "360px LTR", width: 360, hostWidth: 344, dark: false, rtl: false },
       { label: "360px RTL", width: 360, hostWidth: 344, dark: false, rtl: true },
       { label: "960px Dark", width: 960, hostWidth: 920, dark: true, rtl: false },

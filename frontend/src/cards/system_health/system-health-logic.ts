@@ -126,6 +126,7 @@ export interface PartitionedReadGroups {
   readonly issueGroups: readonly SystemHealthReadGroupPayload[];
   readonly waitingGroups: readonly SystemHealthReadGroupPayload[];
   readonly healthyGroups: readonly SystemHealthReadGroupPayload[];
+  readonly unsupportedGroups: readonly SystemHealthReadGroupPayload[];
 }
 
 export interface SystemHealthWriteBadge {
@@ -534,24 +535,27 @@ export function classifyReadGroup(
   return _READ_GROUP_CLASSIFICATION.retrying;
 }
 
-/** Partition a unit's read groups into issue, waiting/unsupported, and fresh buckets while preserving order. */
+/** Partition a unit's read groups into issue, waiting, fresh, and unsupported buckets while preserving order. */
 export function partitionReadGroups(
   groups: readonly SystemHealthReadGroupPayload[],
 ): PartitionedReadGroups {
   const issueGroups: SystemHealthReadGroupPayload[] = [];
   const waitingGroups: SystemHealthReadGroupPayload[] = [];
   const healthyGroups: SystemHealthReadGroupPayload[] = [];
+  const unsupportedGroups: SystemHealthReadGroupPayload[] = [];
   for (const grp of groups) {
     const cls = classifyReadGroup(grp);
     if (cls.isIssue) {
       issueGroups.push(grp);
     } else if (cls.state === "fresh") {
       healthyGroups.push(grp);
+    } else if (cls.state === "unsupported") {
+      unsupportedGroups.push(grp);
     } else {
       waitingGroups.push(grp);
     }
   }
-  return { issueGroups, waitingGroups, healthyGroups };
+  return { issueGroups, waitingGroups, healthyGroups, unsupportedGroups };
 }
 
 /** Map gateway transport connection kind to its localized label key. */

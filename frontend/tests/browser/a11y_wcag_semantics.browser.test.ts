@@ -702,7 +702,7 @@ describe("WCAG 2.2 AA — Accessible Names, Headings, Label in Name & ARIA Seman
     }
   });
 
-  it("verifies WCAG 2.2 AA semantics, inline history disclosure, check-strip tooltip, and WAI-ARIA guide series tabs for expanded filter maintenance card in Light and Dark modes", async () => {
+  it("verifies WCAG 2.2 AA semantics, inline history disclosure, shared check-banner tooltip, and WAI-ARIA guide series tabs for expanded filter maintenance card in Light and Dark modes", async () => {
     const expandedPayload = makeExpandedFilterMaintenancePayload();
 
     for (const dark of [false, true] as const) {
@@ -716,7 +716,7 @@ describe("WCAG 2.2 AA — Accessible Names, Headings, Label in Name & ARIA Seman
           dark,
           config: { show_header: true, room_navigation_enabled: true },
           hass: makeBrowserHass(expandedPayload),
-          waitForSelector: ".fm-check-strip",
+          waitForSelector: ".fm-check-banner",
         },
         async ({ card, haCard }) => {
           const root = requireShadowRoot(card, `${mode} filter_maintenance_expanded`);
@@ -747,39 +747,42 @@ describe("WCAG 2.2 AA — Accessible Names, Headings, Label in Name & ARIA Seman
           await nextFrame(card);
           expect(historyToggle.getAttribute("aria-expanded")).toBe("true");
 
-          // History panel sits immediately beneath .fm-meta-row and BEFORE .fm-check-strip
+          // History panel sits immediately beneath .fm-meta-row
           const firstRow = queryRequired(root, ".fm-filter-row", `${mode} first filter row`);
           const metaRow = queryRequired(firstRow, ".fm-meta-row", `${mode} meta row`);
-          const checkStrip = queryRequired(firstRow, ".fm-check-strip", `${mode} check strip`);
           expect(metaRow.nextElementSibling).toBe(root.getElementById(panelId));
-          expect(root.getElementById(panelId)?.nextElementSibling).toBe(checkStrip);
 
           // Manual log form is removed
           expect(root.querySelector("form.fm-log-form")).toBeNull();
 
-          // 2. Subtle check strip tooltip & admin ack button
-          const stripTip = queryRequired<MeltemTooltip>(
-            checkStrip,
+          // 2. Shared check banner tooltip & compact per-unit admin ack button
+          const checkBanner = queryRequired(
+            root,
+            ".fm-check-banner",
+            `${mode} shared check banner`,
+          );
+          const bannerTip = queryRequired<MeltemTooltip>(
+            checkBanner,
             "mv-tooltip",
-            `${mode} check strip tooltip`,
+            `${mode} check banner tooltip`,
           );
-          const stripTipBtn = queryRequired<HTMLButtonElement>(
-            requireShadowRoot(stripTip, `${mode} check strip tooltip`),
+          const bannerTipBtn = queryRequired<HTMLButtonElement>(
+            requireShadowRoot(bannerTip, `${mode} check banner tooltip`),
             "button.mv-tip-btn",
-            `${mode} check strip tooltip btn`,
+            `${mode} check banner tooltip btn`,
           );
-          expect(computeAccessibleName(stripTipBtn)).not.toBe("");
-          const stripTipBox = measureRawTargetBox(stripTipBtn);
-          expect(stripTipBox.width).toBeGreaterThanOrEqual(
+          expect(computeAccessibleName(bannerTipBtn)).not.toBe("");
+          const bannerTipBox = measureRawTargetBox(bannerTipBtn);
+          expect(bannerTipBox.width).toBeGreaterThanOrEqual(
             WCAG_MIN_TARGET_PX - TARGET_TOLERANCE_PX,
           );
-          expect(stripTipBox.height).toBeGreaterThanOrEqual(
+          expect(bannerTipBox.height).toBeGreaterThanOrEqual(
             WCAG_MIN_TARGET_PX - TARGET_TOLERANCE_PX,
           );
           const ackBtn = queryRequired<HTMLButtonElement>(
-            checkStrip,
-            "button.fm-ack-btn",
-            `${mode} check strip ack btn`,
+            firstRow,
+            ".fm-meta-actions button.fm-ack-btn",
+            `${mode} inline ack btn`,
           );
           expect(ackBtn.getAttribute("type")).toBe("button");
           expect(computeAccessibleName(ackBtn)).not.toBe("");

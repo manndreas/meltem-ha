@@ -474,8 +474,9 @@ describe("system-health-logic pure helpers", () => {
       "status",
       "filter",
     ]);
-    expect(partitioned.waitingGroups.map((g) => g.group)).toEqual(["rf_signal", "hours"]);
+    expect(partitioned.waitingGroups.map((g) => g.group)).toEqual(["hours"]);
     expect(partitioned.healthyGroups.map((g) => g.group)).toEqual(["flow"]);
+    expect(partitioned.unsupportedGroups.map((g) => g.group)).toEqual(["rf_signal"]);
   });
 
   it("formats transport types, read groups, write keys, and write status badges in EN & DE", () => {

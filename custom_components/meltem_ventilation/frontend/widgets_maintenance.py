@@ -22,6 +22,7 @@ from ..const import (
     DEVICE_SETTING_WRITE_PREFIX,
     DOMAIN,
     MAX_GATEWAY_UNITS,
+    OPTIONAL_ROOM_ENTITY_KEYS,
     READ_GROUP_ENTITY_KEYS,
     profile_label,
 )
@@ -45,6 +46,7 @@ from ..models import (
     RoomReadError,
     RoomState,
     gateway_connected,
+    read_group_active_for,
 )
 from ..read_health import group_stale
 from ..reference_facts import (
@@ -477,17 +479,36 @@ def _connection_kind(entry_data: Mapping[str, object] | None) -> ConnectionKind:
     return "serial"
 
 
+def _disabled_optional_room_entities(
+    coordinator: MeltemDataUpdateCoordinator,
+    room_key: str,
+    room_entities: Mapping[str, str],
+) -> frozenset[str]:
+    """Return optional room entity keys that are neither enabled in HA nor polled."""
+
+    enabled_fn = getattr(coordinator, "optional_room_entity_enabled", None)
+    return frozenset(
+        entity_key
+        for entity_key in OPTIONAL_ROOM_ENTITY_KEYS
+        if entity_key not in room_entities
+        and not (callable(enabled_fn) and enabled_fn(room_key, entity_key) is True)
+    )
+
+
 def _build_unit_read_groups(
+    coordinator: MeltemDataUpdateCoordinator,
     room: RoomConfig,
+    room_entities: Mapping[str, str],
     state: RoomState,
     *,
     secret: SecretTarget,
     include_errors: bool,
 ) -> list[SystemHealthReadGroupPayload]:
+    disabled_entities = _disabled_optional_room_entities(coordinator, room.key, room_entities)
     health_by_group = dict(state.group_read_health)
     read_groups: list[SystemHealthReadGroupPayload] = []
-    for group_key, entity_keys in READ_GROUP_ENTITY_KEYS.items():
-        if not room.supports_any(entity_keys):
+    for group_key in READ_GROUP_ENTITY_KEYS:
+        if not read_group_active_for(room, group_key, disabled_entities=disabled_entities):
             continue
         health = health_by_group.get(group_key, EMPTY_READ_HEALTH)
         read_groups.append(
@@ -869,7 +890,9 @@ def _build_system_health_unit(
             requires_room_available=False,
         ),
         "read_groups": _build_unit_read_groups(
+            coordinator,
             room,
+            room_entities,
             state,
             secret=secret,
             include_errors=is_admin,

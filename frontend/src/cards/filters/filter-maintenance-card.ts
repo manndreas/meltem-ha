@@ -708,12 +708,7 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
     `;
   }
 
-  private _renderCheckStrip(
-    item: FilterMaintenanceItemPayload,
-    data: FilterMaintenancePayload,
-    lang: string,
-  ): TemplateResult {
-    const busy = this._ackBusyUnits.has(item.unit_key);
+  private _renderCheckBanner(data: FilterMaintenancePayload, lang: string): TemplateResult {
     const isCustom = _isCustomCheckThreshold(data.check_threshold_days);
     const labelText = isCustom
       ? this._t("filter_check_custom_badge", {
@@ -727,34 +722,17 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
       : this._t("filter_check_hint");
 
     return html`
-      <div class="fm-check-strip">
-        <div class="fm-check-strip-main">
-          <ha-icon
-            class="fm-check-strip-icon"
-            icon="mdi:information-outline"
-            aria-hidden="true"
-          ></ha-icon>
-          <span class="fm-check-strip-label">${labelText}</span>
-          <mv-tooltip
-            .text=${tipText}
-            .label=${this._t("filter_check_tooltip_aria")}
-          ></mv-tooltip>
-        </div>
-        ${
-          data.can_manage
-            ? html`
-                <button
-                  type="button"
-                  class="mv-btn-tonal fm-ack-btn"
-                  ?disabled=${busy}
-                  @click=${() => void this._handleAcknowledgeCheck(item, data)}
-                >
-                  <ha-icon icon="mdi:check" aria-hidden="true"></ha-icon>
-                  <span>${busy ? this._t("filter_check_ack_busy") : this._t("filter_check_ack_btn")}</span>
-                </button>
-              `
-            : nothing
-        }
+      <div class="fm-check-banner">
+        <ha-icon
+          class="fm-check-banner-icon"
+          icon="mdi:information-outline"
+          aria-hidden="true"
+        ></ha-icon>
+        <span class="fm-check-banner-label">${labelText}</span>
+        <mv-tooltip
+          .text=${tipText}
+          .label=${this._t("filter_check_tooltip_aria")}
+        ></mv-tooltip>
       </div>
     `;
   }
@@ -783,10 +761,11 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
 
     const isOptimisticallyAcked = this._optimisticAckUnits.has(item.unit_key);
     const isAcknowledged = item.check_acknowledged === true || isOptimisticallyAcked;
-    const showCheckStrip =
+    const showCheckAction =
       item.check_recommended === true && !isOptimisticallyAcked && urgency !== "due";
-    const showCheckedBadge = isAcknowledged && !showCheckStrip && urgency !== "due";
+    const showCheckedBadge = isAcknowledged && !showCheckAction && urgency !== "due";
     const showHeatingTip = item.heating_season_hint === true && urgency !== "due";
+    const ackBusy = this._ackBusyUnits.has(item.unit_key);
 
     const textMetaNodes: TemplateResult[] = [];
     if (profileLabel) {
@@ -822,7 +801,11 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
     const showHistoryToggle = item.history.length >= 2;
     const isHistoryOpen = showHistoryToggle && this._openHistoryUnits.has(item.unit_key);
     const historyPanelId = `fm-${this._instanceId}-hist-${safeDomId(item.unit_key)}`;
-    const hasMetaRow = textMetaNodes.length > 0 || showCheckedBadge || showHistoryToggle;
+    const hasMetaActions = showCheckAction || showCheckedBadge || showHistoryToggle;
+    const hasMetaRow = textMetaNodes.length > 0 || hasMetaActions;
+    const ackAriaLabel = unitLabel
+      ? this._t("filter_check_ack_aria", { unit: unitLabel })
+      : this._t("filter_check_ack_btn");
 
     const canNav = canNavigateRoom(item.navigation_path, this._config.room_navigation_enabled);
     const nameText = html`<span class="fm-filter-name-text">${item.name}</span>`;
@@ -883,7 +866,7 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
           ${this._renderRowStatusControl(urgency, status, targetEntity ?? null, unitLabel)}
         </div>
         <div
-          class="fm-bar-track"
+          class="fm-bar-track ${urgency === "due" ? "is-due" : ""}"
           role="progressbar"
           aria-valuemin="0"
           aria-valuemax="100"
@@ -897,39 +880,80 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
           hasMetaRow
             ? html`
                 <div class="fm-meta-row">
-                  <div class="fm-meta-items">
-                    ${textMetaNodes.map(
-                      (node, idx) =>
-                        html`${idx > 0 ? html`<span class="fm-meta-sep" aria-hidden="true">·</span>` : nothing}${node}`,
-                    )}
-                    ${
-                      showCheckedBadge
-                        ? html`
-                            <span class="mv-chip is-compact is-ok fm-checked-pill">
-                              <ha-icon icon="mdi:check" aria-hidden="true"></ha-icon>
-                              <span>${this._t("filter_check_acknowledged")}</span>
-                            </span>
-                          `
-                        : nothing
-                    }
-                  </div>
                   ${
-                    showHistoryToggle
+                    textMetaNodes.length > 0
                       ? html`
-                          <button
-                            type="button"
-                            class="fm-history-toggle"
-                            aria-expanded=${isHistoryOpen ? "true" : "false"}
-                            aria-controls=${historyPanelId}
-                            @click=${() => this._toggleHistory(item.unit_key)}
-                          >
-                            <span>${this._t("filter_history_toggle", { count: item.history.length })}</span>
-                            <ha-icon
-                              class=${isHistoryOpen ? "fm-history-chevron is-open" : "fm-history-chevron"}
-                              icon="mdi:chevron-down"
-                              aria-hidden="true"
-                            ></ha-icon>
-                          </button>
+                          <div class="fm-meta-items">
+                            ${textMetaNodes.map(
+                              (node, idx) =>
+                                html`${idx > 0 ? html`<span class="fm-meta-sep" aria-hidden="true">·</span>` : nothing}${node}`,
+                            )}
+                          </div>
+                        `
+                      : nothing
+                  }
+                  ${
+                    hasMetaActions
+                      ? html`
+                          <div class="fm-meta-actions">
+                            ${
+                              showCheckAction
+                                ? data.can_manage
+                                  ? html`
+                                      <button
+                                        type="button"
+                                        class="mv-btn-tonal fm-ack-btn"
+                                        ?disabled=${ackBusy}
+                                        aria-busy=${ackBusy ? "true" : nothing}
+                                        aria-label=${ackAriaLabel}
+                                        @click=${() => void this._handleAcknowledgeCheck(item, data)}
+                                      >
+                                        <ha-icon icon="mdi:check" aria-hidden="true"></ha-icon>
+                                        <span>${ackBusy ? this._t("filter_check_ack_busy") : this._t("filter_check_ack_btn")}</span>
+                                      </button>
+                                    `
+                                  : html`
+                                      <span class="mv-chip is-compact is-info fm-check-pill">
+                                        <ha-icon
+                                          icon="mdi:information-outline"
+                                          aria-hidden="true"
+                                        ></ha-icon>
+                                        <span>${this._t("filter_check_pill_short")}</span>
+                                      </span>
+                                    `
+                                : nothing
+                            }
+                            ${
+                              showCheckedBadge
+                                ? html`
+                                    <span class="mv-chip is-compact is-ok fm-checked-pill">
+                                      <ha-icon icon="mdi:check" aria-hidden="true"></ha-icon>
+                                      <span>${this._t("filter_check_acknowledged")}</span>
+                                    </span>
+                                  `
+                                : nothing
+                            }
+                            ${
+                              showHistoryToggle
+                                ? html`
+                                    <button
+                                      type="button"
+                                      class="fm-history-toggle"
+                                      aria-expanded=${isHistoryOpen ? "true" : "false"}
+                                      aria-controls=${historyPanelId}
+                                      @click=${() => this._toggleHistory(item.unit_key)}
+                                    >
+                                      <span>${this._t("filter_history_toggle", { count: item.history.length })}</span>
+                                      <ha-icon
+                                        class=${isHistoryOpen ? "fm-history-chevron is-open" : "fm-history-chevron"}
+                                        icon="mdi:chevron-down"
+                                        aria-hidden="true"
+                                      ></ha-icon>
+                                    </button>
+                                  `
+                                : nothing
+                            }
+                          </div>
                         `
                       : nothing
                   }
@@ -949,7 +973,6 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
               `
             : nothing
         }
-        ${showCheckStrip ? this._renderCheckStrip(item, data, lang) : nothing}
         ${renderLiveRegion({
           content: rowErrorContent,
           role: "alert",
@@ -1333,6 +1356,7 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
         <div class="mv-sr-only" role="status" aria-live="polite" aria-atomic="true">
           ${this._statusAnnouncement}
         </div>
+        ${summary.check > 0 ? this._renderCheckBanner(resolvedData, lang) : nothing}
         <div class="fm-filter-list" role="list">
           ${repeat(
             resolvedData.filters,
