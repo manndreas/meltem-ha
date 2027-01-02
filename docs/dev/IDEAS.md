@@ -15,7 +15,7 @@ and exploratory concepts.
 
 ## How to Use This Backlog
 
-- **IDs are permanent and monotonic** (`#1..#47`; *next free ID: `#48`*) so
+- **IDs are permanent and monotonic** (`#1..#55`; *next free ID: `#56`*) so
   cross-references in [TECHNICAL_DEBT.md](./TECHNICAL_DEBT.md),
   [HARDWARE_BACKLOG.md](./HARDWARE_BACKLOG.md), design plans, and git history
   stay valid. *(Items migrated from the retired `docs/dev/TODO.md` note their
@@ -48,7 +48,7 @@ and exploratory concepts.
 | **P3** | **#26** | Frontend / Cross-repo | Shared design tokens and primitives after the redesign (shared package or synced copies with a parity check) | `L` | `Medium` | meltem-ha M3 tokens/primitives shipped; decide before/during kraut-control `#53`; kraut-control `#62` |
 | **P3** | **#28** | Frontend / UX | "What's new" hint after updates (dismissible changelog highlights in the dashboard) | `S`–`M` | `Low` | cross-repo; kraut-control `#64` |
 | **P3** | **#29** | Docs | User documentation website (e.g. MkDocs Material on GitHub Pages, bilingual, search) built from `docs/` | `M` | `Low` | cross-repo; kraut-control `#65` |
-| **P3** | **#32** | Energy / Reports | Heating cost savings in € (recovered heat × heating price, heat pump COP, minus fan power from `#12`) plus a monthly/annual ventilation report | `S`–`M` | `Low` | builds on `heat_recovery_energy`; net savings need `#12` |
+| **P3** | **#32** | Energy / Reports | Heating cost savings in € (recovered heat × heating price, heat pump COP, minus fan power from `#12`) plus a monthly/annual ventilation report | `S`–`M` | `Low` | builds on `heat_recovery_energy` and `#48` (heating-active gating); net savings need `#12` |
 | **P3** | **#10** | Cross-vent | Cross-ventilation scenarios, guards, and recommendations (fireplace guard, timed scenes, entities, energy preview) | `M`–`L` | `Medium`–`High` | ex `TODO-23`; includes `#9` |
 | **P3** | **#39** | Protocol / Diagnostics | Remaining Airios `BRDG-02EM23` telemetry: `51xxx` register-status shadow words, per-peer RF stats (`40120..40131`), fault history (`40300..40307`), and accessory-intercept binding (`0x0014`) | `M` | `Low`–`Medium` | Gateway/unit identity & build dates (`40002..40020`), timezone/DST sync & NTP clock diagnostics (`41015..41022`), and read-only `Tag 33` shipped in [ADR-12](ADRS.md#adr-12-local-100-offline-commissioning-slave-1-transport-guardrails-eu-dst-winter-offset-sync-and-shadow-dom-native-dialogs) |
 | **P3** | **#42** | Climate / Base units | Optional read-only per-room external HA indoor climate sensors (temperature, humidity, CO₂) for base units without internal sensors | `S`–`M` | `Low` | builds on global `outdoor_temperature_entity`; read-only display/history only (zero Modbus writes, unlike `#3`) |
@@ -56,6 +56,13 @@ and exploratory concepts.
 | **P3** | **#46** | DIN 1946-6 / Presets | **Adopt DIN stages as device presets:** map `FL` / `RL` / `NL` / `IL` onto the keypad/app **Low / Medium / High / Intensive** airflows of every unit (one-shot, previewed, undoable apply from Settings) so the preset buttons deliver exactly the DIN volume flows | `M` | `Medium` | needs DIN living area configured; writes persistent keypad tags `13..15` + `11` on all units via existing `set_unit_settings` path; builds on the shipped DIN stage cards (temporary balanced writes) |
 | **P3** | **#45** | Climate / Outdoor | Optional **external outdoor humidity sensor** (next to the outdoor temperature entity): outdoor absolute humidity & dew point, true drying potential per room/house, summer-condensation and cross-ventilation guards, outdoor RH chip/curve | `S`–`M` | `Low` | builds on `outdoor_temperature_entity`; read-only, zero Modbus traffic; pairs with `#42` (indoor sensors) and feeds `#10` / `#11` / `#3` as a gating input |
 | **P3** | **#44** | Frontend / Controls | Key-4-style **Supply only** / **Extract only** (`Zuluftbetrieb` / `Abluftbetrieb`) next to Low / Medium / High in every Mode dropdown (room + house card), if the unit registers it as a real separate mode (app mode, wall-keypad LED) | `M` | `Medium` | blocked by `HW-17` live verification (`41120..41122` = `4 / 200+n/10`); keypad LEDs may stay dark (see `MELTEM.md`); frost + combustion-appliance guards; related `#10` |
+| **P3** | **#48** | Energy / Physics | **Heating-active / heating-season gating** for `heat_recovery_energy` and cost savings (optional `binary_sensor` / `climate` state or outdoor heating-limit threshold) so summer-night heat transfer does not inflate heating savings | `S` | `Low` | read-only, zero Modbus load; improves `thermal_energy.py` accuracy and feeds `#32` |
+| **P3** | **#49** | Climate / Outdoor | Optional read-only **outdoor air-quality & pollen context** (`PM2.5` / `PM10` / `AQI` / `O₃` / pollen from a nearby public station or local façade sensor): dashboard chip, cross-vent/purge warnings, optional particulate-load filter context | `S`–`M` | `Low` | read-only, zero Modbus load; pairs with `#45` (`weather.*`); must distinguish G4 vs. F7/carbon filters and fog false positives |
+| **P3** | **#50** | Automation / Blueprints | Additional **external-sensor automation blueprints**: outdoor smoke/PM pause (with fog + CO₂/RH safety override), TV/meeting quiet cap with pre/post-purge, AC-cooling HRV coordination, indirect bathroom shower trigger, and kitchen-hood / flue-temp coupling | `S`–`M` | `Low` | extends the 4 shipped blueprints in `blueprints/automation/meltem_ventilation/`; keeps household-specific active control out of core |
+| **P3** | **#52** | Climate / UX | **Room micro-trends (`↘ → ↗`) for humidity and CO₂**: in-memory short-window delta tracking in the coordinator surfaced as subtle directional trend arrows on Overview / Climate Matrix | `S`–`M` | `Low` | zero extra Modbus reads; requires `.mv-sr-only` labels and RTL-aware glyph handling |
+| **P3** | **#53** | Cross-vent / UX | **Cross-Ventilation Studio inline current→target flow & Swap direction placement**: show live-to-target airflow per room row and move `Swap direction` into the room list header | `S` | `Low` | faster spatial scanning; links `#10`, `#16` |
+| **P3** | **#54** | Settings / UX | **Drag-and-drop (`⋮⋮`) room reordering in Settings**: pointer drag handle for custom room order in Integration Settings while preserving `↑`/`↓` and keyboard WCAG 2.2 SC 2.5.7 parity | `S`–`M` | `Low` | complements existing up/down buttons in **Dashboard & room order** |
+| **P3** | **#55** | Settings / Opt-in | **Admin-only one-click activation of disabled 230 V external-input entities**: optional WebSocket helper in Unit Settings to enable the 3 disabled-by-default 230 V entities directly | `S` | `Medium` | strictly explicit admin click (never auto-enable); covered by `test_security_surface.py`; disclose extra Modbus polling cost |
 | **P4** | **#41** | Gateway / Diagnostics | Read-only gateway cloud-binding & credential inspection (`41030..41098` on slave `1`) | `S` | `Medium`–`High` | currently hard-blocked in `PolicyUnit` ([ADR-12](ADRS.md#adr-12-local-100-offline-commissioning-slave-1-transport-guardrails-eu-dst-winter-offset-sync-and-shadow-dom-native-dialogs)); evaluate opt-in admin-only read-only status or backup with strict zero-leak guardrails |
 | **P4** | **#1** | Diagnostics | Raw register diagnostics (`async_read_raw()`) | `S`–`M` | `Medium` | ex `TODO-5`; must exclude gateway `41030..41098` |
 | **P4** | **#2** | Discovery | Discover RTU-over-TCP bridges via mDNS (`_modbus._tcp`) | `S`–`M` | `Low`–`Medium` | ex `TODO-7`; verify HA mDNS reliability |
@@ -68,6 +75,7 @@ and exploratory concepts.
 | **P4** | **#24** | Architecture | Support more than one gateway (drop `single_config_entry`) | `L` | `High` | proposal 2026-12-28; only for large installations; touches config flow, services, frontend panel |
 | **P4** | **#31** | Acoustics | Estimated sound level per airflow from datasheet values, shown at the custom-value slider and usable as a cap for quiet scenes (`#10`) | `S` | `Low` | datasheet range 11.6–48 dB(A) in `reference/models.md`; estimate only |
 | **P4** | **#43** | Frontend / Controls | Estimated remaining duration for Intensive ventilation (`~X min`) derived from observed `False → True` transition + Tag 12 `intensive_duration` | `S` | `Low` | hardware exposes no countdown register (`41103..41105` is static `[3, 227, 0]`); estimate-only with restart/re-trigger caveats |
+| **P4** | **#51** | Safety / Health | **Radon-safe pressure guard & ventilation boost** (optional HA radon sensor in basement/ground floor: block negative-pressure / extract-heavy modes and raise balanced/slight-overpressure airflow on elevated Bq/m³) | `S`–`M` | `Low` | niche health feature for radon-prone regions; blueprint first, optional studio/dashboard guard |
 
 ---
 
@@ -408,6 +416,10 @@ and exploratory concepts.
   - Is an estimate per unit (and total) wanted as a normal sensor (Energy
     dashboard capable) or only as a diagnostic value?
   - Should sensor variants and unbalanced operation be modeled, or ignored?
+  - Optional complement to a datasheet model: linking a real per-unit smart-plug
+    power entity (`sensor.*_power`) would also give exact Energy-dashboard kWh,
+    distinguish real power loss from 868.3 MHz RF timeouts, and over time reveal
+    filter-clogging drift (rising watt draw at constant airflow).
 
 ### 14. Own schedules and CO2/RH automations in the integration (independent of the app)
 
@@ -670,7 +682,8 @@ and exploratory concepts.
     fan power), so show assumptions and avoid false precision; currency and
     price handling; net savings depend on `#12`.
 - **Open questions:** Price entity or fixed value? Report as card, notification,
-  or both?
+  or both? Pair with `#48` so heating cost savings only accumulate while the
+  heating system is active.
 
 ### 35. Smoke detector coupling (all units off on alarm)
 
@@ -977,7 +990,12 @@ and exploratory concepts.
     diagnostics like the other external sensors.
 - **Open questions:**
   - Accept `weather.*` entities (single pick for temperature + humidity) in
-    addition to plain sensors? Likely yes: most users already have one.
+    addition to plain sensors? Likely yes: most users already have one. Picking
+    a `weather.*` entity also opens a natural path for later read-only hints
+    using **weather forecasts** (proactive night pre-cooling ahead of a hot
+    forecast day) and **wind speed / gust / storm hints** (wind pressure on
+    decentralized wall units and wind-aligned cross-ventilation) without adding
+    more entity pickers.
   - Which thresholds/margins for "dries" vs. "adds moisture" (e.g. `≥ 1 g/m³`
     hysteresis) to avoid flapping hints?
 - **Related:** `#42` (indoor room sensors, needed for base-unit drying
@@ -1067,3 +1085,205 @@ and exploratory concepts.
   picked up.
 - **Related:** `#46` (DIN stages as presets), Settings workspace pages, Device
   overview *Copy settings*.
+
+### 48. Heating-active / heating-season gating for heat-recovery energy and savings
+
+- **Priority:** `P3` · **Effort:** `S` · **Risk:** `Low` · **Status:** open (added 2027-01-02)
+- **Problem:**
+  - Today `heat_recovery_power` in `environment.py` (and therefore the
+    `heat_recovery_energy` kWh integrators in `thermal_energy.py`) counts
+    sensible recovered heat whenever `extract_air_temperature >
+    outdoor_air_temperature` and both fans run — including cool summer evenings
+    or transitional days when the building's heating system is off (and heat
+    retention may actually be undesirable).
+  - That inflates cumulative recovered-heat totals and would skew the heating
+    cost savings planned in `#32`.
+- **Idea:**
+  - Add an optional **heating-active** input under **Settings → Building
+    physics**: either a HA `binary_sensor` / `climate` entity (`hvac_action ==
+    "heating"` or heating-mode active), or a simple outdoor heating-limit
+    threshold (e.g. rolling 24 h mean outdoor temperature below a configurable
+    limit such as `15 °C`, default off/always-on for backwards compatibility).
+  - Either gate `heat_recovery_energy` accumulation when heating is inactive or
+    surface a separate "effective heating-season recovery" metric so raw
+    thermodynamic heat transfer remains visible while energy/cost savings stay
+    honest.
+- **Design notes:**
+  - 100 % read-only with zero Modbus traffic; redact any configured entity ID
+    in `diagnostics.py` and handle unavailable states safely.
+  - Decide whether gating applies to existing `heat_recovery_energy` sensors
+    (opt-in only when configured, zero breaking change by default) or as an
+    additional derived figure in `#32`.
+- **Related:** `#32` (heating cost savings in €), `#45` (outdoor weather
+  source), `environment.py` / `thermal_energy.py`.
+
+### 49. Optional read-only outdoor air-quality & pollen context
+
+- **Priority:** `P3` · **Effort:** `S`–`M` · **Risk:** `Low` · **Status:** open (added 2027-01-02)
+- **Idea:**
+  - Allow optional read-only external HA sensors for outdoor air quality —
+    e.g. `PM2.5`, `PM10`, `AQI`, `O₃`, outdoor `VOC`, or pollen count — sourced
+    either from a **nearby public air-quality/weather station** (e.g. UBA,
+    WAQI, Sensor.Community, DWD pollen, which in some locations sits just a few
+    hundred meters away) or from a **local façade sensor** (e.g. ESPHome
+    `SEN55`/`SPS30`, AirGradient Outdoor, PurpleAir).
+- **What it unlocks (read-only, zero Modbus traffic):**
+  1. **Outdoor status chip & history overlay:** show outdoor PM2.5 / AQI /
+     pollen alongside outdoor temperature (`#45` humidity) so users can see
+     when outside air is degraded (winter PM inversions, summer afternoon ozone,
+     nearby wood smoke, construction dust).
+  2. **Cross-ventilation & purge hints:** surface a non-intrusive warning in the
+     Cross-ventilation Studio and house recommendations (`#10`) when outdoor
+     particulate or ozone load is elevated ("Outdoor air quality is poor —
+     consider deferring intensive/cross-ventilation").
+  3. **Filter-load context (exploratory):** roughly integrate `supply_airflow ×
+     outdoor PM10/PM2.5` as an orientation-only particulate-load indicator
+     alongside the fixed day-based filter timer so users can see why a filter
+     may darken faster after a dusty season.
+- **Important physics & UX caveats:**
+  - **Filter class matters:** `M-WRG` units can run standard **G4** coarse
+    filters, **F7** fine-dust/pollen filters, or **activated-carbon** filters.
+    With **F7** filters, closed windows + filtered ventilation *protects*
+    allergy sufferers from pollen — so high pollen must never emit a blanket
+    "turn ventilation off" warning (unlike G4 or gases/ozone/smoke odors).
+  - **Optical PM sensor fog false positives:** low-cost optical particle
+    sensors (`SDS011`, `SPS30`, etc.) heavily over-read during fog or outdoor
+    `RH > 80–85 %`; combine with outdoor RH (`#45`) or flag uncertain readings
+    in hints/blueprints.
+  - **Distance & latency:** regional APIs (5–30 km away, hourly averages) miss
+    short local events (neighbor's wood stove, BBQ), whereas stations within a
+    few hundred meters or façade sensors react much better; document the
+    difference clearly.
+  - Keep active pause/throttling actions out of the core integration and ship
+    them as an explicit blueprint (`#50`) with bounded duration and indoor
+    CO₂/RH safety overrides.
+- **Related:** `#45` (outdoor humidity / `weather.*`), `#50` (outdoor
+  smoke/PM pause blueprint), `#10` (cross-ventilation recommendations),
+  `filter_maintenance.py`.
+
+### 50. Additional external-sensor automation blueprints
+
+- **Priority:** `P3` · **Effort:** `S`–`M` · **Risk:** `Low` · **Status:** open (added 2027-01-02)
+- **Idea:**
+  - Expand `blueprints/automation/meltem_ventilation/` (currently 4 shipped
+    blueprints) with focused, bus-safe blueprints that connect common Home
+    Assistant household sensors to `meltem_ventilation` services without adding
+    autonomous write loops or household-specific rules to the core integration:
+    1. **Outdoor smoke / PM2.5 pause:** temporarily drop selected units to
+       `Off` or `Low` for a bounded window (e.g. 30–60 min) on an outdoor
+       PM2.5/VOC spike (local façade sensor or nearby station), with an
+       optional outdoor-RH fog guard (`< 85 %`) and indoor CO₂/humidity safety
+       override so air quality cannot degrade unchecked.
+    2. **Quiet mode (TV / Home-Office meeting / sleep):** cap a room unit to a
+       quiet airflow (e.g. `≤ 20–25 m³/h`) while a `media_player`, meeting
+       binary sensor, or sleep mode is active, with optional pre-purge or
+       post-ventilation recovery once it ends.
+    3. **Air-conditioning coordination:** while a `climate.*` entity is
+       actively cooling, keep participating units in balanced HRV operation at
+       minimum hygienic airflow (letting the heat exchanger pre-cool warm
+       outdoor air) and prevent energy-wasting cross-ventilation.
+    4. **Indirect bathroom shower boost (base units):** trigger `intensive` or
+       higher airflow on plain units without an internal humidity sensor using
+       hot-water flow / pipe temperature or bathroom light duration (`> N min`).
+    5. **Kitchen exhaust hood & wood-stove flue coupling:** detect an active
+       exhaust hood via a smart-plug power sensor (optional temporary supply
+       assist when no combustion appliance is present) or an active wood stove
+       via a flue-pipe temperature sensor (force balanced operation / block
+       unbalanced extract), always with a prominent disclaimer that HA
+       automations never replace a certified differential-pressure safety
+       switch.
+- **Assessment:**
+  - High everyday utility with minimal maintenance risk; blueprints stay
+    transparent in Home Assistant automation traces, respect user-chosen
+    thresholds and filter classes, and are already schema- and
+    runtime-validated by `tests/components/meltem_ventilation/test_blueprints.py`.
+- **Related:** `#3` (demand control), `#10` (fireplace guard & quiet scenes),
+  `#11` (summer cooling), `#31` (acoustics), `#49` (outdoor air quality).
+
+### 51. Radon-safe pressure guard & ventilation boost
+
+- **Priority:** `P4` · **Effort:** `S`–`M` · **Risk:** `Low` · **Status:** open (added 2027-01-02)
+- **Idea:**
+  - For homes in radon-prone areas using a Home Assistant radon sensor (e.g.
+    Airthings, EcoQube) in the basement or ground floor:
+    1. **No negative pressure:** prevent or warn against extract-heavy /
+       unbalanced operation in affected floors/zones because indoor
+       underpressure draws radon soil gas into the building.
+    2. **Radon-triggered boost:** raise balanced (or slight positive-pressure)
+       airflow when radon exceeds a configurable `Bq/m³` threshold (e.g.
+       `> 100 Bq/m³`, aligned with WHO/BfS reference levels), with hysteresis
+       and coarse write pacing to stay gentle on the 868.3 MHz bus.
+- **Approach:**
+  - Start as an opt-in automation blueprint (part of or alongside `#50`) using
+    existing `set_airflow` controls; optionally add a negative-pressure warning
+    in the Cross-ventilation Studio (`#10`) if a radon guard is enabled.
+- **Assessment:**
+  - Clear, physically grounded health benefit for affected households, though
+    relevant only to a narrow subset of installations (`P4`).
+- **Related:** `#9` (floor awareness), `#10` (cross-ventilation pressure
+  guards), `#50` (external-sensor blueprints).
+
+### 52. Room micro-trends (`↘ → ↗`) for humidity and CO₂
+
+- **Priority:** `P3` · **Effort:** `S`–`M` · **Risk:** `Low` · **Status:** open (added 2027-01-02)
+- **Idea:**
+  - Track a lightweight in-memory short-window delta (zero extra Modbus reads)
+    for per-room humidity and CO₂ inside the coordinator and surface subtle
+    directional trend arrows (`↘`, `→`, `↗`) on Overview room cards and in
+    `meltem-climate-matrix-card` so users can immediately tell whether room air
+    quality is improving or worsening without opening a history chart.
+- **Design notes & guardrails:**
+  - Keep trend computation purely in-memory with a deadband/hysteresis window
+    so sensor noise does not flicker arrows.
+  - Pair every directional arrow with a localized `.mv-sr-only` label
+    ("rising", "steady", "falling") and RTL-aware glyph handling so direction
+    semantics remain clear across screen readers and RTL locales.
+- **Related:** `meltem-room-card`, `meltem-climate-matrix-card`,
+  `coordinator/` in-memory state.
+
+### 53. Cross-Ventilation Studio inline current→target flow & Swap direction placement
+
+- **Priority:** `P3` · **Effort:** `S` · **Risk:** `Low` · **Status:** open (added 2027-01-02)
+- **Idea:**
+  - Show live-to-target airflow (`current → target m³/h`) inline on each room
+    row inside `meltem-cross-ventilation-card` and move the **Swap direction**
+    action directly into the room list header so users can scan role
+    assignments and flip supply/extract groups in one place.
+- **Assessment:**
+  - Compact layout improvement that reduces eye travel between the room list
+    and the footer/preview controls while keeping the preview and imbalance
+    guards intact.
+- **Related:** `#10` (cross-ventilation scenarios & guards), `#16`
+  (cross-ventilation favorites).
+
+### 54. Drag-and-drop (`⋮⋮`) room reordering in Settings
+
+- **Priority:** `P3` · **Effort:** `S`–`M` · **Risk:** `Low` · **Status:** open (added 2027-01-02)
+- **Idea:**
+  - Add a pointer drag handle (`⋮⋮`) to custom room rows in
+    `meltem-integration-settings-card` (**Dashboard & room order**) so users
+    with many rooms can drag rooms directly into their preferred order.
+- **Accessibility guardrail:**
+  - Keep the existing `↑` / `↓` buttons and full keyboard reordering intact to
+    preserve strict WCAG 2.2 SC 2.5.7 (Dragging Movements) single-pointer
+    parity, with clear focus management and live-region announcements after
+    each move.
+- **Related:** `meltem-integration-settings-card`, `UI_STYLE_GUIDE.md`.
+
+### 55. Admin-only one-click activation of disabled 230 V external-input entities
+
+- **Priority:** `P3` · **Effort:** `S` · **Risk:** `Medium` · **Status:** open (added 2027-01-02)
+- **Idea:**
+  - Add an optional admin-only WebSocket helper invoked from the **External
+    230 V input** page in `meltem-unit-settings-card` so administrators can
+    enable the 3 disabled-by-default 230 V external-input entities directly in
+    one click instead of leaving the Settings workspace for the Home Assistant
+    device page.
+- **Security & bus-load guardrails:**
+  - Must require an explicit admin click (never auto-enable entities on page
+    open or setup), fail closed for non-admin users (`is_admin is True`), and
+    be covered by `tests/components/meltem_ventilation/test_security_surface.py`.
+  - Clearly disclose the additional Modbus polling cost next to the action
+    before the administrator enables the entities.
+- **Related:** [ADR-13](ADRS.md#adr-13-streamlined-default-entity-set-with-coordinator-backed-dashboard-and-opt-in-automation-entities),
+  `meltem-unit-settings-card`, `ws_api.py`.

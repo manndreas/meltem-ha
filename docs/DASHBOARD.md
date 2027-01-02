@@ -17,7 +17,7 @@ The dashboard adapts automatically to your configured units and profiles:
 | Tab / Subview | Path | Shown when | Highlights |
 | --- | --- | --- | --- |
 | **Overview** *(DE: **Übersicht**)* | `overview` *(icon `mdi:home-outline`)* | Always | For `>= 2` units: whole-house balance, quick-preset, and **Auto** sensor-control cockpit (`meltem-house-control-card`, with a **Cross-ventilation ▾** menu and active banner to saved favorites or the Studio) + responsive grid of directly operable `meltem-room-card` cards (2-column grid for 2 or 4 units so 4 rooms form a balanced 2×2 layout, 3-column grid for 3 or `>= 5` units; `compact` with calm `overview` KPIs, or `tile` layout automatically at `>= 7` units). For `1` unit: renders the balanced 2-column room cockpit directly on Overview with no extra subview click. For `0` units (Day-1 empty gateway): mounts `meltem-house-control-card` cleanly with an empty-gateway onboarding state linking to **System** to pair your first unit. |
-| **Climate** *(or **History**; DE: **Klima** / **Verlauf**)* | `climate` | `>= 2` units | Full-width whole-house climate & temperature history chart (`meltem-climate-chart-card`, defaulting to `scope: house` whenever at least one climate unit is present), automatic compact room-comparison matrix (`meltem-climate-matrix-card`) from `>= 2` climate units, and 4-airstream HRV schematics (`meltem-heat-recovery-card`) in a 2- or 3-column grid for up to `3` climate units (omitted at `>= 4` climate units where the matrix already provides 1-tap drill-down to each room's HRV view). On plain-unit-only setups (`>= 2` units without humidity sensors), adapts to a **History** tab showing whole-house and per-unit airflow trends. |
+| **Climate** *(or **History**; DE: **Klima** / **Verlauf**)* | `climate` | `>= 2` units | Live room-comparison overview (`meltem-climate-matrix-card`, from `>= 2` climate units) and 4-airstream HRV schematics (`meltem-heat-recovery-card`, in a 2- or 3-column grid for up to `3` climate units, omitted at `>= 4` climate units where the matrix already provides 1-tap drill-down to each room's HRV view) appear above the full-width whole-house climate & temperature history chart (`meltem-climate-chart-card`, defaulting to `scope: house` whenever at least one climate unit is present) so current room conditions are visible immediately without scrolling. On plain-unit-only setups (`>= 2` units without humidity sensors), adapts to a **History** tab showing whole-house and per-unit airflow trends. |
 | **System** *(DE: **Wartung**)* | `maintenance` | Always | 2-column desktop layout pairing urgency-sorted filter countdown & opt-in operating hours (`meltem-filter-maintenance-card`) alongside gateway Modbus link telemetry, urgency-sorted auto-expanded per-unit read-group & write health, admin unit self-test, opt-in cumulative counters, and diagnostic quick links (`meltem-system-health-card`), with the 24 h native HA system `logbook` (about 8 entries tall, scrolling) full-width underneath so Filters and System Health always stay ahead of the logbook on mobile. |
 | **Settings** *(DE: **Einstellungen**)* | `settings` *(icon `mdi:cog-outline`; legacy `device-config` alias preserved)* | Always | Full-width split-pane Settings workspace (`meltem-integration-settings-card`, `layout: "workspace"`) combining **Integration & dashboard** options (unified room sorting & sidebar toggle, DIN 1946-6 building physics & external outdoor sensor, filter maintenance reminders, admin **Gateway management & unit pairing**, and Modbus request rate) with **Devices & schedules**: a house-wide **Device overview** table (`meltem-device-config-hub-card`) plus an auto-collapsing per-room tree opening each device category (**Keypad & intensive**, **App programs**, **Cross-ventilation**, **Standby & LEDs**, **Sensor curves**, **External 230 V input**, and **Weekly schedule**) as an accordion-free page. |
 | **Cross-ventilation** *(subview)* | `cross-ventilation` *(`back_path: overview`)* | `>= 2` units *(via House card)* | Interactive Supply / Unchanged / Extract studio (`meltem-cross-ventilation-card`) with smart 1-click draft suggestions and saved browser favorites, paired beside a multi-room climate comparison chart (`meltem-climate-chart-card` with `default_house_temp_mode: "rooms"` on climate setups, or `scope: "house"` airflow on plain-unit setups). |
@@ -154,15 +154,16 @@ dialogs on standalone dashboards, or jumping to room subviews when
 `room_navigation_enabled: true`), and an optional **DIN 1946-6 ventilation concept** trigger
 (shown only when configured under **Meltem → Settings → DIN 1946-6 & building physics** or
 **Configure → Building physics & ventilation concept**, opening a modal dialog
-displaying the reached ventilation level badge, a 4-segment stage progress bar
-`FL | RL | NL | IL`, interactive 4-stage `FL` / `RL` / `NL` / `IL` cards
-highlighting all fulfilled levels with concise inline descriptions and
-one-click balanced target application, optional automatic whole-house air
-change rate `h⁻¹` when all room volumes are configured, per-room air change
-rate chips with directional band indicators in `h⁻¹`, a sustained
-under-ventilation hint when airflow stays below moisture protection, and an
-orientation-only disclaimer), and aggregate pending/write-issue confirmation
-badges.
+displaying the reached ventilation level (or a calm **Ventilation off** status
+when ventilation is intentionally switched off), whole-number DIN airflow
+targets across a 4-segment stage progress bar `FL | RL | NL | IL`, interactive
+4-stage `FL` / `RL` / `NL` / `IL` cards highlighting all fulfilled levels with
+concise inline descriptions and one-click balanced target application, optional
+automatic whole-house air change rate `h⁻¹` when all room volumes are
+configured (with a brief room-volume explanation), per-room air change rate
+indicators in `h⁻¹`, a sustained under-ventilation warning once airflow stays
+below moisture protection for 6 hours, and an orientation-only disclaimer), and
+aggregate pending/write-issue confirmation badges.
 
 The **All units** action row consolidates whole-house controls into 5 actions:
 
@@ -237,12 +238,13 @@ and **Extract → Exhaust**) with flow-proportional animation (respecting
 reduced-motion preferences and showing stopped or one-sided flow accurately), a
 central HRV efficiency badge with direct `calculation_status` tooltip and
 standby/`ΔT < 2 °C` cues, clickable `ΔT` temperature gain/cooling with indoor
-comfort delta (`vs. room`), human-readable dehumidification potential (`g/m³`
-drier/moister), optional room-detail and climate-chart shortcuts on the built-in
-sidebar dashboard, and strictly opt-in recovered heat / heat loss power (`W`)
-and energy (`kWh`) KPIs. Automatically shown in room detail subviews (or
-directly on Overview for single-unit setups) and in the **Climate** tab for up
-to `3` climate-capable (`-F`, `-FC`, `O/VOC-AUL`) units.
+comfort delta (`vs. room`), calm human-readable dehumidification status
+(`g/m³` drier/moister), optional room-detail and climate-chart shortcuts on the
+built-in sidebar dashboard, and strictly opt-in recovered heat / heat loss power
+(`W`) and energy (`kWh`) KPIs. Automatically shown in room detail subviews (or
+directly on Overview for single-unit setups) and above the 24-hour history chart
+on the **Climate** tab for up to `3` climate-capable (`-F`, `-FC`, `O/VOC-AUL`)
+units.
 
 ```yaml
 type: custom:meltem-heat-recovery-card
@@ -325,17 +327,18 @@ show_header: true
 
 Compact, streamlined live room-by-room comparison table showing one row per
 configured unit: room name, active mode badge (hiding routine `Manual` labels
-so active modes and alerts stand out), native `m³/h` airflow, indoor
-temperature (`°C`), relative humidity (`%`, with inline touch- and
-keyboard-visible extract-air dew point `DP` / `TP` and consistent humidity /
-**Mold risk** / **Schimmelrisiko** highlighting using non-color warning icons
-and screen-reader labels), CO₂/VOC (`ppm`), HRV efficiency (`%`), and
-dehumidification status icon, with one-tap drill-down to each room subview
-(when `room_navigation_enabled: true`) or `more-info` fallback on standalone
-dashboards. Automatically inserted into the **Climate** tab whenever `2` or
-more climate-capable units are configured (omitting the redundant per-room HRV
-card wall at `>= 4` climate units), and available standalone in the Card Picker
-for wall tablets.
+so active modes and alerts stand out), native `m³/h` airflow (with clean
+split-airflow formatting when supply and extract differ), indoor temperature
+(`°C`), relative humidity (`%`, with inline touch- and keyboard-visible
+extract-air dew point `DP` / `TP` and consistent humidity / **Mold risk** /
+**Schimmelrisiko** highlighting using non-color warning icons and screen-reader
+labels), `CO₂`/VOC (`ppm`), HRV efficiency (`%`), and dehumidification status
+icon, with one-tap drill-down to each room subview (when
+`room_navigation_enabled: true`) or `more-info` fallback on standalone
+dashboards. Automatically placed at the top of the **Climate** tab above the
+24-hour history chart whenever `2` or more climate-capable units are configured
+(omitting the redundant per-room HRV card wall at `>= 4` climate units), and
+available standalone in the Card Picker for wall tablets.
 
 ```yaml
 type: custom:meltem-climate-matrix-card
@@ -355,16 +358,20 @@ standalone in the Card Picker (`layout: "compact"`):
   - **Integration & dashboard:** live editors for **Dashboard & room order**
     (sidebar toggle + unified **Floor & Name**, **Alphabetical**, **Modbus
     ID**, or **Custom** ordering with up/down reordering), **DIN 1946-6 &
-    building physics** (living area, insulation level, specialist planner
-    overrides, external outdoor temperature sensor, and per-room volumes /
-    cold-surface sensors), **Filter maintenance** (half-year / custom reminder
-    threshold and pre-heating-season hint), and **Advanced & gateway**
+    building physics** (living area, insulation level, live preview of
+    calculated DIN 1946-6 target airflows and total room volume, specialist
+    planner overrides, external outdoor temperature sensor, and per-room
+    volumes — showing the optional cold-surface sensor column only when at
+    least one room has a humidity sensor), **Filter maintenance** (half-year /
+    custom reminder threshold with clearer interval guidance and
+    pre-heating-season hint), and **Advanced & gateway**
     (admin-only **Gateway management & unit pairing** with hardware/clock status
     summary, free gateway slots, **Pair unit** / **Pair first unit** launching
     the 4-step Pairing Wizard, **Sync timezone**, confirmed non-destructive
     **Reboot gateway…**, and a collapsible **Paired ventilation units** list
     with confirmed **Unbind…** buttons — alongside live Modbus request-rate
-    throttling and Home Assistant gateway/integration links). On an empty
+    throttling with clearer pacing guidance and Home Assistant
+    gateway/integration links). On an empty
     gateway (`0` paired units), the workspace automatically opens to **Advanced
     & gateway** so **Pair first unit** is immediately visible.
   - **Devices & schedules:** links to the house-wide **Device overview**
@@ -410,31 +417,35 @@ all** toggle:
 
 1. **Keypad & Intensive:** ordered by physical unit keys — Keys 1–3 (`Low` /
    `Medium` / `High`), `M-WRG-II` Key 4 directional supply/extract airflows,
-   Key 5 intensive airflow and duration (with quick-duration buttons), and the
-   **Unit keypad** lock toggle (`keypad_enabled`, all profiles).
+   Key 5 intensive airflow and duration (with clearly unit-labeled
+   quick-duration buttons), and the **Unit keypad** lock toggle
+   (`keypad_enabled`, all profiles).
 2. **App Programs:** **Interval**, **Temperature** (humidity profiles only,
    with a `0–50 °C` temperature-window bar and `0.5 °C` step controls), and
    **Summer-Night** parameters, each with a direct **Start** button.
 3. **Cross-ventilation Defaults:** Hardware supply-only and extract-only
    directional airflow targets.
 4. **Standby, Acoustics & LEDs** *(titled **Standby & acoustics** on
-   `M-WRG-S`)*: Standby pause/sample timers, sample airflow, **Close flaps in
-   standby** and **Filter buzzer** switches, and on `M-WRG-II` units **Mode LED
-   on-time** and **Status LED on-time** (`0..180 s` with `0 / 10 / 30 / 180 s`
-   quick-select buttons).
+   `M-WRG-S`)*: Standby pause/sample timers (with a brief explanation of how
+   standby sampling works), sample airflow, **Close flaps in standby** and
+   **Filter buzzer** switches, and on `M-WRG-II` units **Mode LED on-time** and
+   **Status LED on-time** (`0..180 s` with `0 / 10 / 30 / 180 s` quick-select
+   buttons).
 5. **Humidity / CO₂ Curves & 2-Sensor VOC** (`-F`, `-FC`, `O/VOC-AUL`): visual
    control curves with live measured value markers plus `O/VOC-AUL` 2-sensor
    VOC threshold, minimum supply airflow, and delay controls.
 6. **230 V External Input** (strictly opt-in once enabled on the unit device
-   page): level slider and switch-on / run-on delay controls (or an opt-in
-   explanation with **Open device page** link when opened as a workspace
-   subpage while disabled).
+   page): level slider with live airflow preview, switch-on and run-on delay
+   controls with a trigger-to-run-on timing summary (or an opt-in explanation
+   with **Open device page** link when opened as a workspace subpage while
+   disabled).
 
 Validates only changed fields, saves all edits together in native device units
-(even when Home Assistant is configured for imperial `°F`/`CFM` units),
-supports admin **Refresh** and sequential per-target room-to-room **Copy**
-(contextual desktop popout with live progress and **Cancel**), and optionally
-synchronizes with a sibling `meltem-device-config-hub-card`
+(even when Home Assistant is configured for imperial `°F`/`CFM` units) with
+calm inline save confirmation next to each value readout without shifting the
+layout, supports admin **Refresh** and sequential per-target room-to-room
+**Copy** (contextual desktop popout with live progress and **Cancel**), and
+optionally synchronizes with a sibling `meltem-device-config-hub-card`
 (`sync_selected_unit: true`) with unsaved-changes protection.
 
 ```yaml
@@ -455,16 +466,18 @@ workspace (per-room **Weekly schedule** subpage) and on every room detail
 subview (all profiles):
 
 - **24 h weekly timeline (`Mon–Sun`):** Pre-selects today (using Home
-  Assistant's server timezone), shows overnight carry-over context from the
-  previous day, and supports full keyboard navigation and screen-reader window
-  summaries.
+  Assistant's server timezone), displays a current-time marker on today's
+  timeline, shows overnight carry-over context from the previous day (including
+  the carry-over pattern in the legend), makes a turned-off schedule clearly
+  distinguishable with an inline status note, and supports full keyboard
+  navigation and screen-reader window summaries.
 - **Direct switchpoint editing (admin-only) & household toggle:** Household
   users can toggle the unit's weekly schedule (`switch.<unit>_weekly_schedule`);
   administrators can add, edit (contextual desktop popout with multi-day add or
   single-slot edit, airflow sliders, and concurrency timestamp verification),
-  delete, clear all (contextual confirmation popout), refresh, or copy the
-  schedule to other profile-compatible rooms sequentially with progress and
-  **Cancel**.
+  delete, clear all (separated from **Refresh** with a contextual confirmation
+  popout), refresh, or copy the schedule to other profile-compatible rooms
+  sequentially with progress and **Cancel**.
 - **Synchronized room selection:** Supports `sync_selected_unit: true` with
   unsaved-changes protection when paired beside
   `meltem-device-config-hub-card`.
@@ -508,11 +521,12 @@ admin clutter:
 
 - **Urgency-sorted countdowns & reminders:** clean empty state when `0` units
   are paired, header urgency summary (*All OK* / *check recommended* / *due
-  soon* / *due*), filter wear bars (`0 %` fresh → `100 %` due, `≤ 30 d`
-  warning, healthy) with 2-line healthy readouts (days left + estimated due
-  date), subtle DIN 1946-6 half-year check reminders (default `≤ 182` days
-  remaining, or custom `30–330` days under **Configure** → **Filter maintenance
-  & reminders**) with an admin **Mark checked** button
+  soon* / *due*), remaining filter-life progress bars (`100 %` fresh down to
+  `0 %` when due, with a warning at `≤ 30 d` remaining) and 2-line healthy
+  readouts (days left + estimated due date), a single consolidated DIN 1946-6
+  half-year inspection banner (default `≤ 182` days remaining, or custom
+  `30–330` days under **Configure** → **Filter maintenance & reminders**) with
+  compact per-room admin **Mark checked** buttons
   (`meltem_ventilation.acknowledge_filter_check`), optional autumn
   pre-heating-season tips (September–October when replacement falls into
   November–March), automatic hiding of uniform profile badges when all units
@@ -564,7 +578,8 @@ troubleshooting:
   matrix (unhealthy units with faults, offline state, stale groups, or write
   issues auto-expand on load) showing unit error, optional fault flags, and
   dedicated **Write issue** badges, interactive `more-info` telemetry readouts,
-  every supported read group, consecutive failure counts, recent write
+  every active read group (disabled optional sensors are omitted rather than
+  shown as permanently waiting), consecutive failure counts, recent write
   confirmation outcomes (`confirmed`, `pending`, `mismatch`, `unconfirmed`,
   `unverifiable`, `failed`, `superseded`), redacted error details, optional RF
   signal/age telemetry, and links to the room subview (or `more-info` fallback
@@ -759,7 +774,7 @@ Full size: [Light](./images/screenshots/dashboard-climate-light.webp) · [Dark](
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="./images/screenshots/dashboard-climate-dark.webp">
   <source media="(prefers-color-scheme: light)" srcset="./images/screenshots/dashboard-climate-light.webp">
-  <img alt="Meltem Climate tab showing 24-hour multi-room temperature comparison chart and heat exchanger schematics" src="./images/screenshots/dashboard-climate-dark.webp">
+  <img alt="Meltem Climate tab showing the live room climate overview and heat exchanger schematics above the 24-hour multi-room temperature comparison chart" src="./images/screenshots/dashboard-climate-dark.webp">
 </picture>
 
 ### System (`meltem-filter-maintenance-card` & `meltem-system-health-card`)
