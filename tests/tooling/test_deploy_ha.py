@@ -301,7 +301,8 @@ def test_github_release_fetch_redirects_and_zip_guards(tmp_path: Path) -> None:
 
     def fake_fetch(req: urllib.request.Request, _timeout: float) -> bytes:
         seen_reqs.append(req)
-        return meta if "api.github.com" in req.full_url else rel_zip
+        host = urllib.parse.urlsplit(req.full_url).hostname
+        return meta if host == "api.github.com" else rel_zip
 
     label, version, src_dir, bp_dir = deploy_ha._prepare_release_source(
         "latest",
