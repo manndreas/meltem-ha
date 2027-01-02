@@ -73,6 +73,9 @@ class CardI18nSection(NamedTuple):
 
 CARD_I18N_SECTIONS: Final[tuple[CardI18nSection, ...]] = (
     CardI18nSection("common_ui", "common", "COMMON_UI_I18N", "CommonUiI18nKey"),
+    CardI18nSection("errors_ui", "errors", "ERRORS_UI_I18N", "ErrorsUiI18nKey"),
+    CardI18nSection("strategy_ui", "strategy", "STRATEGY_UI_I18N", "StrategyUiI18nKey"),
+    CardI18nSection("card_meta", "card_meta", "CARD_META_I18N", "CardMetaI18nKey"),
     CardI18nSection("room_card", "room", "ROOM_CARD_I18N", "RoomCardI18nKey"),
     CardI18nSection("house_card", "house", "HOUSE_CARD_I18N", "HouseCardI18nKey"),
     CardI18nSection(

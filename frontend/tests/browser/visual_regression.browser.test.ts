@@ -8,12 +8,15 @@ import type { MeltemDeviceConfigHubCard } from "../../src/cards/device_config_hu
 import type { MeltemFilterMaintenanceCard } from "../../src/cards/filters/filter-maintenance-card.ts";
 import type { MeltemHouseControlCard } from "../../src/cards/house/house-card.ts";
 import type { MeltemHeatRecoveryCard } from "../../src/cards/hrv/hrv-card.ts";
+import type { MeltemIntegrationSettingsCard } from "../../src/cards/integration_settings/integration-settings-card.ts";
+import { CARD_METAS } from "../../src/cards/meta.ts";
 import type { MeltemRoomCard } from "../../src/cards/room/room-card.ts";
 import type { MeltemScheduleCard } from "../../src/cards/schedule/schedule-card.ts";
 import type { MeltemSystemHealthCard } from "../../src/cards/system_health/system-health-card.ts";
 import type { MeltemUnitSettingsCard } from "../../src/cards/unit_settings/unit-settings-card.ts";
 import type { HomeAssistant } from "../../src/types.ts";
 import { makeActiveCrossVentilation } from "../helpers/fixtures.ts";
+import { assertCoversAllRegisteredCards } from "./a11y_wcag_specs.ts";
 import {
   type BrowserCardElement,
   type BrowserCardTag,
@@ -24,6 +27,7 @@ import {
   makeBrowserHass,
   makeBrowserHealthPayload,
   makeBrowserHousePayload,
+  makeBrowserIntegrationSettingsPayload,
   makeBrowserMatrixPayload,
   makeBrowserRoomPayload,
   makeBrowserUnitSchedulePayload,
@@ -162,6 +166,17 @@ function makeDeterministicChartHass(): HomeAssistant {
       }));
     }
     return out;
+  });
+}
+
+function makeIntegrationSettingsWorkspaceHass(): HomeAssistant {
+  const settingsPayload = makeBrowserIntegrationSettingsPayload();
+  const hubPayload = makeBrowserDeviceConfigHubPayload();
+  return makeBrowserHass(async (msg) => {
+    if (msg.type === "meltem_ventilation/device_config_hub") {
+      return hubPayload;
+    }
+    return settingsPayload;
   });
 }
 
@@ -653,4 +668,68 @@ describe("Meltem cards visual regression baselines", () => {
       await captureCardSnapshot(spec);
     });
   }
+
+  const integrationSettingsCases: ReadonlyArray<SnapshotCase<MeltemIntegrationSettingsCard>> = [
+    {
+      name: "integration-settings-compact-light-412",
+      tag: "mv-browser-integration-settings-card",
+      theme: "light",
+      width: 412,
+      config: { show_header: true, layout: "compact" },
+      hass: () => makeBrowserHass(makeBrowserIntegrationSettingsPayload()),
+      waitForSelector: ".ig-disclosure-btn",
+    },
+    {
+      name: "integration-settings-compact-dark-880",
+      tag: "mv-browser-integration-settings-card",
+      theme: "dark",
+      width: 880,
+      config: { show_header: true, layout: "compact" },
+      hass: () => makeBrowserHass(makeBrowserIntegrationSettingsPayload()),
+      waitForSelector: ".ig-disclosure-btn",
+    },
+    {
+      name: "integration-settings-workspace-light-1280",
+      tag: "mv-browser-integration-settings-card",
+      theme: "light",
+      width: 1280,
+      config: { show_header: true, layout: "workspace" },
+      hass: makeIntegrationSettingsWorkspaceHass,
+      waitForSelector: ".ig-ws-card",
+    },
+    {
+      name: "integration-settings-workspace-dark-412",
+      tag: "mv-browser-integration-settings-card",
+      theme: "dark",
+      width: 412,
+      config: { show_header: true, layout: "workspace" },
+      hass: makeIntegrationSettingsWorkspaceHass,
+      waitForSelector: ".ig-ws-card",
+    },
+  ];
+
+  for (const spec of integrationSettingsCases) {
+    it(`matches baseline: ${spec.name}`, async () => {
+      await captureCardSnapshot(spec);
+    });
+  }
+
+  const allCases: ReadonlyArray<{ readonly tag: BrowserCardTag }> = [
+    ...houseCases,
+    ...roomCases,
+    ...crossVentCases,
+    ...hrvCases,
+    ...climateChartCases,
+    ...climateMatrixCases,
+    ...unitSettingsCases,
+    ...filterMaintenanceCases,
+    ...systemHealthCases,
+    ...scheduleCases,
+    ...deviceConfigHubCases,
+    ...integrationSettingsCases,
+  ];
+
+  it(`covers all ${CARD_METAS.length} registered Meltem cards in CARD_METAS`, () => {
+    assertCoversAllRegisteredCards(allCases);
+  });
 });

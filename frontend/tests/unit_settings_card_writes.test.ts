@@ -1577,37 +1577,53 @@ describe("MeltemUnitSettingsCard editing, WS batch save, refresh, copy & sibling
     getSectionBtn(el, "standby").click();
     await el.updateComplete;
 
-    // 1) Slider confirmed check sits inline inside .us-value-wrap, and .us-field-foot is omitted!
+    // 1) Initial mount silently seeds pre-existing confirmed states without flashing stale green checks.
     const lowField = requireEl(el, '[data-field-key="keypad_low_airflow"]');
-    expect(lowField.querySelector(".us-value-wrap .us-write-tag.is-confirmed")).not.toBeNull();
+    const durField = requireEl(el, '[data-field-key="intensive_duration"]');
+    const flapField = requireEl(el, '[data-field-key="standby_close_flaps"]');
+    expect(lowField.querySelector(".us-write-tag.is-confirmed")).toBeNull();
+    expect(durField.querySelector(".us-write-tag.is-confirmed")).toBeNull();
+    expect(flapField.querySelector(".us-write-tag.is-confirmed")).toBeNull();
     expect(lowField.querySelector(".us-field-foot")).toBeNull();
 
-    // 2) Stepper confirmed check sits inline inside .us-field-label-wrap (not in .us-field-foot).
-    const durField = requireEl(el, '[data-field-key="intensive_duration"]');
+    // 2) New confirmed transitions render inline inside .us-field-label-wrap (zero numeric readout shift!)
+    // on sliders and steppers, and inside .us-switch-label-row on switches.
+    const nextConfirmed = makeConfirmedPayload(15, "confirmed", "confirmed", "confirmed");
+    nextConfirmed.device_settings.intensive_duration = {
+      ...nextConfirmed.device_settings.intensive_duration,
+      value: 20,
+    };
+    nextConfirmed.device_switches.standby_close_flaps = {
+      ...nextConfirmed.device_switches.standby_close_flaps,
+      value: false,
+    };
+    push(nextConfirmed);
+    await el.updateComplete;
+    expect(
+      lowField.querySelector(".us-field-label-wrap .us-write-tag.is-confirmed"),
+    ).not.toBeNull();
+    expect(lowField.querySelector(".us-field-foot")).toBeNull();
     expect(
       durField.querySelector(".us-field-label-wrap .us-write-tag.is-confirmed"),
     ).not.toBeNull();
     expect(durField.querySelector(".us-field-foot .us-write-tag")).toBeNull();
-
-    // 3) Switch confirmed check sits inline inside .us-switch-label-row.
-    const flapField = requireEl(el, '[data-field-key="standby_close_flaps"]');
     expect(
       flapField.querySelector(".us-switch-label-row .us-write-tag.is-confirmed"),
     ).not.toBeNull();
 
-    // 4) After 4 s, confirmed checks clear automatically; unchanged push does NOT re-show them.
+    // 3) After 4 s, confirmed checks clear automatically; unchanged push does NOT re-show them.
     await vi.advanceTimersByTimeAsync(4_100);
     await el.updateComplete;
     expect(lowField.querySelector(".us-write-tag.is-confirmed")).toBeNull();
     expect(durField.querySelector(".us-write-tag.is-confirmed")).toBeNull();
     expect(flapField.querySelector(".us-write-tag.is-confirmed")).toBeNull();
 
-    push(makeConfirmedPayload(10, "confirmed", "confirmed", "confirmed"));
+    push(nextConfirmed);
     await el.updateComplete;
     expect(lowField.querySelector(".us-write-tag.is-confirmed")).toBeNull();
 
-    // 5) Transitioning to non-confirmed statuses renders persistent tags in footer / switch row.
-    push(makeConfirmedPayload(10, "failed", "pending", "mismatch"));
+    // 4) Transitioning to non-confirmed statuses renders persistent tags in footer / switch row.
+    push(makeConfirmedPayload(15, "failed", "pending", "mismatch"));
     await el.updateComplete;
     expect(lowField.querySelector(".us-field-foot .us-write-tip.is-error")).not.toBeNull();
     expect(durField.querySelector(".us-field-foot .us-write-tag.is-pending")).not.toBeNull();
@@ -1617,8 +1633,8 @@ describe("MeltemUnitSettingsCard editing, WS batch save, refresh, copy & sibling
     expect(lowField.querySelector(".us-field-foot .us-write-tip.is-error")).not.toBeNull();
     expect(durField.querySelector(".us-field-foot .us-write-tag.is-pending")).not.toBeNull();
 
-    // 6) Saving keypad_low_airflow again and receiving confirmed re-triggers the transient check,
-    // and switching to pending mid-timer cancels the timer cleanly.
+    // 5) Saving keypad_low_airflow again and receiving confirmed re-triggers the transient check,
+    // and clearing to null hides it cleanly.
     const lowSlider = lowField.querySelector("mv-airflow-slider")!;
     lowSlider.dispatchEvent(
       new CustomEvent("airflow-commit", { detail: { value: 20 }, bubbles: true, composed: true }),
@@ -1628,15 +1644,57 @@ describe("MeltemUnitSettingsCard editing, WS batch save, refresh, copy & sibling
     await vi.advanceTimersByTimeAsync(10);
     push(makeConfirmedPayload(20, "confirmed", "confirmed", null));
     await el.updateComplete;
-    expect(lowField.querySelector(".us-value-wrap .us-write-tag.is-confirmed")).not.toBeNull();
+    expect(
+      lowField.querySelector(".us-field-label-wrap .us-write-tag.is-confirmed"),
+    ).not.toBeNull();
 
     // Another immediate confirmed update for the same key resets timer; clearing to null hides it.
     push(makeConfirmedPayload(25, "confirmed", null, null));
     await el.updateComplete;
-    expect(lowField.querySelector(".us-value-wrap .us-write-tag.is-confirmed")).not.toBeNull();
+    expect(
+      lowField.querySelector(".us-field-label-wrap .us-write-tag.is-confirmed"),
+    ).not.toBeNull();
     expect(durField.querySelector(".us-write-tag.is-confirmed")).toBeNull();
     push(makeConfirmedPayload(25, null, null, null));
     await el.updateComplete;
     expect(lowField.querySelector(".us-write-tag.is-confirmed")).toBeNull();
+  });
+
+  it("renders unobtrusive secondary °F hint for Imperial users and delays < min range errors while typing", async () => {
+    const payload = makeRichSettings();
+    const { hass } = makeSubHass(payload, {
+      config: { unit_system: { temperature: "°F" } },
+    });
+    const el = mountSettingsCard({ unit: "slave_2", language: "en" }, hass);
+    await vi.waitFor(() => {
+      expect(
+        el.shadowRoot?.querySelector('.us-disclosure-btn[data-section="programs"]'),
+      ).not.toBeNull();
+    });
+
+    getSectionBtn(el, "programs").click();
+    await el.updateComplete;
+    // Secondary °F bracket hint appears next to native °C temperature bounds.
+    const imperialHint = el.shadowRoot?.querySelector(".us-imperial-hint");
+    expect(imperialHint?.textContent).toContain("°F");
+
+    // Typing a partial prefix below min (e.g. "1" when standby_sample_time min is 5) does not flash an error alert before blur.
+    getSectionBtn(el, "standby").click();
+    await el.updateComplete;
+    const sampleInput = requireEl<HTMLInputElement>(
+      el,
+      '[data-field-key="standby_sample_time"] input.us-num-input',
+    );
+    sampleInput.value = "1";
+    sampleInput.dispatchEvent(new Event("input", { bubbles: true }));
+    await el.updateComplete;
+    expect(getValidationAlert(el)?.classList.contains("is-empty")).toBe(true);
+    expect(getSaveBtn(el).disabled).toBe(true);
+
+    // Blurring surfaces the out-of-range alert cleanly.
+    sampleInput.dispatchEvent(new Event("blur", { bubbles: true }));
+    await el.updateComplete;
+    expect(getValidationAlert(el)?.classList.contains("is-empty")).toBe(false);
+    expect(getValidationAlert(el)?.textContent?.trim()).not.toBe("");
   });
 });

@@ -13,6 +13,21 @@ const _TOOLTIP_MARGIN_PX = 4;
 const _TOOLTIP_GAP_PX = 10;
 const _TOOLTIP_FLIP_PCT = 55;
 const _KEYBOARD_SHIFT_STEP = 10;
+const _TOUCH_DEADZONE_PX = 8;
+const _TOUCH_HORIZONTAL_RATIO = 1.4;
+
+type TouchGesturePhase = "pending" | "scrubbing" | "scrolling";
+
+interface TouchGestureState {
+  phase: TouchGesturePhase;
+  readonly pointerId: number | null;
+  readonly startX: number;
+  readonly startY: number;
+  readonly target: Element;
+  readonly tapIdx: number;
+  readonly anchorPoints: readonly ChartPoint[];
+  readonly toggleOffOnTap: boolean;
+}
 
 export type ChartScrubHost = ReactiveControllerHost & {
   readonly shadowRoot: ParentNode | null;
@@ -58,7 +73,7 @@ export class ChartScrubController implements ReactiveController {
   private _hoverPinnedByTouch = false;
   private _hoverAnnounceLive = false;
 
-  private _touchTapCandidateIdx: number | null = null;
+  private _touchGesture: TouchGestureState | null = null;
   private _activePointerId: number | null = null;
   private _capture: PointerCaptureState | null = null;
   private _listeningDoc: Document | null = null;
@@ -150,7 +165,7 @@ export class ChartScrubController implements ReactiveController {
     this._hoverTimeMs = null;
     this._hoverPinnedByTouch = false;
     this._hoverAnnounceLive = false;
-    this._touchTapCandidateIdx = null;
+    this._touchGesture = null;
     this._releasePointerCapture();
     this._syncGlobalListeners();
     if (wasActive && requestUpdate) {
@@ -176,16 +191,29 @@ export class ChartScrubController implements ReactiveController {
     const idx = this._resolvePointerIndex(ev, el, anchorPoints, startMs, endMs);
     if (idx === null) return;
 
+    if (ev.pointerType === "touch") {
+      // Wait for clean tap (pointerup) or horizontal intent before capturing/pinning so vertical page scrolling is never hijacked.
+      if (this._touchGesture && this._touchGesture.pointerId !== pointerId) {
+        return;
+      }
+      this._touchGesture = {
+        phase: "pending",
+        pointerId,
+        startX: Number.isFinite(ev.clientX) ? ev.clientX : 0,
+        startY: Number.isFinite(ev.clientY) ? ev.clientY : 0,
+        target: el,
+        tapIdx: idx,
+        anchorPoints,
+        toggleOffOnTap: this._hoverPinnedByTouch && this._hoverIdx === idx,
+      };
+      return;
+    }
+
+    this._touchGesture = null;
     if (pointerId !== null) {
       this._acquirePointerCapture(el, pointerId);
     }
-    if (ev.pointerType === "touch") {
-      this._touchTapCandidateIdx = this._hoverPinnedByTouch && this._hoverIdx === idx ? idx : null;
-      this._setHoverState(idx, anchorPoints, true, true);
-    } else {
-      this._touchTapCandidateIdx = null;
-      this._setHoverState(idx, anchorPoints, false, false);
-    }
+    this._setHoverState(idx, anchorPoints, false, false);
   }
 
   public handlePointerMove(
@@ -200,6 +228,31 @@ export class ChartScrubController implements ReactiveController {
     const isTouch = ev.pointerType === "touch";
     if (isTouch) {
       if (ev.buttons === 0) return;
+      const gesture = this._touchGesture;
+      if (!gesture) return;
+      if (gesture.pointerId !== null && pointerId !== null && gesture.pointerId !== pointerId) {
+        return;
+      }
+      if (gesture.phase === "scrolling") {
+        return;
+      }
+      if (gesture.phase === "pending") {
+        const curX = Number.isFinite(ev.clientX) ? ev.clientX : gesture.startX;
+        const curY = Number.isFinite(ev.clientY) ? ev.clientY : gesture.startY;
+        const dx = Math.abs(curX - gesture.startX);
+        const dy = Math.abs(curY - gesture.startY);
+        if (dy > _TOUCH_DEADZONE_PX && dy >= dx) {
+          gesture.phase = "scrolling";
+          return;
+        }
+        if (dx <= _TOUCH_DEADZONE_PX || dx <= dy * _TOUCH_HORIZONTAL_RATIO) {
+          return;
+        }
+        gesture.phase = "scrubbing";
+        if (pointerId !== null) {
+          this._acquirePointerCapture(gesture.target, pointerId);
+        }
+      }
     } else {
       if (ev.buttons > 0 && (ev.buttons & 1) === 0) {
         return;
@@ -218,12 +271,9 @@ export class ChartScrubController implements ReactiveController {
     if (idx === null) return;
 
     if (isTouch) {
-      if (idx !== this._touchTapCandidateIdx) {
-        this._touchTapCandidateIdx = null;
-      }
       this._setHoverState(idx, anchorPoints, true, false);
     } else {
-      this._touchTapCandidateIdx = null;
+      this._touchGesture = null;
       this._setHoverState(idx, anchorPoints, false, false);
     }
   }
@@ -233,11 +283,30 @@ export class ChartScrubController implements ReactiveController {
     const pointerId = _getPointerId(ev);
     if (this._isOtherActivePointer(pointerId)) return;
     this._releasePointerCapture();
-    if (ev.pointerType === "touch" && this._touchTapCandidateIdx !== null) {
-      this.clear();
+    if (ev.pointerType === "touch") {
+      const gesture = this._touchGesture;
+      if (
+        gesture &&
+        gesture.pointerId !== null &&
+        pointerId !== null &&
+        gesture.pointerId !== pointerId
+      ) {
+        return;
+      }
+      this._touchGesture = null;
+      if (!gesture || gesture.phase === "scrolling") {
+        return;
+      }
+      if (gesture.phase === "pending") {
+        if (gesture.toggleOffOnTap) {
+          this.clear();
+        } else if (gesture.tapIdx >= 0 && gesture.tapIdx < gesture.anchorPoints.length) {
+          this._setHoverState(gesture.tapIdx, gesture.anchorPoints, true, true);
+        }
+      }
       return;
     }
-    this._touchTapCandidateIdx = null;
+    this._touchGesture = null;
   }
 
   public handlePointerCancel(ev?: PointerEvent): void {
@@ -245,6 +314,21 @@ export class ChartScrubController implements ReactiveController {
       if (_isIgnoredTrustedNonPrimary(ev)) return;
       const pointerId = _getPointerId(ev);
       if (this._isOtherActivePointer(pointerId)) return;
+      if (ev.pointerType === "touch") {
+        const gesture = this._touchGesture;
+        if (
+          gesture &&
+          gesture.pointerId !== null &&
+          pointerId !== null &&
+          gesture.pointerId !== pointerId
+        ) {
+          return;
+        }
+        this._touchGesture = null;
+        if (gesture && gesture.phase !== "scrubbing") {
+          return;
+        }
+      }
     }
     this.clear();
   }
@@ -297,7 +381,7 @@ export class ChartScrubController implements ReactiveController {
     if (nextIdx === null) return;
 
     ev.preventDefault();
-    this._touchTapCandidateIdx = null;
+    this._touchGesture = null;
     this._releasePointerCapture();
     this._setHoverState(nextIdx, anchorPoints, false, true);
   }

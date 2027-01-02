@@ -26,6 +26,7 @@ import type {
   FilterReferenceItemPayload,
   UnitSeriesKind,
 } from "../../generated/ws_types.ts";
+import { bindDialogLightDismiss, MV_DIALOG_SHELL_STYLES } from "../../shared/dialog_helper.ts";
 import {
   cleanEntityId,
   formatInteger,
@@ -67,6 +68,7 @@ import {
   focusShadowElement,
   handleRovingTabKeydown,
   handleSpaLinkClick,
+  normalizeCardLocale,
   resolveRoomHref,
   tCard,
 } from "../shared.ts";
@@ -80,8 +82,10 @@ import {
   formatEstimatedDueDate,
   formatFilterChangeDate,
   formatOperatingHoursYears,
+  formatReferenceKitArticles,
   hasMixedFilterProfiles,
   isSafeMeltemShopUrl,
+  listAcknowledgeableCheckUnits,
   shortSeriesLabel,
   summarizeFilters,
 } from "./filter-maintenance-logic.ts";
@@ -151,6 +155,7 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
   static override properties: PropertyDeclarations = {
     ...MeltemWidgetCard.properties,
     _ackBusyUnits: { state: true },
+    _bulkAckBusy: { state: true },
     _optimisticAckUnits: { state: true },
     _openHistoryUnits: { state: true },
     _rowErrors: { state: true },
@@ -167,10 +172,12 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
     MV_BUTTON_STYLES,
     MV_SEGMENTED_STYLES,
     MV_DIALOG_STYLES,
+    MV_DIALOG_SHELL_STYLES,
     FILTER_MAINTENANCE_CARD_STYLES,
   ];
 
   declare private _ackBusyUnits: ReadonlySet<string>;
+  declare private _bulkAckBusy: boolean;
   declare private _optimisticAckUnits: ReadonlySet<string>;
   declare private _openHistoryUnits: ReadonlySet<string>;
   declare private _rowErrors: Readonly<Record<string, string>>;
@@ -179,6 +186,9 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
   declare private _statusAnnouncement: string;
 
   private readonly _instanceId = ++_cardInstanceSeq;
+  private _boundGuideDialog: HTMLDialogElement | null = null;
+  private _unbindGuideLightDismiss: (() => void) | null = null;
+  private _bulkAckGen = 0;
 
   constructor() {
     super({
@@ -187,6 +197,7 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
       initialConfig: {},
     });
     this._ackBusyUnits = new Set();
+    this._bulkAckBusy = false;
     this._optimisticAckUnits = new Set();
     this._openHistoryUnits = new Set();
     this._rowErrors = {};
@@ -197,11 +208,34 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
 
   public override disconnectedCallback(): void {
     super.disconnectedCallback();
+    this._bulkAckGen += 1;
+    this._bulkAckBusy = false;
+    this._detachGuideLightDismiss();
     this._closeGuideDialog(false);
   }
 
+  private _detachGuideLightDismiss(): void {
+    this._unbindGuideLightDismiss?.();
+    this._unbindGuideLightDismiss = null;
+    this._boundGuideDialog = null;
+  }
+
+  private _syncGuideLightDismiss(dialog: HTMLDialogElement | null): void {
+    if (dialog === this._boundGuideDialog) return;
+    this._detachGuideLightDismiss();
+    if (!dialog) return;
+    this._boundGuideDialog = dialog;
+    this._unbindGuideLightDismiss = bindDialogLightDismiss(
+      dialog,
+      () => this._closeGuideDialog(true),
+      { manageAttribute: false },
+    );
+  }
+
   protected override updated(): void {
-    const dialog = this.shadowRoot?.querySelector<HTMLDialogElement>("dialog.fm-guide-dialog");
+    const dialog =
+      this.shadowRoot?.querySelector<HTMLDialogElement>("dialog.fm-guide-dialog") ?? null;
+    this._syncGuideLightDismiss(dialog);
     if (dialog) {
       if (this._guideOpen && !dialog.open && dialog.isConnected) {
         dialog.showModal();
@@ -395,7 +429,7 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
     item: FilterMaintenanceItemPayload,
     data: FilterMaintenancePayload,
   ): Promise<void> {
-    if (this._ackBusyUnits.has(item.unit_key)) return;
+    if (this._bulkAckBusy || this._ackBusyUnits.has(item.unit_key)) return;
     const hass = this._widget.hass;
     const lang = this._lang();
     if (typeof hass?.callWS !== "function") {
@@ -442,6 +476,92 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
     } finally {
       if (this.isConnected) {
         this._setAckBusy(item.unit_key, false);
+      }
+    }
+  }
+
+  private async _handleAcknowledgeAllChecks(
+    items: readonly FilterMaintenanceItemPayload[],
+    data: FilterMaintenancePayload,
+  ): Promise<void> {
+    if (this._bulkAckBusy || this._ackBusyUnits.size > 0 || items.length === 0) return;
+    const hass = this._widget.hass;
+    const lang = this._lang();
+    if (typeof hass?.callWS !== "function") {
+      const errorText = this._t("filter_check_ack_error", {
+        reason: this._common("unavailable"),
+      });
+      this._setRowError(items[0].unit_key, errorText);
+      showToast(errorText, { host: this, kind: "error", lang });
+      return;
+    }
+
+    const gen = ++this._bulkAckGen;
+    this._bulkAckBusy = true;
+    const entryId = data.entry_id?.trim();
+    let succeeded = 0;
+    let failed = 0;
+    let firstError: string | null = null;
+
+    try {
+      for (const item of items) {
+        if (gen !== this._bulkAckGen || !this.isConnected) return;
+        if (this._optimisticAckUnits.has(item.unit_key)) continue;
+
+        this._setRowError(item.unit_key, null);
+        this._setAckBusy(item.unit_key, true);
+        try {
+          const msg: HassWebSocketMessage = {
+            type: WS_COMMANDS.acknowledgeFilterCheck,
+            unit: item.unit_key,
+            language: lang,
+          };
+          if (entryId) msg.entry_id = entryId;
+          await hass.callWS(msg);
+          if (gen !== this._bulkAckGen || !this.isConnected) return;
+          const nextAck = new Set(this._optimisticAckUnits);
+          nextAck.add(item.unit_key);
+          this._optimisticAckUnits = nextAck;
+          succeeded += 1;
+        } catch (err: unknown) {
+          if (gen !== this._bulkAckGen || !this.isConnected) return;
+          const reason = extractHaErrorMessage(err, undefined, this._lang());
+          const errorText = this._t("filter_check_ack_error", { reason });
+          this._setRowError(item.unit_key, errorText);
+          firstError ??= errorText;
+          failed += 1;
+        } finally {
+          if (this.isConnected) {
+            this._setAckBusy(item.unit_key, false);
+          }
+        }
+      }
+
+      if (gen !== this._bulkAckGen || !this.isConnected) return;
+      const isDe = normalizeCardLocale(lang) === "de";
+      const totalAttempted = succeeded + failed;
+      if (succeeded > 0 && failed === 0) {
+        const msg = isDe
+          ? `${formatInteger(succeeded, lang)} Filterprüfungen bestätigt`
+          : `Marked ${formatInteger(succeeded, lang)} filter checks`;
+        this._statusAnnouncement = msg;
+        showToast(msg, { host: this, kind: "success", lang });
+      } else if (succeeded > 0 && failed > 0) {
+        const msg = isDe
+          ? `${formatInteger(succeeded, lang)} von ${formatInteger(totalAttempted, lang)} Filterprüfungen bestätigt (${formatInteger(failed, lang)} fehlgeschlagen)`
+          : `Marked ${formatInteger(succeeded, lang)} of ${formatInteger(totalAttempted, lang)} filter checks (${formatInteger(failed, lang)} failed)`;
+        this._statusAnnouncement = msg;
+        showToast(msg, { host: this, kind: "warning", lang });
+      } else if (firstError) {
+        showToast(firstError, { host: this, kind: "error", lang });
+      }
+
+      if (!this._widget.isSubscribed && succeeded > 0) {
+        void this._widget.refresh();
+      }
+    } finally {
+      if (gen === this._bulkAckGen && this.isConnected) {
+        this._bulkAckBusy = false;
       }
     }
   }
@@ -708,7 +828,11 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
     `;
   }
 
-  private _renderCheckBanner(data: FilterMaintenancePayload, lang: string): TemplateResult {
+  private _renderCheckBanner(
+    data: FilterMaintenancePayload,
+    lang: string,
+    ackableUnits: readonly FilterMaintenanceItemPayload[],
+  ): TemplateResult {
     const isCustom = _isCustomCheckThreshold(data.check_threshold_days);
     const labelText = isCustom
       ? this._t("filter_check_custom_badge", {
@@ -720,6 +844,12 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
           days: formatInteger(data.check_threshold_days, lang),
         })
       : this._t("filter_check_hint");
+    const showBulkAck = data.can_manage && ackableUnits.length >= 2;
+    const bulkCountText = formatInteger(ackableUnits.length, lang);
+    const bulkLabel =
+      normalizeCardLocale(lang) === "de"
+        ? `Alle bestätigen (${bulkCountText})`
+        : `Mark all checked (${bulkCountText})`;
 
     return html`
       <div class="fm-check-banner">
@@ -733,6 +863,22 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
           .text=${tipText}
           .label=${this._t("filter_check_tooltip_aria")}
         ></mv-tooltip>
+        ${
+          showBulkAck
+            ? html`
+                <button
+                  type="button"
+                  class="mv-btn-tonal fm-ack-all-btn"
+                  ?disabled=${this._bulkAckBusy || this._ackBusyUnits.size > 0}
+                  aria-busy=${this._bulkAckBusy ? "true" : nothing}
+                  @click=${() => void this._handleAcknowledgeAllChecks(ackableUnits, data)}
+                >
+                  <ha-icon icon="mdi:check-all" aria-hidden="true"></ha-icon>
+                  <span>${this._bulkAckBusy ? this._t("filter_check_ack_busy") : bulkLabel}</span>
+                </button>
+              `
+            : nothing
+        }
       </div>
     `;
   }
@@ -903,7 +1049,7 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
                                       <button
                                         type="button"
                                         class="mv-btn-tonal fm-ack-btn"
-                                        ?disabled=${ackBusy}
+                                        ?disabled=${ackBusy || this._bulkAckBusy}
                                         aria-busy=${ackBusy ? "true" : nothing}
                                         aria-label=${ackAriaLabel}
                                         @click=${() => void this._handleAcknowledgeCheck(item, data)}
@@ -1102,25 +1248,21 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
     const safeSeriesShopUrl = isSafeMeltemShopUrl(activeGuide.shop_url)
       ? activeGuide.shop_url.trim()
       : null;
-    const kitArticles = activeGuide.recommended_kit_articles.trim();
+    const kitArticles = formatReferenceKitArticles(activeGuide);
     const hasAnyArticleLink = activeGuide.filters.some((f) => isSafeMeltemShopUrl(f.shop_url));
 
     return html`
       <dialog
         class="mv-dialog fm-guide-dialog"
+        closedby="any"
         aria-labelledby=${this._guideOpen ? titleId : nothing}
         @close=${() => this._onGuideDialogClose()}
-        @click=${(ev: MouseEvent) => {
-          if (ev.target === ev.currentTarget) {
-            this._closeGuideDialog(true);
-          }
-        }}
       >
         ${
           this._guideOpen
             ? html`
                 <div class="mv-dialog-surface fm-guide-dialog-surface">
-                  <div class="fm-guide-dialog-head">
+                  <div class="mv-dialog-header fm-guide-dialog-head">
                     <span class="fm-guide-dialog-title-row">
                       <ha-icon
                         class="fm-guide-icon"
@@ -1142,7 +1284,7 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
                     </button>
                   </div>
 
-                  <div class="fm-guide-body">
+                  <div class="mv-dialog-body fm-guide-body">
                     <div class="fm-guide-topbar">
                       ${
                         hasMultiple
@@ -1256,6 +1398,16 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
                       </div>
                     </div>
                   </div>
+
+                  <div class="mv-dialog-footer">
+                    <button
+                      type="button"
+                      class="mv-btn-secondary"
+                      @click=${() => this._closeGuideDialog(true)}
+                    >
+                      ${this._common("close")}
+                    </button>
+                  </div>
                 </div>
               `
             : nothing
@@ -1310,6 +1462,11 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
       this._optimisticAckUnits,
       gatewayOffline,
     );
+    const ackableCheckUnits = listAcknowledgeableCheckUnits(
+      resolvedData.filters,
+      this._optimisticAckUnits,
+      gatewayOffline,
+    );
     const showProfile = hasMixedFilterProfiles(resolvedData.filters);
     const nowMs = this._widget.serverNowMs(Date.now());
     const headerlessAlert =
@@ -1356,7 +1513,7 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
         <div class="mv-sr-only" role="status" aria-live="polite" aria-atomic="true">
           ${this._statusAnnouncement}
         </div>
-        ${summary.check > 0 ? this._renderCheckBanner(resolvedData, lang) : nothing}
+        ${summary.check > 0 ? this._renderCheckBanner(resolvedData, lang, ackableCheckUnits) : nothing}
         <div class="fm-filter-list" role="list">
           ${repeat(
             resolvedData.filters,

@@ -219,15 +219,25 @@ describe("MeltemCrossVentilationCard states, assignment & writes", () => {
       "Ready",
     );
 
-    // Toggle auto-balance off on 2:1 draft -> surfaces fireplace/underpressure safety warning before Start
+    // Toggle auto-balance off on 2:1 draft -> positive overpressure shows overpressure phrasing (not fireplace underpressure)
     const balanceBtn = queryRequired<HTMLButtonElement>(card, ".mv-cv-balance-btn");
     expect(balanceBtn.getAttribute("role")).toBe("switch");
     balanceBtn.click();
     await card.updateComplete;
     expect(balanceBtn.getAttribute("aria-checked")).toBe("false");
-    const safetyWarning = queryRequired(card, ".mv-cv-unbalanced-warning");
-    expect(safetyWarning.textContent).toContain("+48 m³/h");
-    expect(safetyWarning.textContent).toContain("fireplace/flue safety");
+    const overpressureWarning = queryRequired(card, ".mv-cv-unbalanced-warning");
+    expect(overpressureWarning.textContent).toContain("+48 m³/h");
+    expect(overpressureWarning.textContent).toContain("overpressure");
+    expect(overpressureWarning.textContent).not.toContain("fireplace/flue safety");
+
+    // Swapping to 1:2 underpressure surfaces the fireplace/flue safety warning, then swap back
+    clickButton(card, ".mv-cv-swap-btn");
+    await card.updateComplete;
+    const underpressureWarning = queryRequired(card, ".mv-cv-unbalanced-warning");
+    expect(underpressureWarning.textContent).toContain("−48 m³/h");
+    expect(underpressureWarning.textContent).toContain("fireplace/flue safety");
+    clickButton(card, ".mv-cv-swap-btn");
+    await card.updateComplete;
 
     // Partial YAML preset with equal 1:1 groups clears unbalanced warning while preserving airflow & balance_airflow
     presetButtons?.[1]?.click();
@@ -703,7 +713,8 @@ describe("MeltemCrossVentilationCard states, assignment & writes", () => {
     ).toBe("true");
     expect(queryRequired(card, ".mv-cv-balance-btn").getAttribute("aria-checked")).toBe("false");
 
-    // Active banner disables balanced return when gateway_device_id is null
+    // Active banner falls back to online unit device_ids when gateway_device_id is null,
+    // and disables balanced return only when neither gateway nor online unit device_ids exist.
     push(
       makePayload({
         gateway_device_id: null,
@@ -716,8 +727,8 @@ describe("MeltemCrossVentilationCard states, assignment & writes", () => {
           extract_flow: 40,
         }),
         units: [
-          makeUnit({ key: "slave_2", name: "Living", profile: "s_f" }),
-          makeUnit({ key: "slave_3", name: "Bath", profile: "s_plain" }),
+          makeUnit({ key: "slave_2", name: "Living", profile: "s_f", device_id: null }),
+          makeUnit({ key: "slave_3", name: "Bath", profile: "s_plain", device_id: null }),
         ],
       }),
     );
@@ -1037,7 +1048,8 @@ describe("MeltemCrossVentilationCard states, assignment & writes", () => {
     });
     await settle(card);
 
-    // With valid draft plan after entry switch clearing _lastAction, Retry re-sends set_cross_ventilation
+    // Uncommitted user draft after entry switch clearing _lastAction does NOT hijack Retry;
+    // once Start is invoked and fails/reports issue, Retry re-sends set_cross_ventilation.
     push(
       makePayload({
         entry_id: "retry_house_2",
@@ -1058,6 +1070,11 @@ describe("MeltemCrossVentilationCard states, assignment & writes", () => {
     callService.mockClear();
     await setUnitRole(card, "slave_2", "supply");
     await setUnitRole(card, "slave_3", "extract");
+    expect(queryRequired<HTMLButtonElement>(card, ".mv-cv-write-retry").disabled).toBe(true);
+
+    clickButton(card, ".mv-cv-start-btn");
+    await settle(card);
+    callService.mockClear();
     clickButton(card, ".mv-cv-write-retry");
     await vi.waitFor(() => {
       expect(callService).toHaveBeenCalledWith("meltem_ventilation", "set_cross_ventilation", {

@@ -1030,10 +1030,12 @@ describe("room-logic pure helpers", () => {
     expect(co2ChipTone(1450)).toBe("error");
 
     expect(filterChipTone(100, false)).toBe("neutral");
+    expect(filterChipTone(15, false)).toBe("neutral");
     expect(filterChipTone(null, false)).toBe("neutral");
     expect(filterChipTone(Number.NEGATIVE_INFINITY, false)).toBe("neutral");
     expect(filterChipTone(Number.NaN, false)).toBe("neutral");
-    expect(filterChipTone(20, false)).toBe("warn");
+    expect(filterChipTone(14, false)).toBe("warn");
+    expect(filterChipTone(10, false)).toBe("warn");
     expect(filterChipTone(0.4, false)).toBe("error");
     expect(filterChipTone(0, false)).toBe("error");
     expect(filterChipTone(0, true)).toBe("error");
@@ -1089,9 +1091,17 @@ describe("room-logic pure helpers", () => {
   it("summarizes alerts, write failures, and filter urgency into a single tile alert", () => {
     expect(computeTileAlert(makeRoomPayload(), enRoom, enCommon, null)).toBeNull();
 
-    // Soon-due filter without backend unit_filter alert surfaces warn filter badge.
+    // Soon-due filter (<= 14 d) without backend unit_filter alert surfaces warn filter badge.
+    expect(
+      computeTileAlert(
+        makeRoomPayload({ days_until_filter_change: 18, filter_change_due: false }),
+        enRoom,
+        enCommon,
+        null,
+      ),
+    ).toBeNull();
     const soonFilter = computeTileAlert(
-      makeRoomPayload({ days_until_filter_change: 18, filter_change_due: false }),
+      makeRoomPayload({ days_until_filter_change: 12, filter_change_due: false }),
       enRoom,
       enCommon,
       null,
@@ -1102,7 +1112,7 @@ describe("room-logic pure helpers", () => {
       count: 1,
       entityId: "sensor.living_filter_days",
     });
-    expect(soonFilter?.label).toContain("Filter: 18 d");
+    expect(soonFilter?.label).toContain("Filter: 12 d");
 
     // 0 days remaining even with filter_change_due=false classifies as due ("error").
     const zeroDaysFilter = computeTileAlert(

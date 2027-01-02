@@ -1822,8 +1822,11 @@ class TestPresetOptimisticLevelsOverlay:
             "intensive",
         )
         coordinator.data = {"unit_1": cancelled_on_keypad}
-        # resolve_levels clears without requiring confirm_pending_writes first.
+        # Pure getter hides the contradicted overlay without mutating internal state;
+        # confirm_pending_writes reconciles and drops the overlay entry explicitly.
         assert coordinator.effective_levels("unit_1") == (30, 30)
+        assert "unit_1" in coordinator._writes.preset_levels_overlay
+        assert coordinator._writes.confirm_pending_writes(coordinator.safe_data) is True
         assert "unit_1" not in coordinator._writes.preset_levels_overlay
 
     @pytest.mark.parametrize(

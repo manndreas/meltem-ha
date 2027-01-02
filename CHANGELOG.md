@@ -422,6 +422,81 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Scoped IPv6 diagnostics redaction:** Fixed a Python 3.14.4
   `AddressValueError` when redacting link-local IPv6 gateway hosts with zone
   IDs (such as `fe80::1%eth0`) in diagnostics downloads.
+- **Schedule, self-test, soft-reboot & shutdown safety:** Prevented automatic
+  retries on non-idempotent schedule and gateway node commands, switched
+  schedule switchpoint edits to add-before-delete with rollback on failure,
+  added clean Home Assistant shutdown handling for active self-tests and
+  uncommitted unit pairing, shielded gateway soft-reboot disconnect and
+  self-test airflow restoration against cancellation, and blocked unbalanced
+  airflow or cross-ventilation commands when units are offline or in frost
+  protection.
+- **Access control & privacy hardening:** Restricted integration-settings
+  WebSocket queries and subscriptions to administrators, hid administrator
+  gateway and unit metadata from non-admin System Health views, removed unit
+  setup codes from default device names, validated internal settings links, and
+  fixed saving integration settings when custom filter reminder days are
+  disabled.
+- **Heat-recovery physics, filter history & blueprints:** Accounted for cold
+  outdoor infiltration air in heat-loss and heat-recovery efficiency during
+  unbalanced frost-protection operation, preserved last valid absolute humidity
+  during partial poll errors, required two consecutive readings before logging
+  an automatic filter replacement, enabled **Filter check recommended** by
+  default so the built-in filter check trigger works immediately, fixed
+  contradictory filter-check acknowledgement attributes, and hardened all four
+  automation blueprints against Home Assistant restarts and temporary sensor
+  outages.
+- **High-contrast visibility, theme reactivity & layout fixes:** Fixed
+  black-on-black active controls and weekly schedule blocks in Windows High
+  Contrast mode, ensured dashboard cards react to in-place theme and locale
+  updates, restored multi-unit Card Picker previews for single-room cards, and
+  fixed mid-letter text clipping and unnecessary room-name truncation in
+  climate and settings cards.
+- **Overlays, mobile dialogs, touch sliders & custom themes:** Promoted room
+  and house mode menus to the browser top layer with viewport-aware flipping
+  and scrolling so menus never clip off-screen, gave all modal dialogs a sticky
+  header/footer layout so action buttons remain reachable on landscape phones,
+  fixed touch track taps and minimum-value fill bars on airflow sliders,
+  stopped tooltip `Escape` presses from closing parent dialogs, guaranteed
+  opaque floating menus and improved contrast on custom and translucent themes,
+  and isolated unit strings properly in right-to-left layouts.
+- **Gateway pacing, large-installation scaling & dashboard efficiency:**
+  Switched Modbus request pacing to start-to-start timing while preserving the
+  inter-frame quiet floor, scaled read-staleness and warmup thresholds for
+  large 8–16 unit installations, serialized persistent store flushes, and
+  introduced shared topic-scoped WebSocket push streams with automatic
+  reconnect recovery.
+- **Write confirmation, DIN 1946-6 consistency, recorder load & native services:**
+  Coalesced rapid airflow slider writes so intermediate values in flight no
+  longer trigger false readback mismatches, preserved base-mode writes made
+  while intensive ventilation is active, aligned DIN 1946-6 stage targets and
+  attainment checks on whole integer `m³/h` values with a `15 m³/h` floor for
+  `M-WRG-S` units, throttled heat-recovery and heat-loss energy sensor state
+  writes to cut recorder database churn while preserving sub-Wh accuracy, added
+  mold-risk hysteresis smoothing, corrected `M-WRG-S` dual-filter cartridge
+  part guidance (`2× 200095`), persisted cross-ventilation favorites on the
+  Home Assistant backend for multi-device sync, added the admin-only
+  `cancel_self_test` service and optional `entry_id` targeting across gateway
+  services, added a disabled-by-default **Clock status** gateway diagnostic
+  sensor, and applied native restart, humidity, and CO₂ device classes.
+- **Dashboard cards, zoom/mobile polish, settings safety & chart reliability:**
+  Updated the isometric house visualization to theme-adaptive colors and
+  smoother desktop/mobile transitions, surfaced measured-vs-target airflow
+  divergence notices across all room card layouts, fixed narrow 2-up mobile
+  room tile overlap, grouped 7–16 unit overviews into a balanced grid, synced
+  cross-ventilation favorites via Home Assistant, improved 200% text-zoom
+  resilience in Climate Matrix and Heat Recovery cards, added bulk filter-check
+  acknowledgement, added 2-step confirmation, scrollable result tables, and
+  on-demand bug-report previews in System Health, added unsaved-draft guards,
+  URL-hash navigation, and compact mobile navigation in Settings, unified bulk
+  copy reporting across device settings and schedules, added schedule manual
+  override/clock notices and 2-step switchpoint deletion, and upgraded the
+  Climate Chart with 16-room band-and-focus view, touch scroll deadzone,
+  server-timezone handling, and unified imperial/metric units.
+- **Documentation & setup guidance:** Added direct USB and RTU-over-TCP
+  gateway connection instructions to the setup guide, corrected the
+  filter-change condition empty-target documentation, and aligned dashboard,
+  controls, diagnostics, and security guides with the current cards and
+  services.
 
 ## [6.0.2] - 2026-12-18
 

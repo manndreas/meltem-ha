@@ -6,6 +6,7 @@ import logging
 import re
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
+from enum import StrEnum
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Final, Literal, overload
 
@@ -28,6 +29,13 @@ from ..const import (
     MIN_UNIT_SLAVE,
     MODEL_PROFILES,
     SCHEDULE_MAX_SLOTS,
+)
+from ..cross_vent_favorites_store import (
+    MAX_FAVORITE_FLOW,
+    MAX_FAVORITE_ID_LENGTH,
+    MAX_FAVORITE_NAME_LENGTH,
+    MIN_FAVORITE_FLOW,
+    CrossVentFavorite,
 )
 from ..device_settings import DeviceSettingGroup, device_settings_for_profile
 from ..diagnostics import redact_error
@@ -73,6 +81,7 @@ from .const import (
     WS_TYPE_COPY_SCHEDULE,
     WS_TYPE_CROSS_VENTILATION,
     WS_TYPE_DASHBOARD_CONFIG,
+    WS_TYPE_DELETE_CROSS_VENT_FAVORITE,
     WS_TYPE_DELETE_SCHEDULE_POINT,
     WS_TYPE_DEVICE_CONFIG_HUB,
     WS_TYPE_FILTER_MAINTENANCE,
@@ -81,6 +90,7 @@ from .const import (
     WS_TYPE_REBOOT_GATEWAY,
     WS_TYPE_REFRESH_SCHEDULE,
     WS_TYPE_ROOM_OVERVIEW,
+    WS_TYPE_SAVE_CROSS_VENT_FAVORITE,
     WS_TYPE_SAVE_SCHEDULE_POINT,
     WS_TYPE_SET_INTEGRATION_SETTINGS,
     WS_TYPE_SET_UNIT_SETTINGS,
@@ -105,11 +115,39 @@ from .const import (
     WS_TYPE_UNIT_SETTINGS,
 )
 from .dashboard import build_dashboard_config, build_section_config, build_view_config
+from .schemas import (
+    AcknowledgeFilterCheckResponsePayload,
+    CancelSelfTestResponsePayload,
+    CompleteUnitPairingResponsePayload,
+    CopyDeviceSettingsResponsePayload,
+    CopyScheduleResponsePayload,
+    CrossVentFavoritePayload,
+    DeleteCrossVentFavoriteResponsePayload,
+    GatewayPairingPayload,
+    RebootGatewayResponsePayload,
+    SaveCrossVentFavoriteResponsePayload,
+    SetIntegrationSettingsResponsePayload,
+    SetUnitSettingsResponsePayload,
+    StartSelfTestResponsePayload,
+    SyncDeviceSettingsResponsePayload,
+    SyncGatewayTimeSettingsResponsePayload,
+    UnbindUnitResponsePayload,
+    UnitScheduleMutationResponsePayload,
+)
 from .subscriptions import (
     ALL_SUBSCRIPTION_TOPICS,
+    FRONTEND_TOPIC_CLIMATE,
     FRONTEND_TOPIC_CONFIG,
     FRONTEND_TOPIC_DIAGNOSTICS,
+    FRONTEND_TOPIC_FILTERS,
+    FRONTEND_TOPIC_FLOW,
+    FRONTEND_TOPIC_GATEWAY,
+    FRONTEND_TOPIC_HEALTH,
+    FRONTEND_TOPIC_ROOM,
+    FRONTEND_TOPIC_SCHEDULE,
+    FRONTEND_TOPIC_SETTINGS,
     FrontendUpdateTopic,
+    SharedStreamKey,
     subscribe_widget_payload,
 )
 from .widgets import (
@@ -133,10 +171,21 @@ if TYPE_CHECKING:
     from ..coordinator import MeltemDataUpdateCoordinator
 
 __all__ = [
+    "STATIC_WS_COMMANDS",
     "WIDGET_COMMAND_SPECS",
+    "AccessLevel",
+    "StaticWsCommandSpec",
     "WidgetCommandSpec",
     "register_ws_commands",
 ]
+
+
+class AccessLevel(StrEnum):
+    """Declarative access tier enforced on every Meltem WebSocket command."""
+
+    PUBLIC = "public"
+    ADMIN = "admin"
+
 
 _LOGGER: Final = logging.getLogger(__name__)
 _TRANSLATED_WS_EXCEPTION_KEYS: Final[Mapping[str, str]] = MappingProxyType(
@@ -565,6 +614,52 @@ _COPY_SCHEDULE_SCHEMA: Final[vol.Schema] = websocket_api.BASE_COMMAND_MESSAGE_SC
     }
 )
 
+_SAVE_CROSS_VENT_FAVORITE_SCHEMA: Final[vol.Schema] = (
+    websocket_api.BASE_COMMAND_MESSAGE_SCHEMA.extend(
+        {
+            vol.Required("type"): WS_TYPE_SAVE_CROSS_VENT_FAVORITE,
+            vol.Required("name"): _bounded_str(MAX_FAVORITE_NAME_LENGTH),
+            vol.Required("supply_rooms"): _bounded_str_list(
+                1, _MAX_TARGET_UNITS, _MAX_IDENTIFIER_LENGTH
+            ),
+            vol.Required("extract_rooms"): _bounded_str_list(
+                1, _MAX_TARGET_UNITS, _MAX_IDENTIFIER_LENGTH
+            ),
+            vol.Required("flow"): _strict_int_range(MIN_FAVORITE_FLOW, MAX_FAVORITE_FLOW),
+            vol.Optional("favorite_id"): _bounded_str(MAX_FAVORITE_ID_LENGTH),
+            vol.Optional("language"): _LANGUAGE_SCHEMA,
+            vol.Optional("entry_id"): _IDENTIFIER_SCHEMA,
+        }
+    )
+)
+
+_DELETE_CROSS_VENT_FAVORITE_SCHEMA: Final[vol.Schema] = (
+    websocket_api.BASE_COMMAND_MESSAGE_SCHEMA.extend(
+        {
+            vol.Required("type"): WS_TYPE_DELETE_CROSS_VENT_FAVORITE,
+            vol.Required("favorite_id"): _bounded_str(MAX_FAVORITE_ID_LENGTH),
+            vol.Optional("language"): _LANGUAGE_SCHEMA,
+            vol.Optional("entry_id"): _IDENTIFIER_SCHEMA,
+        }
+    )
+)
+
+
+@dataclass(frozen=True, slots=True)
+class StaticWsCommandSpec:
+    """Declarative specification for one non-subscription Meltem WebSocket command."""
+
+    ws_type: str
+    handler: websocket_api.WebSocketCommandHandler
+    schema: vol.Schema
+    access_level: AccessLevel
+
+    @property
+    def require_admin(self) -> bool:
+        """Return whether this command requires an active Home Assistant admin user."""
+
+        return self.access_level is AccessLevel.ADMIN
+
 
 @dataclass(frozen=True, slots=True)
 class WidgetCommandSpec:
@@ -577,8 +672,117 @@ class WidgetCommandSpec:
     include_entity_id: bool = False
     include_scope: bool = False
     pass_is_admin: bool = False
+    access_level: AccessLevel = AccessLevel.PUBLIC
     scope_to_room: bool = False
     topics: frozenset[FrontendUpdateTopic] = ALL_SUBSCRIPTION_TOPICS
+
+    @property
+    def require_admin(self) -> bool:
+        """Return whether this widget command requires an active admin user."""
+
+        return self.access_level is AccessLevel.ADMIN
+
+
+_HOUSE_OVERVIEW_TOPICS: Final[frozenset[FrontendUpdateTopic]] = frozenset(
+    {
+        FRONTEND_TOPIC_FLOW,
+        FRONTEND_TOPIC_CLIMATE,
+        FRONTEND_TOPIC_FILTERS,
+        FRONTEND_TOPIC_GATEWAY,
+        FRONTEND_TOPIC_HEALTH,
+        FRONTEND_TOPIC_ROOM,
+        FRONTEND_TOPIC_DIAGNOSTICS,
+    }
+)
+_ROOM_OVERVIEW_TOPICS: Final[frozenset[FrontendUpdateTopic]] = frozenset(
+    {
+        FRONTEND_TOPIC_FLOW,
+        FRONTEND_TOPIC_CLIMATE,
+        FRONTEND_TOPIC_FILTERS,
+        FRONTEND_TOPIC_SETTINGS,
+        FRONTEND_TOPIC_SCHEDULE,
+        FRONTEND_TOPIC_GATEWAY,
+        FRONTEND_TOPIC_HEALTH,
+        FRONTEND_TOPIC_ROOM,
+        FRONTEND_TOPIC_DIAGNOSTICS,
+    }
+)
+_CROSS_VENTILATION_TOPICS: Final[frozenset[FrontendUpdateTopic]] = frozenset(
+    {
+        FRONTEND_TOPIC_FLOW,
+        FRONTEND_TOPIC_GATEWAY,
+        FRONTEND_TOPIC_HEALTH,
+        FRONTEND_TOPIC_ROOM,
+        FRONTEND_TOPIC_DIAGNOSTICS,
+    }
+)
+_CLIMATE_HISTORY_META_TOPICS: Final[frozenset[FrontendUpdateTopic]] = frozenset(
+    {
+        FRONTEND_TOPIC_FLOW,
+        FRONTEND_TOPIC_CLIMATE,
+        FRONTEND_TOPIC_SETTINGS,
+        FRONTEND_TOPIC_GATEWAY,
+        FRONTEND_TOPIC_ROOM,
+        FRONTEND_TOPIC_DIAGNOSTICS,
+    }
+)
+_CLIMATE_MATRIX_TOPICS: Final[frozenset[FrontendUpdateTopic]] = frozenset(
+    {
+        FRONTEND_TOPIC_FLOW,
+        FRONTEND_TOPIC_CLIMATE,
+        FRONTEND_TOPIC_GATEWAY,
+        FRONTEND_TOPIC_ROOM,
+        FRONTEND_TOPIC_DIAGNOSTICS,
+    }
+)
+_UNIT_SETTINGS_TOPICS: Final[frozenset[FrontendUpdateTopic]] = frozenset(
+    {
+        FRONTEND_TOPIC_SETTINGS,
+        FRONTEND_TOPIC_GATEWAY,
+        FRONTEND_TOPIC_ROOM,
+        FRONTEND_TOPIC_DIAGNOSTICS,
+    }
+)
+_UNIT_SCHEDULE_TOPICS: Final[frozenset[FrontendUpdateTopic]] = frozenset(
+    {
+        FRONTEND_TOPIC_SCHEDULE,
+        FRONTEND_TOPIC_GATEWAY,
+        FRONTEND_TOPIC_ROOM,
+        FRONTEND_TOPIC_DIAGNOSTICS,
+    }
+)
+_DEVICE_CONFIG_HUB_TOPICS: Final[frozenset[FrontendUpdateTopic]] = frozenset(
+    {
+        FRONTEND_TOPIC_SETTINGS,
+        FRONTEND_TOPIC_SCHEDULE,
+        FRONTEND_TOPIC_GATEWAY,
+        FRONTEND_TOPIC_ROOM,
+        FRONTEND_TOPIC_DIAGNOSTICS,
+    }
+)
+_INTEGRATION_SETTINGS_TOPICS: Final[frozenset[FrontendUpdateTopic]] = frozenset(
+    {
+        FRONTEND_TOPIC_CONFIG,
+        FRONTEND_TOPIC_GATEWAY,
+        FRONTEND_TOPIC_HEALTH,
+        FRONTEND_TOPIC_DIAGNOSTICS,
+    }
+)
+_FILTER_MAINTENANCE_TOPICS: Final[frozenset[FrontendUpdateTopic]] = frozenset(
+    {
+        FRONTEND_TOPIC_FILTERS,
+        FRONTEND_TOPIC_GATEWAY,
+        FRONTEND_TOPIC_ROOM,
+        FRONTEND_TOPIC_DIAGNOSTICS,
+    }
+)
+_SYSTEM_HEALTH_TOPICS: Final[frozenset[FrontendUpdateTopic]] = frozenset(
+    {
+        FRONTEND_TOPIC_HEALTH,
+        FRONTEND_TOPIC_GATEWAY,
+        FRONTEND_TOPIC_DIAGNOSTICS,
+    }
+)
 
 
 WIDGET_COMMAND_SPECS: Final[tuple[WidgetCommandSpec, ...]] = (
@@ -587,7 +791,7 @@ WIDGET_COMMAND_SPECS: Final[tuple[WidgetCommandSpec, ...]] = (
         subscribe_type=WS_TYPE_SUBSCRIBE_HOUSE_OVERVIEW,
         builder=build_house_overview_response,
         pass_is_admin=True,
-        topics=ALL_SUBSCRIPTION_TOPICS,
+        topics=_HOUSE_OVERVIEW_TOPICS,
     ),
     WidgetCommandSpec(
         ws_type=WS_TYPE_ROOM_OVERVIEW,
@@ -597,14 +801,14 @@ WIDGET_COMMAND_SPECS: Final[tuple[WidgetCommandSpec, ...]] = (
         include_entity_id=True,
         pass_is_admin=True,
         scope_to_room=True,
-        topics=ALL_SUBSCRIPTION_TOPICS,
+        topics=_ROOM_OVERVIEW_TOPICS,
     ),
     WidgetCommandSpec(
         ws_type=WS_TYPE_CROSS_VENTILATION,
         subscribe_type=WS_TYPE_SUBSCRIBE_CROSS_VENTILATION,
         builder=build_cross_ventilation_response,
         pass_is_admin=True,
-        topics=ALL_SUBSCRIPTION_TOPICS,
+        topics=_CROSS_VENTILATION_TOPICS,
     ),
     WidgetCommandSpec(
         ws_type=WS_TYPE_CLIMATE_HISTORY_META,
@@ -615,13 +819,13 @@ WIDGET_COMMAND_SPECS: Final[tuple[WidgetCommandSpec, ...]] = (
         include_scope=True,
         # Must stay unscoped even in scope="room" so available_units tracks all rooms.
         scope_to_room=False,
-        topics=ALL_SUBSCRIPTION_TOPICS,
+        topics=_CLIMATE_HISTORY_META_TOPICS,
     ),
     WidgetCommandSpec(
         ws_type=WS_TYPE_CLIMATE_MATRIX,
         subscribe_type=WS_TYPE_SUBSCRIBE_CLIMATE_MATRIX,
         builder=build_climate_matrix_response,
-        topics=ALL_SUBSCRIPTION_TOPICS,
+        topics=_CLIMATE_MATRIX_TOPICS,
     ),
     WidgetCommandSpec(
         ws_type=WS_TYPE_UNIT_SETTINGS,
@@ -631,7 +835,7 @@ WIDGET_COMMAND_SPECS: Final[tuple[WidgetCommandSpec, ...]] = (
         include_entity_id=True,
         pass_is_admin=True,
         scope_to_room=True,
-        topics=ALL_SUBSCRIPTION_TOPICS,
+        topics=_UNIT_SETTINGS_TOPICS,
     ),
     WidgetCommandSpec(
         ws_type=WS_TYPE_UNIT_SCHEDULE,
@@ -641,7 +845,7 @@ WIDGET_COMMAND_SPECS: Final[tuple[WidgetCommandSpec, ...]] = (
         include_entity_id=True,
         pass_is_admin=True,
         scope_to_room=True,
-        topics=ALL_SUBSCRIPTION_TOPICS,
+        topics=_UNIT_SCHEDULE_TOPICS,
     ),
     WidgetCommandSpec(
         ws_type=WS_TYPE_DEVICE_CONFIG_HUB,
@@ -649,29 +853,30 @@ WIDGET_COMMAND_SPECS: Final[tuple[WidgetCommandSpec, ...]] = (
         builder=build_device_config_hub_response,
         pass_is_admin=True,
         scope_to_room=False,
-        topics=ALL_SUBSCRIPTION_TOPICS,
+        topics=_DEVICE_CONFIG_HUB_TOPICS,
     ),
     WidgetCommandSpec(
         ws_type=WS_TYPE_INTEGRATION_SETTINGS,
         subscribe_type=WS_TYPE_SUBSCRIBE_INTEGRATION_SETTINGS,
         builder=build_integration_settings_response,
         pass_is_admin=True,
+        access_level=AccessLevel.ADMIN,
         scope_to_room=False,
-        topics=frozenset({FRONTEND_TOPIC_CONFIG, FRONTEND_TOPIC_DIAGNOSTICS}),
+        topics=_INTEGRATION_SETTINGS_TOPICS,
     ),
     WidgetCommandSpec(
         ws_type=WS_TYPE_FILTER_MAINTENANCE,
         subscribe_type=WS_TYPE_SUBSCRIBE_FILTER_MAINTENANCE,
         builder=build_filter_maintenance_response,
         pass_is_admin=True,
-        topics=ALL_SUBSCRIPTION_TOPICS,
+        topics=_FILTER_MAINTENANCE_TOPICS,
     ),
     WidgetCommandSpec(
         ws_type=WS_TYPE_SYSTEM_HEALTH,
         subscribe_type=WS_TYPE_SUBSCRIBE_SYSTEM_HEALTH,
         builder=build_system_health_response,
         pass_is_admin=True,
-        topics=ALL_SUBSCRIPTION_TOPICS,
+        topics=_SYSTEM_HEALTH_TOPICS,
     ),
 )
 
@@ -691,8 +896,25 @@ def _widget_command_schema(ws_type: str, spec: WidgetCommandSpec) -> vol.Schema:
     return websocket_api.BASE_COMMAND_MESSAGE_SCHEMA.extend(fields)
 
 
+def _connection_is_active(connection: websocket_api.ActiveConnection) -> bool:
+    user = getattr(connection, "user", None)
+    return user is not None and getattr(user, "is_active", True) is True
+
+
 def _connection_is_admin(connection: websocket_api.ActiveConnection) -> bool:
-    return getattr(getattr(connection, "user", None), "is_admin", False) is True
+    user = getattr(connection, "user", None)
+    return getattr(user, "is_admin", False) is True and _connection_is_active(connection)
+
+
+def _serialize_cross_vent_favorite(favorite: CrossVentFavorite) -> CrossVentFavoritePayload:
+    return {
+        "id": favorite.id,
+        "name": favorite.name,
+        "supply_rooms": list(favorite.supply_rooms),
+        "extract_rooms": list(favorite.extract_rooms),
+        "flow": favorite.flow,
+        "created_at": favorite.created_at,
+    }
 
 
 def _resolve_ws_language(hass: HomeAssistant, msg: Mapping[str, Any]) -> str:
@@ -780,10 +1002,36 @@ def _make_oneshot_handler(
         connection: websocket_api.ActiveConnection,
         msg: dict[str, Any],
     ) -> None:
+        if spec.require_admin and not _connection_is_admin(connection):
+            _send_ws_action_error(
+                hass,
+                connection,
+                msg,
+                websocket_api.ERR_UNAUTHORIZED,
+                command=spec.ws_type,
+            )
+            return
         kwargs = _extract_widget_kwargs(spec, msg)
         connection.send_result(msg["id"], _build_widget_payload(spec, hass, connection, kwargs))
 
+    if spec.require_admin:
+        return websocket_api.require_admin(_handler)
     return _handler
+
+
+def _subscription_scope_key(
+    spec: WidgetCommandSpec,
+    kwargs: Mapping[str, str | None],
+    initial: Mapping[str, Any],
+) -> str | None:
+    resolved_unit = (
+        opt_str(initial.get("unit_key")) or kwargs.get("unit") or kwargs.get("entity_id")
+    )
+    if spec.include_scope:
+        return f"scope={kwargs.get('scope') or ''}|unit={resolved_unit or ''}"
+    if spec.include_unit:
+        return resolved_unit
+    return None
 
 
 def _make_subscribe_handler(
@@ -795,22 +1043,74 @@ def _make_subscribe_handler(
         connection: websocket_api.ActiveConnection,
         msg: dict[str, Any],
     ) -> None:
+        if spec.require_admin and not _connection_is_admin(connection):
+            _send_ws_action_error(
+                hass,
+                connection,
+                msg,
+                websocket_api.ERR_UNAUTHORIZED,
+                command=spec.subscribe_type,
+            )
+            return
         kwargs = _extract_widget_kwargs(spec, msg)
+        canonical_kwargs: dict[str, str | None] = dict(kwargs)
+        msg_id: int = msg["id"]
+        is_admin = _connection_is_admin(connection) if spec.pass_is_admin else False
+        resolved_lang = _resolve_ws_language(hass, msg)
+
+        @callback
+        def _build_for_admin(admin_flag: bool) -> Mapping[str, Any]:
+            if spec.pass_is_admin:
+                return spec.builder(hass, **canonical_kwargs, is_admin=admin_flag)
+            return spec.builder(hass, **canonical_kwargs)
 
         @callback
         def _build_payload() -> Mapping[str, Any]:
-            return _build_widget_payload(spec, hass, connection, kwargs)
+            return _build_for_admin(is_admin)
+
+        @callback
+        def _resolve_share_key(initial: Mapping[str, Any]) -> SharedStreamKey:
+            resolved_entry_id = opt_str(initial.get("entry_id")) or kwargs.get("entry_id")
+            resolved_language = opt_str(initial.get("language")) or resolved_lang
+            if resolved_entry_id is not None:
+                canonical_kwargs["entry_id"] = resolved_entry_id
+            canonical_kwargs["language"] = resolved_language
+            if (
+                spec.include_unit
+                and (resolved_unit := opt_str(initial.get("unit_key"))) is not None
+            ):
+                canonical_kwargs["unit"] = resolved_unit
+                if spec.include_entity_id:
+                    canonical_kwargs["entity_id"] = None
+            return SharedStreamKey(
+                widget_type=spec.ws_type,
+                entry_id=resolved_entry_id,
+                scope_key=_subscription_scope_key(spec, kwargs, initial),
+                is_admin=is_admin,
+                language=resolved_language,
+            )
 
         subscribe_widget_payload(
             hass,
             connection,
-            msg["id"],
+            msg_id,
             build_payload=_build_payload,
             topics=spec.topics,
             scope_to_room=spec.scope_to_room,
             language=kwargs.get("language"),
+            share_key=_resolve_share_key,
+            is_admin=is_admin,
+            check_is_admin=(
+                (lambda: _connection_is_admin(connection))
+                if (spec.pass_is_admin or spec.require_admin)
+                else None
+            ),
+            require_admin=spec.require_admin,
+            build_for_admin=_build_for_admin if spec.pass_is_admin else None,
         )
 
+    if spec.require_admin:
+        return websocket_api.require_admin(_handler)
     return _handler
 
 
@@ -1094,11 +1394,17 @@ def _ws_handle_start_self_test(
         )
         return
     except HomeAssistantError as err:
+        translation_key = opt_str(getattr(err, "translation_key", None))
+        error_code = (
+            "already_running"
+            if translation_key in (None, "self_test_already_running")
+            else "action_failed"
+        )
         _send_ws_action_error(
             hass,
             connection,
             msg,
-            "already_running",
+            error_code,
             command=WS_TYPE_START_SELF_TEST,
             err=err,
             entry_id=coordinator.entry_id,
@@ -1116,14 +1422,12 @@ def _ws_handle_start_self_test(
         )
         return
 
-    connection.send_result(
-        msg["id"],
-        {
-            "started": True,
-            "entry_id": coordinator.entry_id,
-            "target_room_keys": list(target_keys),
-        },
-    )
+    payload: StartSelfTestResponsePayload = {
+        "started": True,
+        "entry_id": coordinator.entry_id,
+        "target_room_keys": list(target_keys),
+    }
+    connection.send_result(msg["id"], payload)
 
 
 @websocket_api.require_admin
@@ -1149,7 +1453,8 @@ def _ws_handle_cancel_self_test(
     coordinator, _ = resolved
     runner = getattr(coordinator, "self_test", None) if coordinator is not None else None
     cancelled = runner.cancel() if isinstance(runner, SelfTestRunner) else False
-    connection.send_result(msg["id"], {"cancelled": cancelled})
+    payload: CancelSelfTestResponsePayload = {"cancelled": cancelled}
+    connection.send_result(msg["id"], payload)
 
 
 @websocket_api.require_admin
@@ -1183,7 +1488,7 @@ async def _ws_handle_acknowledge_filter_check(
         )
         return
 
-    async def _action() -> dict[str, object]:
+    async def _action() -> AcknowledgeFilterCheckResponsePayload:
         ack_at = await ack_fn(room.key)
         return {
             "acknowledged": True,
@@ -1220,7 +1525,7 @@ async def _ws_handle_set_unit_settings(
     assert room is not None
     settings: dict[str, DeviceSettingValue] = msg["settings"]
 
-    async def _action() -> dict[str, object]:
+    async def _action() -> SetUnitSettingsResponsePayload:
         applied = await coordinator.async_set_unit_settings(room.key, settings)
         return {"unit_key": room.key, "applied": applied}
 
@@ -1251,7 +1556,7 @@ async def _ws_handle_sync_device_settings(
     coordinator, room = resolved
     include_schedule: bool = msg["include_schedule"]
 
-    async def _action() -> dict[str, object]:
+    async def _action() -> SyncDeviceSettingsResponsePayload:
         raw = await coordinator.async_sync_device_settings(
             unit=room.key if room is not None else None,
             include_schedule=include_schedule,
@@ -1322,7 +1627,7 @@ async def _ws_handle_copy_device_settings(
             if spec.group in group_set
         ]
 
-    async def _action() -> dict[str, object]:
+    async def _action() -> CopyDeviceSettingsResponsePayload:
         results = await coordinator.async_copy_device_settings(
             source_room.key,
             [target.key for target in targets],
@@ -1370,7 +1675,7 @@ async def _ws_handle_refresh_schedule(
     coordinator, room = resolved
     assert room is not None
 
-    async def _action() -> dict[str, object]:
+    async def _action() -> UnitScheduleMutationResponsePayload:
         points = await coordinator.async_refresh_schedule(room.key)
         return {
             "unit_key": room.key,
@@ -1405,7 +1710,7 @@ async def _ws_handle_save_schedule_point(
     coordinator, room = resolved
     assert room is not None
 
-    async def _action() -> dict[str, object]:
+    async def _action() -> UnitScheduleMutationResponsePayload:
         days: list[int] = msg["days"]
         slot: int | None = msg.get("slot")
         if slot is not None and len(days) != 1:
@@ -1480,7 +1785,7 @@ async def _ws_handle_delete_schedule_point(
     coordinator, room = resolved
     assert room is not None
 
-    async def _action() -> dict[str, object]:
+    async def _action() -> UnitScheduleMutationResponsePayload:
         expected_ts = _parse_expected_timestamp(msg)
         slot: int = msg["slot"]
         points = await coordinator.async_delete_schedule_point(
@@ -1519,7 +1824,7 @@ async def _ws_handle_clear_schedule(
     coordinator, room = resolved
     assert room is not None
 
-    async def _action() -> dict[str, object]:
+    async def _action() -> UnitScheduleMutationResponsePayload:
         points = await coordinator.async_clear_schedule(room.key)
         return {
             "unit_key": room.key,
@@ -1564,7 +1869,7 @@ async def _ws_handle_copy_schedule(
     if targets is None:
         return
 
-    async def _action() -> dict[str, object]:
+    async def _action() -> CopyScheduleResponsePayload:
         results = await coordinator.async_copy_schedule(
             source_room.key, [target.key for target in targets]
         )
@@ -1639,7 +1944,7 @@ async def _ws_handle_start_unit_pairing(
         pairing_code = raw_pairing_code
     target_slave: int | None = msg.get("target_slave")
 
-    async def _action() -> Mapping[str, object]:
+    async def _action() -> GatewayPairingPayload:
         snapshot = await coordinator.async_start_unit_pairing(
             mode=mode,
             series=series,
@@ -1679,7 +1984,7 @@ async def _ws_handle_cancel_unit_pairing(
         return
     coordinator, _ = resolved
 
-    async def _action() -> Mapping[str, object]:
+    async def _action() -> GatewayPairingPayload:
         snapshot = await coordinator.async_cancel_unit_pairing()
         return serialize_pairing_snapshot(snapshot)
 
@@ -1716,7 +2021,7 @@ async def _ws_handle_complete_unit_pairing(
     unit_name: str = msg["name"]
     profile: str = msg["profile"]
 
-    async def _action() -> dict[str, object]:
+    async def _action() -> CompleteUnitPairingResponsePayload:
         subentry = await coordinator.async_complete_unit_pairing(
             name=unit_name,
             profile=profile,
@@ -1761,7 +2066,7 @@ async def _ws_handle_unbind_unit(
     slave: int = msg["slave"]
     remove_from_ha: bool = msg["remove_from_ha"]
 
-    async def _action() -> dict[str, object]:
+    async def _action() -> UnbindUnitResponsePayload:
         entry = hass.config_entries.async_get_entry(coordinator.entry_id)
         had_subentry = entry is not None and any(
             int(sub.data[CONF_SLAVE]) == slave for sub in unit_subentries(entry)
@@ -1805,7 +2110,7 @@ async def _ws_handle_sync_gateway_time_settings(
         return
     coordinator, _ = resolved
 
-    async def _action() -> dict[str, object]:
+    async def _action() -> SyncGatewayTimeSettingsResponsePayload:
         status = await coordinator.async_sync_gateway_time_settings()
         (
             clock_state,
@@ -1853,7 +2158,7 @@ async def _ws_handle_reboot_gateway(
         return
     coordinator, _ = resolved
 
-    async def _action() -> dict[str, object]:
+    async def _action() -> RebootGatewayResponsePayload:
         await coordinator.async_soft_reboot_gateway()
         return {"rebooted": True}
 
@@ -1888,7 +2193,7 @@ async def _ws_handle_set_integration_settings(
         return
     coordinator, _ = resolved
 
-    async def _action() -> Mapping[str, object]:
+    async def _action() -> SetIntegrationSettingsResponsePayload:
         entry = hass.config_entries.async_get_entry(coordinator.entry_id)
         if entry is None:
             raise HomeAssistantError(t(_resolve_ws_language(hass, msg), "ws_errors.not_loaded"))
@@ -1923,48 +2228,288 @@ async def _ws_handle_set_integration_settings(
     )
 
 
-_STATIC_WS_COMMANDS: Final[
-    tuple[tuple[str, websocket_api.WebSocketCommandHandler, vol.Schema], ...]
-] = (
-    (WS_TYPE_DASHBOARD_CONFIG, _ws_handle_dashboard_config, _DASHBOARD_CONFIG_SCHEMA),
-    (WS_TYPE_START_SELF_TEST, _ws_handle_start_self_test, _START_SELF_TEST_SCHEMA),
-    (WS_TYPE_CANCEL_SELF_TEST, _ws_handle_cancel_self_test, _CANCEL_SELF_TEST_SCHEMA),
-    (WS_TYPE_START_UNIT_PAIRING, _ws_handle_start_unit_pairing, _START_UNIT_PAIRING_SCHEMA),
-    (WS_TYPE_CANCEL_UNIT_PAIRING, _ws_handle_cancel_unit_pairing, _CANCEL_UNIT_PAIRING_SCHEMA),
-    (
+def _resolve_favorite_room_keys(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: Mapping[str, Any],
+    coordinator: MeltemDataUpdateCoordinator,
+    raw_rooms: list[str],
+    *,
+    command: str,
+) -> list[str] | None:
+    keys: list[str] = []
+    for raw_room in raw_rooms:
+        room = resolve_room(hass, coordinator, unit=opt_str(raw_room))
+        if room is None:
+            _send_ws_action_error(hass, connection, msg, "invalid_unit", command=command)
+            return None
+        keys.append(room.key)
+    return keys
+
+
+@websocket_api.async_response
+async def _ws_handle_save_cross_vent_favorite(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Create or update a saved per-gateway cross-ventilation favorite."""
+
+    if not _connection_is_active(connection):
+        _send_ws_action_error(
+            hass,
+            connection,
+            msg,
+            websocket_api.ERR_UNAUTHORIZED,
+            command=WS_TYPE_SAVE_CROSS_VENT_FAVORITE,
+        )
+        return
+    ok, coordinator = _resolve_strict_mutation_coordinator(
+        hass,
+        connection,
+        msg,
+        command=WS_TYPE_SAVE_CROSS_VENT_FAVORITE,
+    )
+    if not ok or coordinator is None:
+        return
+    if coordinator.cross_vent_favorites_store is None:
+        _send_ws_action_error(
+            hass,
+            connection,
+            msg,
+            "store_unavailable",
+            command=WS_TYPE_SAVE_CROSS_VENT_FAVORITE,
+        )
+        return
+    supply_keys = _resolve_favorite_room_keys(
+        hass,
+        connection,
+        msg,
+        coordinator,
+        msg["supply_rooms"],
+        command=WS_TYPE_SAVE_CROSS_VENT_FAVORITE,
+    )
+    if supply_keys is None:
+        return
+    extract_keys = _resolve_favorite_room_keys(
+        hass,
+        connection,
+        msg,
+        coordinator,
+        msg["extract_rooms"],
+        command=WS_TYPE_SAVE_CROSS_VENT_FAVORITE,
+    )
+    if extract_keys is None:
+        return
+
+    async def _action() -> SaveCrossVentFavoriteResponsePayload:
+        saved = await coordinator.async_save_cross_vent_favorite(
+            name=msg["name"],
+            supply_rooms=supply_keys,
+            extract_rooms=extract_keys,
+            flow=msg["flow"],
+            favorite_id=opt_str(msg.get("favorite_id")),
+        )
+        return {
+            "favorite": _serialize_cross_vent_favorite(saved),
+            "saved_favorites": [
+                _serialize_cross_vent_favorite(fav) for fav in coordinator.cross_vent_favorites()
+            ],
+        }
+
+    await _run_ws_mutation(
+        hass,
+        connection,
+        msg,
+        command=WS_TYPE_SAVE_CROSS_VENT_FAVORITE,
+        action=_action,
+        entry_id=coordinator.entry_id,
+    )
+
+
+@websocket_api.async_response
+async def _ws_handle_delete_cross_vent_favorite(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Delete one saved per-gateway cross-ventilation favorite by ID."""
+
+    if not _connection_is_active(connection):
+        _send_ws_action_error(
+            hass,
+            connection,
+            msg,
+            websocket_api.ERR_UNAUTHORIZED,
+            command=WS_TYPE_DELETE_CROSS_VENT_FAVORITE,
+        )
+        return
+    ok, coordinator = _resolve_strict_mutation_coordinator(
+        hass,
+        connection,
+        msg,
+        command=WS_TYPE_DELETE_CROSS_VENT_FAVORITE,
+    )
+    if not ok or coordinator is None:
+        return
+    if coordinator.cross_vent_favorites_store is None:
+        _send_ws_action_error(
+            hass,
+            connection,
+            msg,
+            "store_unavailable",
+            command=WS_TYPE_DELETE_CROSS_VENT_FAVORITE,
+        )
+        return
+
+    async def _action() -> DeleteCrossVentFavoriteResponsePayload:
+        fav_id = str(msg["favorite_id"]).strip()
+        deleted = await coordinator.async_delete_cross_vent_favorite(fav_id)
+        return {
+            "deleted": deleted,
+            "id": fav_id,
+            "saved_favorites": [
+                _serialize_cross_vent_favorite(fav) for fav in coordinator.cross_vent_favorites()
+            ],
+        }
+
+    await _run_ws_mutation(
+        hass,
+        connection,
+        msg,
+        command=WS_TYPE_DELETE_CROSS_VENT_FAVORITE,
+        action=_action,
+        entry_id=coordinator.entry_id,
+    )
+
+
+STATIC_WS_COMMANDS: Final[tuple[StaticWsCommandSpec, ...]] = (
+    StaticWsCommandSpec(
+        WS_TYPE_DASHBOARD_CONFIG,
+        _ws_handle_dashboard_config,
+        _DASHBOARD_CONFIG_SCHEMA,
+        AccessLevel.PUBLIC,
+    ),
+    StaticWsCommandSpec(
+        WS_TYPE_SAVE_CROSS_VENT_FAVORITE,
+        _ws_handle_save_cross_vent_favorite,
+        _SAVE_CROSS_VENT_FAVORITE_SCHEMA,
+        AccessLevel.PUBLIC,
+    ),
+    StaticWsCommandSpec(
+        WS_TYPE_DELETE_CROSS_VENT_FAVORITE,
+        _ws_handle_delete_cross_vent_favorite,
+        _DELETE_CROSS_VENT_FAVORITE_SCHEMA,
+        AccessLevel.PUBLIC,
+    ),
+    StaticWsCommandSpec(
+        WS_TYPE_START_SELF_TEST,
+        _ws_handle_start_self_test,
+        _START_SELF_TEST_SCHEMA,
+        AccessLevel.ADMIN,
+    ),
+    StaticWsCommandSpec(
+        WS_TYPE_CANCEL_SELF_TEST,
+        _ws_handle_cancel_self_test,
+        _CANCEL_SELF_TEST_SCHEMA,
+        AccessLevel.ADMIN,
+    ),
+    StaticWsCommandSpec(
+        WS_TYPE_START_UNIT_PAIRING,
+        _ws_handle_start_unit_pairing,
+        _START_UNIT_PAIRING_SCHEMA,
+        AccessLevel.ADMIN,
+    ),
+    StaticWsCommandSpec(
+        WS_TYPE_CANCEL_UNIT_PAIRING,
+        _ws_handle_cancel_unit_pairing,
+        _CANCEL_UNIT_PAIRING_SCHEMA,
+        AccessLevel.ADMIN,
+    ),
+    StaticWsCommandSpec(
         WS_TYPE_COMPLETE_UNIT_PAIRING,
         _ws_handle_complete_unit_pairing,
         _COMPLETE_UNIT_PAIRING_SCHEMA,
+        AccessLevel.ADMIN,
     ),
-    (WS_TYPE_UNBIND_UNIT, _ws_handle_unbind_unit, _UNBIND_UNIT_SCHEMA),
-    (
+    StaticWsCommandSpec(
+        WS_TYPE_UNBIND_UNIT,
+        _ws_handle_unbind_unit,
+        _UNBIND_UNIT_SCHEMA,
+        AccessLevel.ADMIN,
+    ),
+    StaticWsCommandSpec(
         WS_TYPE_SYNC_GATEWAY_TIME_SETTINGS,
         _ws_handle_sync_gateway_time_settings,
         _SYNC_GATEWAY_TIME_SETTINGS_SCHEMA,
+        AccessLevel.ADMIN,
     ),
-    (WS_TYPE_REBOOT_GATEWAY, _ws_handle_reboot_gateway, _REBOOT_GATEWAY_SCHEMA),
-    (
+    StaticWsCommandSpec(
+        WS_TYPE_REBOOT_GATEWAY,
+        _ws_handle_reboot_gateway,
+        _REBOOT_GATEWAY_SCHEMA,
+        AccessLevel.ADMIN,
+    ),
+    StaticWsCommandSpec(
         WS_TYPE_ACKNOWLEDGE_FILTER_CHECK,
         _ws_handle_acknowledge_filter_check,
         _ACKNOWLEDGE_FILTER_CHECK_SCHEMA,
+        AccessLevel.ADMIN,
     ),
-    (
+    StaticWsCommandSpec(
         WS_TYPE_SET_INTEGRATION_SETTINGS,
         _ws_handle_set_integration_settings,
         _SET_INTEGRATION_SETTINGS_SCHEMA,
+        AccessLevel.ADMIN,
     ),
-    (WS_TYPE_SET_UNIT_SETTINGS, _ws_handle_set_unit_settings, _SET_UNIT_SETTINGS_SCHEMA),
-    (WS_TYPE_SYNC_DEVICE_SETTINGS, _ws_handle_sync_device_settings, _SYNC_DEVICE_SETTINGS_SCHEMA),
-    (WS_TYPE_COPY_DEVICE_SETTINGS, _ws_handle_copy_device_settings, _COPY_DEVICE_SETTINGS_SCHEMA),
-    (WS_TYPE_REFRESH_SCHEDULE, _ws_handle_refresh_schedule, _REFRESH_SCHEDULE_SCHEMA),
-    (WS_TYPE_SAVE_SCHEDULE_POINT, _ws_handle_save_schedule_point, _SAVE_SCHEDULE_POINT_SCHEMA),
-    (
+    StaticWsCommandSpec(
+        WS_TYPE_SET_UNIT_SETTINGS,
+        _ws_handle_set_unit_settings,
+        _SET_UNIT_SETTINGS_SCHEMA,
+        AccessLevel.ADMIN,
+    ),
+    StaticWsCommandSpec(
+        WS_TYPE_SYNC_DEVICE_SETTINGS,
+        _ws_handle_sync_device_settings,
+        _SYNC_DEVICE_SETTINGS_SCHEMA,
+        AccessLevel.ADMIN,
+    ),
+    StaticWsCommandSpec(
+        WS_TYPE_COPY_DEVICE_SETTINGS,
+        _ws_handle_copy_device_settings,
+        _COPY_DEVICE_SETTINGS_SCHEMA,
+        AccessLevel.ADMIN,
+    ),
+    StaticWsCommandSpec(
+        WS_TYPE_REFRESH_SCHEDULE,
+        _ws_handle_refresh_schedule,
+        _REFRESH_SCHEDULE_SCHEMA,
+        AccessLevel.ADMIN,
+    ),
+    StaticWsCommandSpec(
+        WS_TYPE_SAVE_SCHEDULE_POINT,
+        _ws_handle_save_schedule_point,
+        _SAVE_SCHEDULE_POINT_SCHEMA,
+        AccessLevel.ADMIN,
+    ),
+    StaticWsCommandSpec(
         WS_TYPE_DELETE_SCHEDULE_POINT,
         _ws_handle_delete_schedule_point,
         _DELETE_SCHEDULE_POINT_SCHEMA,
+        AccessLevel.ADMIN,
     ),
-    (WS_TYPE_CLEAR_SCHEDULE, _ws_handle_clear_schedule, _CLEAR_SCHEDULE_SCHEMA),
-    (WS_TYPE_COPY_SCHEDULE, _ws_handle_copy_schedule, _COPY_SCHEDULE_SCHEMA),
+    StaticWsCommandSpec(
+        WS_TYPE_CLEAR_SCHEDULE,
+        _ws_handle_clear_schedule,
+        _CLEAR_SCHEDULE_SCHEMA,
+        AccessLevel.ADMIN,
+    ),
+    StaticWsCommandSpec(
+        WS_TYPE_COPY_SCHEDULE,
+        _ws_handle_copy_schedule,
+        _COPY_SCHEDULE_SCHEMA,
+        AccessLevel.ADMIN,
+    ),
 )
 
 
@@ -1972,19 +2517,24 @@ _STATIC_WS_COMMANDS: Final[
 def register_ws_commands(hass: HomeAssistant) -> None:
     """Register all one-shot and push-subscription Meltem WebSocket commands."""
 
-    for ws_type, handler, schema in _STATIC_WS_COMMANDS:
-        websocket_api.async_register_command(hass, ws_type, handler, schema)
-
-    for spec in WIDGET_COMMAND_SPECS:
+    for static_spec in STATIC_WS_COMMANDS:
         websocket_api.async_register_command(
             hass,
-            spec.ws_type,
-            _make_oneshot_handler(spec),
-            _widget_command_schema(spec.ws_type, spec),
+            static_spec.ws_type,
+            static_spec.handler,
+            static_spec.schema,
+        )
+
+    for widget_spec in WIDGET_COMMAND_SPECS:
+        websocket_api.async_register_command(
+            hass,
+            widget_spec.ws_type,
+            _make_oneshot_handler(widget_spec),
+            _widget_command_schema(widget_spec.ws_type, widget_spec),
         )
         websocket_api.async_register_command(
             hass,
-            spec.subscribe_type,
-            _make_subscribe_handler(spec),
-            _widget_command_schema(spec.subscribe_type, spec),
+            widget_spec.subscribe_type,
+            _make_subscribe_handler(widget_spec),
+            _widget_command_schema(widget_spec.subscribe_type, widget_spec),
         )

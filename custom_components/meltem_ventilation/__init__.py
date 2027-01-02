@@ -13,16 +13,17 @@ decisions stay in ``coordinator.py``.
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import math
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import replace
 from functools import partial
 
 from homeassistant.components.modbus import async_get_unit
-from homeassistant.const import Platform
-from homeassistant.core import HomeAssistant
+from homeassistant.const import EVENT_HOMEASSISTANT_STOP, Platform
+from homeassistant.core import Event, HomeAssistant
 from homeassistant.exceptions import (
     ConfigEntryError,
     ConfigEntryNotReady,
@@ -41,7 +42,9 @@ from .const import (
     profile_label,
 )
 from .coordinator import PENDING_DEVICE_NAME_RESET_KEY, MeltemDataUpdateCoordinator
+from .cross_vent_favorites_store import CrossVentFavoritesStore
 from .cumulative_diagnostics import CumulativeDiagnostics
+from .debounced_store import DebouncedJsonStore
 from .device_config_store import DeviceConfigStore
 from .entity import gateway_device_info, gateway_entity_platforms, room_entity_platforms
 from .filter_maintenance import FilterMaintenanceStore
@@ -68,6 +71,7 @@ from .migration import async_migrate_entry
 from .modbus_client import MeltemModbusClient
 from .modbus_helpers import MeltemModbusError
 from .models import (
+    CoordinatorClient,
     GatewayIdentityInfo,
     MeltemIntegrationConfigEntry,
     MeltemRuntimeData,
@@ -89,6 +93,12 @@ __all__ = [
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 _LOGGER = logging.getLogger(__name__)
+_PERSISTED_STORE_CLASSES: tuple[type[DebouncedJsonStore], ...] = (
+    CumulativeDiagnostics,
+    FilterMaintenanceStore,
+    DeviceConfigStore,
+    CrossVentFavoritesStore,
+)
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
@@ -349,13 +359,23 @@ async def _async_unload_failed_setup_platforms(
         )
 
 
+async def _async_close_and_flush_stores(stores: Sequence[DebouncedJsonStore]) -> None:
+    """Close and flush every store in ``stores`` without letting one failure skip the rest."""
+
+    for store in stores:
+        close_fn = getattr(store, "close", None)
+        if callable(close_fn):
+            close_fn()
+    async with contextlib.AsyncExitStack() as stack:
+        for store in reversed(stores):
+            stack.push_async_callback(store.async_flush)
+
+
 async def _async_cleanup_failed_setup(
     hass: HomeAssistant,
     entry: MeltemIntegrationConfigEntry,
     *,
-    cumulative_diagnostics: CumulativeDiagnostics,
-    filter_maintenance: FilterMaintenanceStore | None = None,
-    device_config_store: DeviceConfigStore | None = None,
+    stores: Sequence[DebouncedJsonStore],
     client: MeltemModbusClient | None,
     coordinator: MeltemDataUpdateCoordinator | None,
     forwarded: bool,
@@ -370,18 +390,7 @@ async def _async_cleanup_failed_setup(
             if coordinator is not None:
                 await coordinator.async_shutdown()
             else:
-                try:
-                    try:
-                        cumulative_diagnostics.close()
-                        await cumulative_diagnostics.async_flush()
-                    finally:
-                        if filter_maintenance is not None:
-                            filter_maintenance.close()
-                            await filter_maintenance.async_flush()
-                finally:
-                    if device_config_store is not None:
-                        device_config_store.close()
-                        await device_config_store.async_flush()
+                await _async_close_and_flush_stores(stores)
         finally:
             if client is not None:
                 client.shutdown()
@@ -390,6 +399,25 @@ async def _async_cleanup_failed_setup(
                 del entry.runtime_data
             if sync_sidebar:
                 await async_sync_sidebar_dashboard(hass)
+
+
+async def _async_shutdown_coordinator_and_client(
+    coordinator: MeltemDataUpdateCoordinator,
+    client: CoordinatorClient,
+) -> None:
+    """Shut down the coordinator, undo uncommitted pairing nodes, and close the client."""
+
+    try:
+        try:
+            await coordinator.async_shutdown()
+        finally:
+            pairing = getattr(coordinator, "pairing", None)
+            snapshot = getattr(pairing, "snapshot", None)
+            if getattr(snapshot, "status", None) == "awaiting_completion" and pairing is not None:
+                with contextlib.suppress(Exception):
+                    await pairing.cancel()
+    finally:
+        client.shutdown()
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: MeltemIntegrationConfigEntry) -> bool:
@@ -417,8 +445,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: MeltemIntegrationConfigE
     if get_cached_installation_type(hass) is None:
         await async_cache_installation_type(hass)
     cumulative_diagnostics = await CumulativeDiagnostics.async_create(hass, entry.entry_id)
+    created_stores: list[DebouncedJsonStore] = [cumulative_diagnostics]
     filter_maintenance: FilterMaintenanceStore | None = None
     device_config_store: DeviceConfigStore | None = None
+    cross_vent_favorites_store: CrossVentFavoritesStore | None = None
 
     client: MeltemModbusClient | None = None
     coordinator: MeltemDataUpdateCoordinator | None = None
@@ -427,9 +457,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: MeltemIntegrationConfigE
     setup_completed = False
     try:
         filter_maintenance = await FilterMaintenanceStore.async_create(hass, entry.entry_id)
+        created_stores.append(filter_maintenance)
         filter_maintenance.prune_unknown_rooms(room.key for room in rooms)
         device_config_store = await DeviceConfigStore.async_create(hass, entry.entry_id)
+        created_stores.append(device_config_store)
         device_config_store.prune_for_rooms(rooms)
+        cross_vent_favorites_store = await CrossVentFavoritesStore.async_create(
+            hass, entry.entry_id
+        )
+        created_stores.append(cross_vent_favorites_store)
+        cross_vent_favorites_store.prune_unknown_rooms(room.key for room in rooms)
         # All rooms share one client, and the client asks Home Assistant's modbus
         # integration for its units, so the gateway only ever sees one connection.
         client = MeltemModbusClient(
@@ -451,6 +488,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: MeltemIntegrationConfigE
             cumulative_diagnostics=cumulative_diagnostics,
             filter_maintenance=filter_maintenance,
             device_config_store=device_config_store,
+            cross_vent_favorites_store=cross_vent_favorites_store,
         )
         coordinator.refresh_building_physics_options()
         entry.runtime_data = MeltemRuntimeData(
@@ -470,15 +508,35 @@ async def async_setup_entry(hass: HomeAssistant, entry: MeltemIntegrationConfigE
             initial_refresh.close()
             raise
         entry.async_on_unload(entry.add_update_listener(_async_reload_on_change))
+
+        stop_shutdown_started = False
+        unsub_stop: Callable[[], None] | None = None
+
+        async def _async_shutdown_on_stop(_event: Event) -> None:
+            nonlocal stop_shutdown_started, unsub_stop
+            unsub_stop = None
+            if stop_shutdown_started or coordinator_stopping(coordinator):
+                return
+            stop_shutdown_started = True
+            await _async_shutdown_coordinator_and_client(coordinator, client)
+
+        unsub_stop = hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, _async_shutdown_on_stop)
+
+        def _unsubscribe_stop_listener() -> None:
+            nonlocal unsub_stop
+            if unsub_stop is not None:
+                callback = unsub_stop
+                unsub_stop = None
+                callback()
+
+        entry.async_on_unload(_unsubscribe_stop_listener)
         setup_completed = True
     finally:
         if not setup_completed:
             await _async_cleanup_failed_setup(
                 hass,
                 entry,
-                cumulative_diagnostics=cumulative_diagnostics,
-                filter_maintenance=filter_maintenance,
-                device_config_store=device_config_store,
+                stores=created_stores,
                 client=client,
                 coordinator=coordinator,
                 forwarded=forwarded,
@@ -534,12 +592,11 @@ async def async_unload_entry(hass: HomeAssistant, entry: MeltemIntegrationConfig
     unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unload_ok:
         runtime_data: MeltemRuntimeData = entry.runtime_data
-        try:
-            await runtime_data.coordinator.async_shutdown()
-        finally:
-            # A pending write readback must not reach the link after unloading;
-            # the modbus integration closes the link once the entry releases it.
-            runtime_data.coordinator.client.shutdown()
+        # A pending write readback must not reach the link after unloading;
+        # the modbus integration closes the link once the entry releases it.
+        await _async_shutdown_coordinator_and_client(
+            runtime_data.coordinator, runtime_data.coordinator.client
+        )
         await async_sync_sidebar_dashboard(hass, unloading_entry_id=entry.entry_id)
         if not runtime_data.reload_scheduled:
             async_notify_frontend_update(hass, topic="config")
@@ -550,14 +607,20 @@ async def async_unload_entry(hass: HomeAssistant, entry: MeltemIntegrationConfig
 async def async_remove_entry(hass: HomeAssistant, entry: MeltemIntegrationConfigEntry) -> None:
     """Remove data that belongs to a permanently deleted config entry."""
 
+    pending_resets = hass.data.get(PENDING_DEVICE_NAME_RESET_KEY)
+    if isinstance(pending_resets, set):
+        pending_resets.difference_update(
+            {
+                token
+                for token in pending_resets
+                if isinstance(token, tuple) and len(token) == 2 and token[0] == entry.entry_id
+            }
+        )
+
     try:
-        try:
-            try:
-                await CumulativeDiagnostics.async_remove(hass, entry.entry_id)
-            finally:
-                await FilterMaintenanceStore.async_remove(hass, entry.entry_id)
-        finally:
-            await DeviceConfigStore.async_remove(hass, entry.entry_id)
+        async with contextlib.AsyncExitStack() as stack:
+            for store_cls in reversed(_PERSISTED_STORE_CLASSES):
+                stack.push_async_callback(store_cls.async_remove, hass, entry.entry_id)
     finally:
         await async_sync_sidebar_dashboard(hass, removing_entry_id=entry.entry_id)
         async_notify_frontend_update(hass, topic="config")

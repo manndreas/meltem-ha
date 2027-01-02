@@ -188,6 +188,12 @@ OPERATING_HOURS_REFRESH_SECONDS: Final = 3600
 CONTROL_SETTINGS_REFRESH_SECONDS: Final = 3600
 FILTER_REFRESH_SECONDS: Final = 3600
 AIRFLOW_STALE_AFTER_SECONDS: Final = 30
+# Per-unit Modbus request budgets used to scale staleness, warmup, and fairness
+# bounds smoothly for large multi-unit gateways (up to 15 units) at lower rates
+# while keeping small-gateway defaults equal to the single-unit floor constants.
+FLOW_CYCLE_REQUESTS_PER_UNIT: Final = 3.0
+MEDIUM_CYCLE_REQUESTS_PER_UNIT: Final = 8.0
+STARTUP_WARMUP_REQUESTS_PER_UNIT: Final = 20.0
 # Healthy units reset 40100 roughly every 30 s under active polling (up to
 # ~408 s observed when completely unpolled); exceeding 10 min flags Data health
 # 20 min before the 30 min 40101 offline cutoff.
@@ -810,6 +816,7 @@ GATEWAY_ENTITY_DOMAIN_BY_KEY: Final[Mapping[str, EntityDomain]] = MappingProxyTy
                 "gateway_heat_loss_energy",
                 "gateway_uptime",
                 "gateway_utc_clock",
+                "gateway_clock_status",
                 "gateway_modbus_attempts_total",
                 "gateway_modbus_failures_total",
                 "gateway_link_recycles_total",
@@ -1055,6 +1062,7 @@ __all__ = [
     "FIXED_PARITY",
     "FIXED_STOPBITS",
     "FIXED_TIMEOUT",
+    "FLOW_CYCLE_REQUESTS_PER_UNIT",
     "FLOW_REFRESH_SECONDS",
     "GATEWAY_CLOCK_REFRESH_SECONDS",
     "GATEWAY_CLOCK_RETRY_SECONDS",
@@ -1079,6 +1087,7 @@ __all__ = [
     "MAX_GATEWAY_UNITS",
     "MAX_MAX_REQUESTS_PER_SECOND",
     "MAX_UNIT_SLAVE",
+    "MEDIUM_CYCLE_REQUESTS_PER_UNIT",
     "MIN_GATEWAY_TZ_OFFSET_MINUTES",
     "MIN_MAX_REQUESTS_PER_SECOND",
     "MIN_UNIT_SLAVE",
@@ -1249,6 +1258,7 @@ __all__ = [
     "SENSOR_CONTROL_PROFILES",
     "SENSOR_MODE_TO_RAW_VALUE",
     "SENSOR_OPERATION_MODES",
+    "STARTUP_WARMUP_REQUESTS_PER_UNIT",
     "STATUS_REFRESH_SECONDS",
     "SUBENTRY_TYPE_UNIT",
     "S_PROFILES",

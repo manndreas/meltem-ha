@@ -18,7 +18,6 @@ Related documents:
 - `docs/dev/LIVE_GATEWAY_TESTS.md`: how to measure them
 - `docs/dev/MOCK_GATEWAY.md`: how to run software-only RTU-over-TCP and simulated
   Modbus TCP/MBAP smoke tests
-- `docs/dev/SETTING_RE_BACKLOG.md`: parked reverse engineering of app settings
 - `docs/dev/APK_ANALYSIS.md`: static Android app and cloud-protocol reference
 - `docs/dev/UI_STYLE_GUIDE.md`: Home Assistant–first visual, accessibility, and
   Modbus-safe UX standards for Lovelace cards and dashboard views
@@ -566,9 +565,10 @@ Current design:
   Assistant's own scheduling did: no tick starts once Home Assistant is
   stopping (entries are not unloaded on stop), and with "Enable polling for
   updates" turned off only the first tick and user-requested refreshes run.
-  [HW-9](HARDWARE_BACKLOG.md#t-11-harness-run-on-2026-11-02) checked the
-  resulting timing on the gateway: no read broke `1 / rate`, also across live
-  rate changes and a reload, so the wake-up needs no extra margin
+  The resolved `HW-9` gateway timing checks (`T-11` / rate sweep, recorded in
+  [MELTEM.md](MELTEM.md#request-pacing-and-block-reads)) confirmed no read
+  broke `1 / rate`, also across live rate changes and a reload, so the wake-up
+  needs no extra margin
 - on an empty gateway (`len(rooms) == 0`), the coordinator runs a lightweight
   `20 s` `43901` liveness heartbeat (`EMPTY_GATEWAY_LIVENESS_SECONDS`, paused
   during active pairing) so `gateway_connectivity` (`30 s` timeout) stays
@@ -804,9 +804,8 @@ mode (`41120..41122`) alongside `41123 = 0`, `41124 = 0`, `41132 = 0` because
 hardware ignores a bare `41123/41124 = 0` commit whenever `41120..41121` is
 unwritten (`0x05`) or zeroed by an app-started BOOST (`[0, 0]`), and rewriting
 the base mode also overwrites any staged registers left by an earlier
-interrupted command (see
-[HW-13](HARDWARE_BACKLOG.md#hw-13--temporary-override-status-4110341105) and
-[HW-8](HARDWARE_BACKLOG.md#hw-8--an-interrupted-mode-command-leaves-staged-registers-for-the-next-commit)).
+interrupted command (resolved `HW-13` and `HW-8`, summarized in
+[MELTEM.md](MELTEM.md#reverse-engineered-app-preset-behavior)).
 Attempting to cancel intensive while a non-intensive external override is
 active raises a translated `HomeAssistantError` (`external_override_active`)
 instead of sending a write that cannot clear the external source. A non-zero
@@ -820,12 +819,12 @@ that, so it is only judged within `WRITE_HEALTH_RETENTION_SECONDS` of the
 write. Power-off writes (`write_level(0)` and `write_operating_mode("off")`)
 and quick-mode writes clear `41123/41124` in the same commit so an active
 intensive override cannot keep the fans running after the unit is switched off
-(see [HW-1](HARDWARE_BACKLOG.md#w-8-measurement-on-2026-11-02)). The unit keeps
+(resolved `HW-1` / `W-8` in
+[MELTEM.md](MELTEM.md#reverse-engineered-app-preset-behavior)). The unit keeps
 `41123/41124` after an override runs out, so manual (`> 0`), unbalanced, and
 sensor-control writes also clear them once while a fresh status read reports no
 override and no intensive start awaits confirmation: after startup and after
-each override seen on the unit
-(see [HW-1](HARDWARE_BACKLOG.md#field-report-on-2026-12-27-issue-98)).
+each override seen on the unit (resolved `HW-1` / issue `#98`).
 
 The set-register block `41120..41124` is used for writes; the only read is
 the single-register confirmation read of `41121` described under
@@ -835,8 +834,8 @@ interrupted command stay staged until the next `41132` (confirmed in `W-19` on
 2026-12-29 to persist ≥ 5 min and apply on the next commit); the client
 remembers them per unit, logs a warning when a later commit would also apply
 some it does not write again, and overwrites them when `clear_intensive()`
-replays the known base mode
-([HW-8](HARDWARE_BACKLOG.md#hw-8--an-interrupted-mode-command-leaves-staged-registers-for-the-next-commit)).
+replays the known base mode (resolved `HW-8`,
+[MELTEM.md](MELTEM.md#reverse-engineered-app-preset-behavior)).
 
 Write errors reach the UI as translated `HomeAssistantError`s (`exceptions` in
 `strings.json`) instead of an "Unknown error". Only Modbus errors and Home
@@ -990,9 +989,8 @@ airflow target and leaves the write unconfirmed.
 If the set-side read fails, the write is not confirmed and a later airflow
 poll may retry it rather than falling back to another source; the first
 failure of a streak is logged as a warning, repeats at debug level. Preset
-codes `227..230` keep their separate mode meanings. W-17 confirmed this path
-on an M-WRG-II unit; see
-[W-17 in HARDWARE_BACKLOG.md](HARDWARE_BACKLOG.md#w-17-home-assistant-write-confirmation-on-2026-10-14).
+codes `227..230` keep their separate mode meanings. `W-17` confirmed this path
+on an M-WRG-II unit ([MELTEM.md](MELTEM.md#target-readback-and-measured-airflow)).
 
 ### Readback after mode writes
 
@@ -1006,16 +1004,15 @@ Balanced and unbalanced airflow writes have no immediate readback.
 Until `5.0.0` mode writes waited `1.5 s` and read back up to twice, 2.5 s
 apart, so a write held the lock for up to about 5.5 s and several quick-mode
 commands in a row could leave every unit unpolled for longer than the 30 s
-freshness limit. HW-2 measured on six M-WRG-II units that the status map
-`41100..41102` shows the committed state at the first read, 36 of 36 times,
+freshness limit. Resolved `HW-2` measured on six M-WRG-II units that the status
+map `41100..41102` shows the committed state at the first read, 36 of 36 times,
 and that reads of other units during the settle window change nothing. The
 delay was therefore shortened and the second readback dropped (candidates A
 and C); `0.5 s` is a margin for units and radio conditions that were not
 measured. Releasing the lock during the wait (candidate B) is backed by the
 same data but buys at most that half second. Control settings exist only on
 `-F` and `-FC` units, none of which was available, so their delay is
-unchanged. See
-[HW-2](HARDWARE_BACKLOG.md#decision-and-validation-on-2026-11-02).
+unchanged ([MELTEM.md](MELTEM.md#target-readback-and-measured-airflow)).
 
 ### Per-unit availability on read failures
 
@@ -1045,8 +1042,8 @@ unavailable rather than showing frozen values:
   consecutive failures, after `ROOM_SILENT_AFTER_SECONDS` without any
   successful read, or when the gateway sets `40101 = 1` (`rf_comm_status = True`,
   indicating 30 minutes without a radio frame even while the gateway keeps
-  answering with cached readings; see
-  [HW-14](HARDWARE_BACKLOG.md#hw-14--detecting-a-silent-unit-through-40101))
+  answering with cached readings; resolved `HW-14` in
+  [MELTEM.md](MELTEM.md#reads-while-a-unit-is-powered-off))
 - when `40100` (`rf_last_seen_age_seconds`) exceeds
   `RF_LAST_SEEN_STALE_SECONDS` (`600 s` = 10 minutes), `read_health` flags the
   `rf_last_seen` group stale in **Data health** as an early warning before the
@@ -1347,11 +1344,18 @@ requiring no external HACS frontend resources:
   Those values appear automatically only while the corresponding entity is
   enabled in Home Assistant.
 - **Permission boundaries & WebSocket surface:** `frontend/ws_api.py` registers
-  **38** `meltem_ventilation/*` WebSocket commands in total: **21** strictly
+  **43** `meltem_ventilation/*` WebSocket commands in total: **21** strictly
   read-only commands (1 dashboard configuration command, 10 one-shot card
-  queries, and 10 push subscriptions) that perform zero Modbus I/O, plus **17**
-  admin-only control, configuration, commissioning, and maintenance commands
-  (`meltem_ventilation/start_self_test`, `meltem_ventilation/cancel_self_test`,
+  queries, and 10 push subscriptions) that perform zero Modbus I/O, **2**
+  public active-user cross-ventilation favorite commands
+  (`meltem_ventilation/save_cross_vent_favorite`,
+  `meltem_ventilation/delete_cross_vent_favorite`), plus **20** admin-only
+  commands (**2** zero-Modbus-I/O integration-settings read/subscribe commands
+  `meltem_ventilation/integration_settings` &
+  `meltem_ventilation/subscribe_integration_settings`, plus **18** control,
+  configuration, commissioning, and maintenance mutations including
+  `meltem_ventilation/set_integration_settings`,
+  `meltem_ventilation/start_self_test`, `meltem_ventilation/cancel_self_test`,
   `meltem_ventilation/start_unit_pairing`,
   `meltem_ventilation/cancel_unit_pairing`,
   `meltem_ventilation/complete_unit_pairing`,
@@ -1378,32 +1382,31 @@ requiring no external HACS frontend resources:
 - **Typed wire contracts & coalesced push updates:**
   `custom_components/meltem_ventilation/frontend/schemas.py` (`TypedDict`) is
   compiled into `frontend/src/generated/ws_types.ts` by
-  `tools/generate_ws_types.py` (`make ws-types`). All **10** card payload
+  `tools/generate_ws_types.py` (`make ws-types`). All **11** card payload
   schemas propagate gateway connectivity (`gateway_connected: bool | None`, or
   `gateway.connected` on `SystemHealthPayload`) so cards distinguish a
   whole-gateway disconnect from an isolated offline unit, and
   `SystemHealthGatewayPayload` / `SystemHealthUnitPayload` expose a structured
   `TransportErrorKind` classification (`last_job_error_kind`,
   `last_room_error_kind`) alongside admin-gated redacted raw error strings.
-  `custom_components/meltem_ventilation/frontend/subscriptions.py` coalesces
-  coordinator room, device-config, overlay, write-confirmation, and diagnostic
-  signals over a 50 ms window, deduplicates semantic payloads with Blake2b
-  (ignoring volatile `server_now_utc`), and scopes pushes by update topic,
+  `custom_components/meltem_ventilation/frontend/subscriptions.py`
+  (`FrontendBroker`) shares coalesced 50 ms push streams across browser tabs,
+  deduplicates semantic payloads with Blake2b (ignoring volatile
+  `server_now_utc`), and scopes pushes by fine-grained `FrontendUpdateTopic`,
   config entry, and (for single-room cards) unit key; static card labels live
   in per-card generated TypeScript bundles rather than WebSocket payloads.
 - **Code-splitting & Card Picker metadata:** `frontend/build.mjs` compiles
   TypeScript + Lit into a tiny uncached strategy/lazy-shell entry bundle
-  (`meltem-ventilation-strategy.js`, ~11.3 KB, loaded with
-  `?v=<manifest.version>-<sha256>`)
+  (`meltem-ventilation-strategy.js`, loaded with `?v=<manifest.version>-<sha256>`)
   and content-hashed immutable chunks under
-  `custom_components/meltem_ventilation/frontend/bundle/chunks/` for all **11**
+  `custom_components/meltem_ventilation/frontend/bundle/chunks/` for all **12**
   custom cards (`meltem-room-card`, `meltem-house-control-card`,
   `meltem-cross-ventilation-card`, `meltem-heat-recovery-card`,
   `meltem-climate-chart-card`, `meltem-climate-matrix-card`,
-  `meltem-unit-settings-card`, `meltem-schedule-card`,
-  `meltem-device-config-hub-card`, `meltem-filter-maintenance-card`,
-  `meltem-system-health-card`), plus the lazy-loaded code-split native
-  Shadow-DOM `<mv-pairing-dialog>` at
+  `meltem-integration-settings-card`, `meltem-unit-settings-card`,
+  `meltem-schedule-card`, `meltem-device-config-hub-card`,
+  `meltem-filter-maintenance-card`, `meltem-system-health-card`), plus the
+  lazy-loaded code-split native Shadow-DOM `<mv-pairing-dialog>` at
   `frontend/src/components/pairing_dialog.ts` ([ADR-12](ADRS.md#adr-12-local-100-offline-commissioning-slave-1-transport-guardrails-eu-dst-winter-offset-sync-and-shadow-dom-native-dialogs)),
   with `frontend/src/cards/schedule/` and
   `frontend/src/cards/device_config_hub/` implementing the unified 24 h
@@ -1413,18 +1416,19 @@ requiring no external HACS frontend resources:
   panel live (`async_sync_sidebar_dashboard`) without triggering a config-entry
   reload or interrupting Modbus polling. `meltem_ventilation.export_dashboard_config`
   (`SupportsResponse.ONLY`) exports the generated dashboard or any single view
-  (`overview`, `cross-ventilation`, `climate`, `maintenance`, `device-config`,
-  or `room`) as editable YAML or JSON.
+  (`overview`, `cross-ventilation`, `climate`, `maintenance`, `settings`,
+  `device-config`, or `room`) as editable YAML or JSON.
 - **Bilingual (`en` / `de`) parity & verification:** Integration translations
   (`strings.json`, `translations/{en,de}.json`) and card catalogs
   (`locale/{en,de}.json` → `frontend/src/generated/i18n/*.ts`) are kept in
   strict key and placeholder parity by `tools/sync_translations.py`
   (`make i18n-check`). Frontend checks (`make js-check` and `make test-browser`)
-  run Biome, `tsc --noEmit`, esbuild, Vitest (per-file `>= 95 %` statements /
-  `>= 88 %` branches, stricter `>= 96 %` / `>= 90 %` on shared and logic
-  modules), and real Chromium browser tests (including cross-card
-  `device-config` sibling coordination, dirty-draft cancellation, WCAG 2.2 AA
-  contrast, Forced Colors, RTL, and `320px`/`360px`/`1280px` reflow checks).
+  run Biome, `tsc --noEmit`, esbuild, Vitest (2-tier V8 coverage floors in
+  `vitest.config.ts`: `92/90/92/92` aggregate and `80/80/80/80` per-file,
+  excluding `*-styles.ts`, `types.ts`, and `generated/**`), and real Chromium
+  browser tests (including cross-card `device-config` sibling coordination,
+  dirty-draft protection, WCAG 2.2 AA contrast, Forced Colors, custom themes,
+  200 % text zoom, RTL, and `320px`/`360px`/`1280px` reflow checks).
   Visual and accessibility standards live in
   [UI_STYLE_GUIDE.md](UI_STYLE_GUIDE.md).
 
@@ -1442,7 +1446,7 @@ bridge in some environments.
 
 ## Important files
 
-The file overview is in `AGENTS.md` under "Important files".
+The repository layout is documented in [AGENTS.md](../../AGENTS.md#repository-map).
 
 ## Tests
 
@@ -1528,7 +1532,7 @@ alongside the separate `.github/workflows/codeql.yml` workflow:
   `tests`, and `tools`.
 - **Pytest:** when `python == true`, runs `mypy --strict` (configured in
   `pyproject.toml`) across `custom_components/meltem_ventilation`, `tests`, and
-  `tools`, plus parallel `pytest` with the `>= 99.5%` branch coverage gate. On
+  `tools`, plus parallel `pytest` with the `>= 94%` branch coverage gate. On
   docs-only PRs (`python == false` and `docs_only_py == true`), runs the fast
   PR-blocking `pytest tests/tooling/test_docs_links.py` suite (relative links,
   GFM heading anchors, and `ADRS.md` reference integrity) without spinning up
@@ -1561,9 +1565,9 @@ and `workflow_dispatch`, never blocking `main` or PRs) provide early warning:
 
 Common local `Makefile` targets:
 
-- `make sync`: regenerates `ws_types.ts`, `translations/en.json`, and
-  `frontend/src/generated/i18n/*.ts`, formats Python and TypeScript, and
-  rebuilds the frontend bundle.
+- `make sync`: formats Python and TypeScript first (`format`), then
+  regenerates `ws_types.ts`, `translations/en.json`, and
+  `frontend/src/generated/i18n/*.ts`, and rebuilds the frontend bundle.
 - `make check` / `make check-ai` / `make check-changed` / `make check-full`:
   parallel local CI mirrors (`check-ai` uses compact output, `check-changed`
   runs only affected scopes, `check-full` adds real-Chromium browser tests).
@@ -1588,10 +1592,9 @@ Key automation scripts:
 - `tools/scheduled_ci_helpers.py`: pure-stdlib helpers for resolving HA
   beta/dev targets, packing bounded log/lychee reports, and marker-based
   GitHub tracking-issue upsert/close in the scheduled workflows.
-- `tools/ship_pr.py` (`make ship`): runs local checks (`--sync`, `--full`,
-  `--skip-check`), optionally commits (`--commit`), pushes the topic branch,
-  opens or reuses a PR (`--title`, `--body`), and arms squash auto-merge
-  (`--no-auto-merge`, `--dry-run`).
+- `tools/deploy_ha.py` (`make deploy-check` / `make deploy` /
+  `make deploy-official`): streamlined single-file CLI for local HA deploys and
+  official GitHub Release restores.
 - `tools/capture_screenshots.py` (backed by `tools/_screenshots/{fixtures,seeding,imaging}.py`,
   `make screenshots` / `make screenshots-debug`): boots a deterministic local
   Home Assistant demo instance backed by `RtuTcpMockGateway` using

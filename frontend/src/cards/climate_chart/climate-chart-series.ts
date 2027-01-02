@@ -1,7 +1,11 @@
 /**
  * Reactive controller owning Recorder history/statistics WS fetching,
- * periodic polling, `visibilitychange` refresh, stale-window tracking,
- * and unified reset semantics for `custom:meltem-climate-chart-card`.
+ * bounded in-memory `FetchCache`, periodic polling, `visibilitychange` refresh,
+ * and clean error-recovery semantics for `custom:meltem-climate-chart-card`.
+ *
+ * View projections (e.g. house `total` vs `rooms`, `summary` vs `rooms`,
+ * multi-room band + focus) run synchronously in `climate-chart-plot.ts` on top
+ * of the cached raw series map and never race with background refreshes.
  */
 
 import type { ReactiveController } from "lit";
@@ -11,11 +15,13 @@ import { extractHaErrorMessage } from "../../errors.ts";
 import { ownGet, ownSet } from "../../shared/format.ts";
 import type {
   ClimateHistoryMetaPayload,
+  HassEntities,
   HassWebSocketMessage,
   HomeAssistant,
 } from "../../types.ts";
 import {
   type ChartPoint,
+  convertBetweenMetricUnits,
   deriveCrossVentIntervals,
   downsampleSeries,
   HISTORY_REFRESH_MS,
@@ -39,10 +45,12 @@ import {
   STATS_GAP_MS_DAY,
   type StatusBandInterval,
   statisticsUnitsForMetric,
+  subtractStatusIntervals,
 } from "./climate-chart-logic.ts";
 
 const _MS_PER_HOUR = 3_600_000;
 const _VISIBILITY_REFRESH_MIN_MS = 60_000;
+const _MAX_CACHE_ENTRIES = 6;
 
 export type ChartSeriesHost = IntervalHost;
 
@@ -66,15 +74,23 @@ export interface ChartSeriesResetOptions {
 }
 
 interface DisplayUnitInfo {
+  readonly displayUnit: string;
   readonly statUnits: Readonly<Record<string, string>> | undefined;
   readonly signature: string;
+}
+
+interface CachedFetchEntry {
+  readonly seriesMap: Record<string, ChartPoint[]>;
+  readonly statusBands: StatusBandInterval[];
+  readonly startMs: number;
+  readonly endMs: number;
+  readonly cachedAtMs: number;
 }
 
 interface SeriesCommitState {
   readonly seriesKey: string;
   readonly metric: MeltemChartMetric;
   readonly humidityMode: HumidityChartMode;
-  readonly houseAirflowMode: HouseAirflowMode;
   readonly range: MeltemChartRange;
   readonly targetKey: string;
   readonly startMs: number;
@@ -117,12 +133,14 @@ function _buildSeriesKey(
 
 function _prepareSeriesRequest(
   meta: ClimateHistoryMetaPayload,
+  states: HassEntities | undefined,
   reqMetric: MeltemChartMetric,
   reqRange: MeltemChartRange,
   startMs: number,
   endMs: number,
   activeSources: readonly HistoryFetchSource[],
   statusEntities: Readonly<Record<string, readonly string[]>> | undefined,
+  displayUnit: string,
   statUnits: Readonly<Record<string, string>> | undefined,
 ): PreparedSeriesRequest {
   const startIso = new Date(startMs).toISOString();
@@ -177,7 +195,12 @@ function _prepareSeriesRequest(
       const nextMap: Record<string, ChartPoint[]> = {};
       const rawMap: Record<string, ChartPoint[]> = {};
       for (const { key, entityId } of activeSources) {
-        const raw = parseHistorySeries(res, entityId, startMs);
+        const entityUnit = ownGet(states, entityId)?.attributes?.unit_of_measurement;
+        const transform =
+          typeof entityUnit === "string" && entityUnit.trim()
+            ? (v: number) => convertBetweenMetricUnits(reqMetric, v, entityUnit, displayUnit)
+            : undefined;
+        const raw = parseHistorySeries(res, entityId, startMs, transform);
         ownSet(rawMap, key, raw);
         ownSet(nextMap, key, downsampleSeries(raw, MAX_DOWNSAMPLE_BUCKETS));
       }
@@ -189,6 +212,7 @@ function _prepareSeriesRequest(
         const frostRaw = frostIds.flatMap((eid) =>
           parseBinaryOnIntervals(res, eid, startMs, endMs),
         );
+        const mergedFrost = mergeStatusIntervals("frost", frostRaw);
         const crossRaw: Array<{ readonly startMs: number; readonly endMs: number }> = [
           ...deriveCrossVentIntervals(
             ownGet(rawMap, "supply_air_flow"),
@@ -210,10 +234,15 @@ function _prepareSeriesRequest(
             );
           }
         }
+        const mergedCross = subtractStatusIntervals(
+          "cross_vent",
+          mergeStatusIntervals("cross_vent", crossRaw),
+          mergedFrost,
+        );
         statusBands.push(
           ...mergeStatusIntervals("intensive", intRaw),
-          ...mergeStatusIntervals("frost", frostRaw),
-          ...mergeStatusIntervals("cross_vent", crossRaw),
+          ...mergedFrost,
+          ...mergedCross,
         );
       }
       return { map: nextMap, statusBands };
@@ -225,6 +254,7 @@ export class ChartSeriesController implements ReactiveController {
   private readonly _host: ChartSeriesHost;
   private readonly _cb: ChartSeriesHostCallbacks;
   private readonly _poll: IntervalController;
+  private readonly _cache = new Map<string, CachedFetchEntry>();
 
   private _seriesMap: Record<string, ChartPoint[]> = {};
   private _statusBands: StatusBandInterval[] = [];
@@ -236,7 +266,6 @@ export class ChartSeriesController implements ReactiveController {
   private _seriesError: string | null = null;
   private _seriesMetric: MeltemChartMetric = "airflow";
   private _seriesHumidityMode: HumidityChartMode = "rh";
-  private _seriesHouseAirflowMode: HouseAirflowMode = "total";
   private _seriesRange: MeltemChartRange = "24h";
   private _seriesTargetKey = "";
 
@@ -304,10 +333,6 @@ export class ChartSeriesController implements ReactiveController {
     return this._seriesHumidityMode;
   }
 
-  get seriesHouseAirflowMode(): HouseAirflowMode {
-    return this._seriesHouseAirflowMode;
-  }
-
   get seriesRange(): MeltemChartRange {
     return this._seriesRange;
   }
@@ -319,6 +344,30 @@ export class ChartSeriesController implements ReactiveController {
   private _resolvedNowMs(): number {
     const raw = this._cb.serverNowMs();
     return Number.isFinite(raw) ? raw : Date.now();
+  }
+
+  private _readCache(seriesKey: string, nowMs: number): CachedFetchEntry | null {
+    const entry = this._cache.get(seriesKey);
+    if (!entry) return null;
+    if (nowMs - entry.cachedAtMs >= HISTORY_REFRESH_MS) {
+      this._cache.delete(seriesKey);
+      return null;
+    }
+    // Refresh LRU recency.
+    this._cache.delete(seriesKey);
+    this._cache.set(seriesKey, entry);
+    return entry;
+  }
+
+  private _writeCache(seriesKey: string, entry: CachedFetchEntry): void {
+    this._cache.delete(seriesKey);
+    if (this._cache.size >= _MAX_CACHE_ENTRIES) {
+      for (const oldest of this._cache.keys()) {
+        this._cache.delete(oldest);
+        break;
+      }
+    }
+    this._cache.set(seriesKey, entry);
   }
 
   private _resolveDisplayUnitInfo(
@@ -336,22 +385,24 @@ export class ChartSeriesController implements ReactiveController {
       humidityMode,
       hass.config?.unit_system?.temperature,
       houseAirflowMode,
+      hass.config?.unit_system?.volume,
     );
     const statUnits = isStatisticsRange(range)
       ? statisticsUnitsForMetric(metric, meta, hass.states, humidityMode, houseAirflowMode)
       : undefined;
     return {
+      displayUnit,
       statUnits,
       signature: statUnits ? `${displayUnit}\0${JSON.stringify(statUnits)}` : displayUnit,
     };
   }
 
   private _commitSeriesState(next: SeriesCommitState): void {
-    this._fetchedSeriesKey = next.seriesKey;
+    // Transient errors must NEVER lock `_fetchedSeriesKey` so the next meta push or passive retry recovers.
+    this._fetchedSeriesKey = next.seriesError !== null ? "" : next.seriesKey;
     this._inFlightSeriesKey = "";
     this._seriesMetric = next.metric;
     this._seriesHumidityMode = next.humidityMode;
-    this._seriesHouseAirflowMode = next.houseAirflowMode;
     this._seriesRange = next.range;
     this._seriesTargetKey = next.targetKey;
     this._windowStartMs = next.startMs;
@@ -404,6 +455,7 @@ export class ChartSeriesController implements ReactiveController {
   /** Reset cached series data and cancel any in-flight Recorder request. */
   public reset(opts?: ChartSeriesResetOptions): void {
     this._seriesSeq += 1;
+    this._cache.clear();
     this._seriesMap = {};
     this._statusBands = [];
     this._fetchedSeriesKey = "";
@@ -424,6 +476,7 @@ export class ChartSeriesController implements ReactiveController {
   /** Clear cached error/fetch keys and cancel any in-flight request ahead of an explicit retry. */
   public clearForRetry(): void {
     this._seriesSeq += 1;
+    this._cache.clear();
     this._seriesError = null;
     this._recorderUnavailable = false;
     this._fetchedSeriesKey = "";
@@ -487,7 +540,7 @@ export class ChartSeriesController implements ReactiveController {
 
     const unitKey = meta.unit_key ?? "";
     const reqTargetKey = `${meta.scope}|${unitKey}`;
-    const { statUnits, signature } = this._resolveDisplayUnitInfo(
+    const { displayUnit, statUnits, signature } = this._resolveDisplayUnitInfo(
       reqMetric,
       reqRange,
       meta,
@@ -511,7 +564,6 @@ export class ChartSeriesController implements ReactiveController {
 
     if (activeSources.length === 0) {
       if (!force && seriesKey === this._fetchedSeriesKey && !this.loadingSeries) {
-        this._seriesHouseAirflowMode = reqHouseAirflowMode;
         return;
       }
       const endMs = this._resolvedNowMs();
@@ -521,7 +573,6 @@ export class ChartSeriesController implements ReactiveController {
         seriesKey,
         metric: reqMetric,
         humidityMode: reqHumidityMode,
-        houseAirflowMode: reqHouseAirflowMode,
         range: reqRange,
         targetKey: reqTargetKey,
         startMs,
@@ -535,8 +586,11 @@ export class ChartSeriesController implements ReactiveController {
       return;
     }
 
+    if (this._seriesError !== null) {
+      this._fetchedSeriesKey = "";
+    }
+
     if (!force && seriesKey === this._fetchedSeriesKey) {
-      this._seriesHouseAirflowMode = reqHouseAirflowMode;
       if (this._inFlightSeriesKey === seriesKey) {
         return;
       }
@@ -552,16 +606,37 @@ export class ChartSeriesController implements ReactiveController {
     if (!force && seriesKey === this._inFlightSeriesKey) {
       return;
     }
-    if (this._seriesError !== null || this._recorderUnavailable) {
-      this._fetchedSeriesKey = "";
-    }
-    this._inFlightSeriesKey = seriesKey;
 
+    const nowMs = this._resolvedNowMs();
+    if (!force) {
+      const cached = this._readCache(seriesKey, nowMs);
+      if (cached) {
+        this._seriesSeq += 1;
+        this._cb.onBeforeFetch();
+        this._commitSeriesState({
+          seriesKey,
+          metric: reqMetric,
+          humidityMode: reqHumidityMode,
+          range: reqRange,
+          targetKey: reqTargetKey,
+          startMs: cached.startMs,
+          endMs: cached.endMs,
+          seriesMap: cached.seriesMap,
+          statusBands: cached.statusBands,
+          recorderUnavailable: false,
+          seriesError: null,
+        });
+        this._host.requestUpdate();
+        return;
+      }
+    }
+
+    this._inFlightSeriesKey = seriesKey;
     const seq = ++this._seriesSeq;
     this._recorderUnavailable = false;
     this._seriesError = null;
 
-    const endMs = this._resolvedNowMs();
+    const endMs = nowMs;
     const startMs = endMs - RANGE_HOURS[reqRange] * _MS_PER_HOUR;
     this._windowStartMs = startMs;
     this._windowEndMs = endMs;
@@ -570,12 +645,14 @@ export class ChartSeriesController implements ReactiveController {
 
     const prepared = _prepareSeriesRequest(
       meta,
+      hass.states,
       reqMetric,
       reqRange,
       startMs,
       endMs,
       activeSources,
       meta.status_entities,
+      displayUnit,
       statUnits,
     );
 
@@ -600,13 +677,19 @@ export class ChartSeriesController implements ReactiveController {
       seriesKey,
       metric: reqMetric,
       humidityMode: reqHumidityMode,
-      houseAirflowMode: reqHouseAirflowMode,
       range: reqRange,
       targetKey: reqTargetKey,
       startMs,
       endMs,
     };
     if (result.ok) {
+      this._writeCache(seriesKey, {
+        seriesMap: result.map,
+        statusBands: result.statusBands,
+        startMs,
+        endMs,
+        cachedAtMs: endMs,
+      });
       this._commitSeriesState({
         ...commitBase,
         seriesMap: result.map,
@@ -616,6 +699,7 @@ export class ChartSeriesController implements ReactiveController {
       });
     } else {
       const unavailable = isRecorderUnavailableError(result.err);
+      this._cache.delete(seriesKey);
       this._commitSeriesState({
         ...commitBase,
         seriesMap: {},

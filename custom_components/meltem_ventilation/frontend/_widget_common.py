@@ -742,8 +742,9 @@ def resolve_room(
     *,
     unit: str | None = None,
     entity_id: str | None = None,
+    allow_first_fallback: bool = False,
 ) -> RoomConfig | None:
-    """Resolve a target room by explicit key/name, device ID, entity ID, or single-unit default."""
+    """Resolve a target room by explicit key/name, device ID, entity ID, or default fallback."""
 
     cleaned_unit = opt_str(unit)
     if (cleaned_entity := opt_str(entity_id)) is not None:
@@ -778,6 +779,9 @@ def resolve_room(
 
     if len(coordinator.rooms) == 1:
         return coordinator.rooms[0]
+    if allow_first_fallback and coordinator.rooms:
+        ordered = coordinator_ordered_rooms(coordinator)
+        return ordered[0] if ordered else coordinator.rooms[0]
     return None
 
 

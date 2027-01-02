@@ -178,6 +178,23 @@ describe("renderControlCurveSvg", () => {
     const narrowGeom = buildControlCurveGeometry("co2", 800, 20, 80, null, 240, 136);
     expect(narrowGeom.width).toBe(240);
     expect(narrowGeom.padLeft).toBe(44);
+    expect(narrowGeom.padRight).toBe(50);
+    const narrowCo2Svg = renderSvg({
+      kind: "co2",
+      geom: narrowGeom,
+      startVal: 800,
+      accent: "var(--mv-co2-color, #8b5cf6)",
+      gradId: "us-narrow-co2",
+      liveStroke: "var(--mv-outdoor-color, #26a69a)",
+      ariaLabel: "CO2 narrow curve",
+      lang: "de",
+    });
+    expect(narrowCo2Svg.querySelector(".us-svg-trigger")?.textContent?.trim()).toBe("800\u00a0ppm");
+    expect(
+      Array.from(narrowCo2Svg.querySelectorAll(".us-svg-label")).map((el) =>
+        el.textContent?.trim(),
+      ),
+    ).toEqual(["0\u00a0%", "50\u00a0%", "100\u00a0%", "1.600"]);
     const nonFiniteGeom = buildControlCurveGeometry(
       "humidity",
       55,

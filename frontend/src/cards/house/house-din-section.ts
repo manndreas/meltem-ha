@@ -218,20 +218,16 @@ export function renderHouseDinDialog(opts: {
   return html`
     <dialog
       class="mv-dialog hc-din-dialog"
+      closedby=${busy ? "none" : "any"}
       aria-labelledby=${dinOpen ? "mv-house-din-dialog-title" : nothing}
       @cancel=${onCancelDinDialog}
       @close=${onDinDialogClosed}
-      @click=${(ev: MouseEvent) => {
-        if (ev.target === ev.currentTarget && !busy) {
-          onCloseDinDialog();
-        }
-      }}
     >
       ${
         dinOpen
           ? html`
               <div class="mv-dialog-surface hc-din-dialog-surface">
-                <div class="hc-din-dialog-head">
+                <div class="mv-dialog-header hc-din-dialog-head">
                   <span class="hc-din-dialog-title-row">
                     <ha-icon
                       class="hc-din-title-icon"
@@ -254,7 +250,7 @@ export function renderHouseDinDialog(opts: {
                   </button>
                 </div>
 
-                <div class="hc-din-body">
+                <div class="mv-dialog-body hc-din-body">
                   ${
                     underVentBanner !== null
                       ? hasTopUnderVentAlert
@@ -585,6 +581,17 @@ export function renderHouseDinDialog(opts: {
                     }
                     <span class="hc-din-disclaimer">${house.din_disclaimer}</span>
                   </div>
+                </div>
+
+                <div class="mv-dialog-footer">
+                  <button
+                    type="button"
+                    class="mv-btn-secondary"
+                    ?disabled=${busy}
+                    @click=${onCloseDinDialog}
+                  >
+                    ${common.close}
+                  </button>
                 </div>
               </div>
             `

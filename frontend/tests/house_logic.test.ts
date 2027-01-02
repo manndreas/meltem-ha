@@ -22,6 +22,7 @@ import {
   computeHouseSensorState,
   computeHouseStatusPill,
   computeHouseWriteStatus,
+  deduplicateHouseFrostAlerts,
   defaultHouseCustomAirflow,
   dinLevelIcon,
   dinLevelLabel,
@@ -35,6 +36,7 @@ import {
   HOUSE_QUICK_PRESETS,
   hasAnyHouseIntensive,
   hasGenuinelyOfflineHouseUnit,
+  hasHouseFrostProtectionActive,
   hasIntensiveCapableUnits,
   hasProgramModeCapableUnits,
   hasSensorCapableUnits,
@@ -42,6 +44,7 @@ import {
   housePresetLabel,
   houseProgramModeLabel,
   isDinIntentionalVentilationOff,
+  isHouseFrostSplitBlocked,
   isHouseInitializingCalmly,
   loadHouseCrossVentFavorites,
   planDinStageAirflow,
@@ -50,6 +53,7 @@ import {
   resolveHouseAirflowCap,
   resolveHouseAirflowTarget,
   resolveHouseCrossVentFavorite,
+  resolveHouseCrossVentFavorites,
   roomAirChangeBandIcon,
   roomAirChangeBandLabel,
   sortHouseAlerts,
@@ -1653,6 +1657,81 @@ describe("house-logic pure helpers", () => {
     ).toBe(false);
   });
 
+  it("detects house-wide frost protection on online units and blocks only split custom writes", () => {
+    const normal = makeHousePayload();
+    expect(hasHouseFrostProtectionActive(normal)).toBe(false);
+    expect(isHouseFrostSplitBlocked(normal, 60, 20)).toBe(false);
+    expect(isHouseFrostSplitBlocked(normal, 40, 40)).toBe(false);
+
+    // Online unit carrying a unit_frost alert blocks split writes while allowing balanced writes.
+    const onlineFrost = makeHousePayload({
+      alerts: [
+        makeAlertItem({
+          code: "unit_frost",
+          severity: "warning",
+          unit_key: "slave_4",
+          title: "Bath frost",
+        }),
+      ],
+    });
+    expect(hasHouseFrostProtectionActive(onlineFrost)).toBe(true);
+    expect(isHouseFrostSplitBlocked(onlineFrost, 60, 20)).toBe(true);
+    expect(isHouseFrostSplitBlocked(onlineFrost, 40, 40)).toBe(false);
+    expect(isHouseFrostSplitBlocked(onlineFrost, 0, 0)).toBe(false);
+
+    // Offline unit with a stale unit_frost alert does not block writes to healthy online units.
+    const offlineOnlyFrost = makeHouseWithUnits(
+      [
+        makeHouseUnit({ key: "slave_2", name: "Living", available: true }),
+        makeHouseUnit({ key: "slave_4", name: "Bath", available: false }),
+      ],
+      {
+        alerts: [
+          makeAlertItem({
+            code: "unit_frost",
+            severity: "warning",
+            unit_key: "slave_4",
+            title: "Bath frost",
+          }),
+        ],
+      },
+    );
+    expect(hasHouseFrostProtectionActive(offlineOnlyFrost)).toBe(false);
+    expect(isHouseFrostSplitBlocked(offlineOnlyFrost, 60, 20)).toBe(false);
+
+    // Explicit frost_protection_active property on an online unit also activates the guard.
+    const explicitFrostUnit = {
+      ...makeHouseUnit({ key: "slave_2", name: "Living", available: true }),
+      frost_protection_active: true,
+    };
+    const explicitFrost = makeHouseWithUnits([explicitFrostUnit]);
+    expect(hasHouseFrostProtectionActive(explicitFrost)).toBe(true);
+    expect(isHouseFrostSplitBlocked(explicitFrost, 70, 30)).toBe(true);
+
+    // Unit-less gateway frost alert blocks split writes whenever at least one unit is online.
+    const unitlessFrost = makeHousePayload({
+      alerts: [
+        makeAlertItem({
+          code: "unit_frost",
+          severity: "warning",
+          unit_key: null,
+          title: "Frost active",
+        }),
+      ],
+    });
+    expect(hasHouseFrostProtectionActive(unitlessFrost)).toBe(true);
+
+    // Disconnected gateway returns false (controls are already disabled by gateway state).
+    expect(
+      hasHouseFrostProtectionActive(
+        makeHousePayload({
+          gateway_connected: false,
+          alerts: onlineFrost.alerts,
+        }),
+      ),
+    ).toBe(false);
+  });
+
   it("maps DIN 1946-6 ventilation levels to semantic tones, icons, and localized labels", () => {
     expect(dinLevelTone("below_moisture_protection")).toBe("warn");
     expect(dinLevelTone("moisture_protection")).toBe("neutral");
@@ -2000,7 +2079,100 @@ describe("house-logic pure helpers", () => {
       reachesTarget: false,
       capped: true,
     });
+    // M-WRG-S units (max_airflow 97) enforce a 15 m³/h minimum operating floor.
+    const mWrgSHouse = makeHousePayload({
+      configured_unit_count: 6,
+      available_unit_count: 6,
+      max_common_airflow: 97,
+      units: Array.from({ length: 6 }, (_, i) =>
+        makeHouseUnit({
+          key: `slave_${i + 2}`,
+          name: `Room ${i + 1}`,
+          device_id: `dev_${i + 2}`,
+          max_airflow: 97,
+          available: true,
+        }),
+      ),
+    });
+    expect(planDinStageAirflow(mWrgSHouse, 40)).toEqual({
+      perUnitM3h: 15,
+      totalM3h: 90,
+      targetCount: 6,
+      configuredCount: 6,
+      partial: false,
+      reachesTarget: true,
+      capped: false,
+    });
     expect(planDinStageAirflow(makeHousePayload({ gateway_connected: false }), 100)).toBeNull();
+
+    // Backend saved_favorites takes precedence over localStorage fallback.
+    const backendFavs = resolveHouseCrossVentFavorites(
+      makeHousePayload({
+        saved_favorites: [
+          {
+            id: "ha_1",
+            name: "Evening Flush",
+            supply_rooms: ["slave_2"],
+            extract_rooms: ["slave_4"],
+            flow: 45,
+            created_at: "2026-12-22T20:00:00Z",
+          },
+        ],
+      }),
+      null,
+    );
+    expect(backendFavs.fromBackend).toBe(true);
+    expect(backendFavs.favorites).toEqual([
+      {
+        id: "ha_1",
+        name: "Evening Flush",
+        supply_units: ["slave_2"],
+        extract_units: ["slave_4"],
+        airflow: 45,
+        balance_airflow: true,
+      },
+    ]);
+
+    // Sub-target coverage (current < target) never rounds up to a misleading 100%.
+    const subTarget = computeDinCoverage(
+      makeVentilationConcept({
+        current_airflow_m3h: 119,
+        nominal_m3h: 120,
+        nominal_coverage_pct: 99.6,
+      }),
+      enHouse,
+      "en",
+    );
+    expect(subTarget.label).toBe("99% of nominal");
+    expect(subTarget.progressValue).toBe(99);
+
+    // Multiple unit_frost alerts collapse into one consolidated frost warning banner.
+    const groupedAlerts = deduplicateHouseFrostAlerts(
+      [
+        makeAlertItem({
+          code: "unit_frost",
+          severity: "warning",
+          unit_key: "slave_2",
+          title: "Living: Frost protection active",
+          detail: "One-sided paused.",
+        }),
+        makeAlertItem({
+          code: "unit_frost",
+          severity: "warning",
+          unit_key: "slave_3",
+          title: "Bedroom: Frost protection active",
+          detail: "One-sided paused.",
+        }),
+      ],
+      [
+        makeHouseUnit({ key: "slave_2", name: "Living" }),
+        makeHouseUnit({ key: "slave_3", name: "Bedroom" }),
+      ],
+      "en",
+    );
+    expect(groupedAlerts).toHaveLength(1);
+    expect(groupedAlerts[0].title).toBe("Frost protection active (2 rooms)");
+    expect(groupedAlerts[0].detail).toContain("Living, Bedroom");
 
     expect(resolveDinEntityId(makeVentilationConcept())).toBe(
       "sensor.meltem_gateway_din_ventilation_coverage",

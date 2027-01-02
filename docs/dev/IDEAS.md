@@ -602,17 +602,15 @@ and exploratory concepts.
     shipping different versions of an unprefixed element silently pin whichever
     loads first, and external packages break static `css_parity.test.ts`
     parsing.
-  - **Adopt 3-tier repo-local parity model (enforced by `tools/check_cross_repo_drift.py`):**
+  - **Adopt repo-local scoped elements & headless controllers (see
+    [ADR-9](ADRS.md#adr-9-scoped-frontend-custom-elements-and-three-tier-cross-repo-parity)):**
     1. *Custom elements & tags:* strictly integration-scoped (`<mv-*>` vs.
        `<kc-*>`, `--mv-*` vs. `--kc-*`).
     2. *Pure headless Lit controllers & helpers* (`confirm_action.ts`,
        `card_width.ts`, `animation_visibility.ts`, `interval.ts`, `escape.ts`,
-       `registry.ts`): zero custom elements or CSS prefixes — maintain as
-       **byte-identical** files guarded by `tools/check_cross_repo_drift.py`.
-    3. *Core M3 `tokens.ts` & `<*-tooltip>`:* delimit the
-       shared core block above domain palettes and enforce prefix-normalized
-       (`mv` ↔ `kc`) parity via `tools/check_cross_repo_drift.py` once
-       kraut-control `#53` lands.
+       `registry.ts`): zero custom elements or CSS prefixes.
+    3. *Design System 2.0 `styles/` (`tokens-core.ts`, `menu.ts`, `dialog.ts`,
+       etc.):* Tier-3 cross-repo drift checking retired (`ADR-8`/`ADR-9`).
 
 ### 28. "What's new" hint after updates
 
@@ -736,11 +734,10 @@ and exploratory concepts.
      - `pyairios/client.py` reads a 16-bit shadow metadata word at `reg + 10000`
        encoding cached value age (seconds/hours), source (`RF` vs. `Modbus`),
        and flags (`VALID`, `ERROR`, `READ_PENDING`, `WRITE_PENDING`,
-       `NEW_VALUE`). Live probe on 2026-12-30
-       ([airios-bridge-readonly-probe.txt](measurements/2026-12-30/airios-bridge-readonly-probe.txt))
-       confirmed `51000..52000` exist and returned `0x0001` (whereas `50101`
-       returned `0x02`); verify bit/byte layout after an active sensor/mode
-       refresh.
+       `NEW_VALUE`). Live probe on 2026-12-30 (raw capture preserved in git
+       history) confirmed `51000..52000` exist and returned `0x0001` (whereas
+       `50101` returned `0x02`); verify bit/byte layout after an active
+       sensor/mode refresh.
   2. **Per-peer RF statistics (`40120..40131`):**
      - Average/stddev/min/max RSSI, missed `%`, received count, and beacon age
        (indexed/cleared via `40120 = 255`); live probe returned `0x05`

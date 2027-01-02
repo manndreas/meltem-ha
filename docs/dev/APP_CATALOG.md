@@ -117,14 +117,18 @@ Modbus reads or writes are supported or safe:
 | `41015` / `41019` | Speed capability bits / actual speed mode; the table marks `41019` for `0x0001C853`. Neither is read by any app code. |
 | `41100` | One table entry is keyed by `41100` but contains `41101` as its register field. The app looks entries up by key, so this has no visible effect, but it limits confidence in the table. |
 | `41103..41106` | Temporary override mode and submodes, followed by scheduler state. The app falls back to `41103` / `41104` when `41100` / `41101` are `0`. |
-| `41113` / `41133` | Legacy mode word: speed in bits `15..12`, mode in bits `11..8` (`1` continuous, `4` / `5` cross-air in / out, and others), `169` in the low byte of a write. Only the MANUAL button writes `41133`; the `41113` decode result is discarded. Local `425` (`0x01A9`) and `1449` (`0x05A9`) fit modes `1` and `5`, see [HW-12](HARDWARE_BACKLOG.md#hw-12--legacy-mode-word-41113). This does not establish that writing `41133` is active or safe through the local gateway. |
+| `41113` / `41133` | Legacy mode word: speed in bits `15..12`, mode in bits `11..8` (`1` continuous, `4` / `5` cross-air in / out, and others), `169` in the low byte of a write. Only the MANUAL button writes `41133`; the `41113` decode result is discarded. Local `425` (`0x01A9`) and `1449` (`0x05A9`) fit modes `1` and `5` (resolved `HW-12`, recorded in [MELTEM.md](MELTEM.md#reverse-engineered-app-preset-behavior)). This does not establish that writing `41133` is active or safe through the local gateway. |
 | `42006` | Priority override mode, marked read-write by the app; same name as service tag `95`. The surveyed local values `42006..42009 = 12, 60, 1, 15` equal the app defaults of tags `95`, `54`, `55` and `56`. No local write semantics have been established. |
 
-The table associates night, interval, and temperature modes with submode
-values `226`, `231`, and `224`, respectively. These remain unimplemented
-commands; the app itself never sends the night value. Registers in the table
-are unit-side leads: addresses such as `41012`, `41015`, and `41019` have
-different meanings on the gateway.
+The table associates night (`3/226`), interval (`3/231`), and temperature
+(`2/224`) modes with submode values `226`, `231`, and `224`, respectively. All
+three local app programs are hardware-verified on `M-WRG-II` and implemented in
+the integration via `select.<unit>_sensor_control` and persistent parameter tags
+([ADR-10](ADRS.md#adr-10-strict-persistent-device-settings-tag-allowlist-separate-config-store-and-two-tier-paced-sync),
+[ADR-11](ADRS.md#adr-11-local-on-device-weekly-schedule-crud-41126-sticky-latch-handling-and-canonical-native-unit-settings-save));
+the official app itself never exposes a dedicated button for the night value.
+Registers in the table are unit-side leads: addresses such as `41012`, `41015`,
+and `41019` have different meanings on the gateway.
 
 The app labels `41000` as extract air (`Abluft`) and `41004` as exhaust air
 (`Fortluft`), and computes extract absolute humidity from `41000` with
@@ -142,5 +146,5 @@ See [MELTEM.md](MELTEM.md#app-derived-register-survey-on-2026-11-03).
 
 Do not add speculative reads, writes, or grouped register ranges from these
 leads. Further investigation requires a reviewed, targeted test and the
-existing live-test safety rules. The settings research backlog remains in
-[SETTING_RE_BACKLOG.md](SETTING_RE_BACKLOG.md).
+existing live-test safety rules (see [MELTEM.md](MELTEM.md) and
+[HARDWARE_BACKLOG.md](HARDWARE_BACKLOG.md)).

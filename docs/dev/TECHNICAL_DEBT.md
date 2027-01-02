@@ -6,8 +6,6 @@ review debt (`TD-xx`) as well as verified UI/UX defects (`UX-xx`).
 - New product features and design concepts live in [IDEAS.md](./IDEAS.md).
 - Open items that need live-gateway measurements live in
   [HARDWARE_BACKLOG.md](./HARDWARE_BACKLOG.md) (`HW-n`).
-- Parked local setting reverse-engineering logs live in
-  [SETTING_RE_BACKLOG.md](./SETTING_RE_BACKLOG.md).
 - Hardware observations live in [MELTEM.md](./MELTEM.md), implementation notes
   and decisions in [DEVELOPER.md](./DEVELOPER.md), and manufacturer facts in
   [reference/](./reference/README.md).
@@ -54,15 +52,12 @@ review debt (`TD-xx`) as well as verified UI/UX defects (`UX-xx`).
    compatibility review, proactively monitored by `.github/workflows/ha-compat.yml`),
    `TD-05` (startup timings when user measurements are available), and
    `M-WRG-S` / sensor-unit hardware checks (`TD-07`, `TD-10`, `TD-17`).
-2. **Cross-repo alignment execution (all 5 waves completed on `meltem-ha`):**
-   All 18 `meltem-ha` work packages across Waves 1–5 (`#129`–`#154`, retiring
-   `TD-30`–`TD-47`) have shipped to `main`, including the zero-`Any` canonical
-   `tools/` reference (`#152`), the `coordinator/` package split and
-   `tools/check_cross_repo_drift.py` (`#153`), and `StrEnum` / sorted `__all__`
-   / `i18n.py` / frontend prototype-lookup hardening (`#154`).
-   [plans/cross-repo-alignment-2026-12.md](plans/cross-repo-alignment-2026-12.md)
-   remains in place only for Section 5's `kraut-control` handoff brief until
-   the sibling repo completes Waves K1–K3.
+2. **Tooling & docs streamlining (completed):**
+   Cross-repo tooling ceremony (`tools/check_cross_repo_drift.py`,
+   `tools/ship_pr.py`, multi-module `tools/_ha_deploy/`, completed alignment
+   plan, and retired hardware/RE logs) has been retired per
+   [ADR-8](ADRS.md#adr-8-repo-local-pure-stdlib-tooling-core-with-deterministic-drift-check)
+   and [ADR-9](ADRS.md#adr-9-scoped-frontend-custom-elements-and-three-tier-cross-repo-parity).
 
 ---
 
@@ -157,7 +152,7 @@ per growbox would delay setup of that entry.
 ### TD-07 — Learn more about the gateway and unit settings (schedules etc.) — reverse-engineering status
 
 - **Priority:** low · **Effort:** `S` (remaining: `M-WRG-S` / other firmware verification only) · **Risk:** Low · **Status:** `M-WRG-II` local `409xx` settings (33 allowlisted user tags + read-only `Tag 33`) and `490xx`/`41126` weekly schedule CRUD shipped and live-verified ([ADR-10](ADRS.md#adr-10-strict-persistent-device-settings-tag-allowlist-separate-config-store-and-two-tier-paced-sync), [ADR-11](ADRS.md#adr-11-local-on-device-weekly-schedule-crud-41126-sticky-latch-handling-and-canonical-native-unit-settings-save), [ADR-12](ADRS.md#adr-12-local-100-offline-commissioning-slave-1-transport-guardrails-eu-dst-winter-offset-sync-and-shadow-dom-native-dialogs)); only `M-WRG-S` / sensor-variant verification remains *(formerly `TODO-32`)*
-- **Evidence:** `docs/dev/SETTING_RE_BACKLOG.md`, `docs/dev/APK_ANALYSIS.md`, `docs/dev/MELTEM.md`, `docs/dev/HARDWARE_BACKLOG.md`, `docs/dev/LIVE_GATEWAY_TESTS.md`, `docs/dev/reference/`
+- **Evidence:** `docs/dev/APK_ANALYSIS.md`, `docs/dev/MELTEM.md`, `docs/dev/HARDWARE_BACKLOG.md`, `docs/dev/LIVE_GATEWAY_TESTS.md`, `docs/dev/reference/`
 
 Completed (`M-WRG-II`, `fw 2326` and `fw 2584`):
 
@@ -185,7 +180,7 @@ Remaining open scope:
 ### TD-09 — Shortcut configuration in the shadow ranges `511xx` / `520xx`
 
 - **Priority:** low · **Effort:** `S` · **Risk:** Low · **Status:** open, reverse engineering interest only *(formerly `TODO-1`)*
-- **Evidence:** `docs/dev/SETTING_RE_BACKLOG.md`, `docs/dev/APK_ANALYSIS.md`, `docs/dev/reference/device-parameters.md`
+- **Evidence:** `docs/dev/APK_ANALYSIS.md`, `docs/dev/reference/device-parameters.md`
 
 Finding:
 
@@ -207,7 +202,9 @@ Assessment:
 
 Next step:
 
-- Only investigate further when convenient, see `docs/dev/SETTING_RE_BACKLOG.md`.
+- Only investigate further when convenient (unit shortcut parameters `42..47`
+  already ship via `40911`/`40949` per
+  [ADR-10](ADRS.md#adr-10-strict-persistent-device-settings-tag-allowlist-separate-config-store-and-two-tier-paced-sync)).
 - The manufacturer documents the supply/extract airflows as device parameters
   (IDs 42–47) without a Modbus mapping, see
   `docs/dev/reference/device-parameters.md`.
@@ -252,7 +249,7 @@ Finding:
   kraut-control `TD-40` that also affect `meltem-ha`'s custom cards:
   1. **State-update model (`frontend#57067`):** HA stops rebuilding the root
      `hass` object on every state change while keeping a compatibility boundary
-     through the public `set hass()` setter for custom cards. All 11 Meltem
+     through the public `set hass()` setter for custom cards. All 12 Meltem
      cards (via `MeltemWidgetCard` in `base_card.ts`) plus `lazy_wrappers.ts`
      and `<mv-pairing-dialog>` use `set hass()` and read `hass.states` in
      `_watchKey()` / render paths, which should remain compatible on standard
@@ -281,7 +278,7 @@ Next step:
 ### TD-17 — Side-by-side functional review against the official Meltem app
 
 - **Priority:** low · **Effort:** `S` (remaining: sensor-equipped units only) · **Risk:** Low · **Status:** `M-WRG-II` matrix completed on 2026-12-29 and full cloud-free app parity shipped ([ADR-10](ADRS.md#adr-10-strict-persistent-device-settings-tag-allowlist-separate-config-store-and-two-tier-paced-sync), [ADR-11](ADRS.md#adr-11-local-on-device-weekly-schedule-crud-41126-sticky-latch-handling-and-canonical-native-unit-settings-save))
-- **Evidence:** [HARDWARE_BACKLOG.md](HARDWARE_BACKLOG.md), [SETTING_RE_BACKLOG.md](SETTING_RE_BACKLOG.md), [MELTEM.md](MELTEM.md), [docs/dev/measurements/2026-12-29/](measurements/2026-12-29/td11-app-programs-watch.txt)
+- **Evidence:** [HARDWARE_BACKLOG.md](HARDWARE_BACKLOG.md), [MELTEM.md](MELTEM.md)
 
 Completed on 2026-12-29 / 2026-12-30 (`M-WRG-II`, `ii_plain` units):
 
@@ -309,7 +306,7 @@ Next step:
 - When a sensor-equipped (`-F`, `-FC`, or `O/VOC-AUL`) unit is available, run
   the remaining sensor-mode and `42000..42005` curve comparison from
   [H-15](LIVE_GATEWAY_TESTS.md#h-15--side-by-side-app-parity-review-and-intensive-override-diagnosis)
-  and record findings under `docs/dev/measurements/<date>/` and in `MELTEM.md`.
+  and record findings in [MELTEM.md](MELTEM.md).
 
 ### TD-48 — Native HA options flow for RF-unbinding units from the gateway
 

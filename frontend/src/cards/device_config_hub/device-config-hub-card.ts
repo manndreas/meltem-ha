@@ -16,9 +16,19 @@
 
 import { html, nothing, type PropertyValues, type TemplateResult } from "lit";
 
+import {
+  BulkCopyController,
+  type BulkCopyStepInspection,
+  EMPTY_STEP_INSPECTION,
+  formatBulkCopyError,
+  inspectCopyDeviceSettingsResponse,
+  inspectCopyScheduleResponse,
+  mergeStepInspections,
+  PartialTargetCopyError,
+  resolveBulkCopyToast,
+} from "../../controllers/bulk_copy.ts";
 import { EscapeController } from "../../controllers/escape.ts";
 import { OutsidePointerController } from "../../controllers/outside_pointer.ts";
-import { extractHaErrorMessage } from "../../errors.ts";
 import { COMMON_UI_I18N, type CommonUiI18nKey } from "../../generated/i18n/common.ts";
 import {
   DEVICE_CONFIG_HUB_CARD_I18N,
@@ -75,6 +85,7 @@ import {
 import {
   buildAlignSchedulePayload,
   buildAlignSettingsPayload,
+  countDifferingUnits,
   type DeviceConfigHubCardConfig,
   findHubUnit,
   formatIntensiveCell,
@@ -83,6 +94,7 @@ import {
   formatStandbyCell,
   formatSyncStatusCell,
   type HubColumnKey,
+  isDifferingColumn,
   resolveAlignTargets,
   resolveSelectedUnitKey,
 } from "./device-config-hub-logic.ts";
@@ -124,19 +136,15 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
     _alignIncludeSettings: { state: true },
     _alignIncludeSchedule: { state: true },
     _alignTargets: { state: true },
-    _alignRunning: { state: true },
-    _alignDone: { state: true },
-    _alignTotal: { state: true },
     _actionError: { state: true },
     _statusAnnouncement: { state: true },
   };
 
   private readonly _uid = `dc${++_hubInstanceCounter}`;
+  private readonly _bulkCopy = new BulkCopyController(this);
   private readonly _escape: EscapeController;
   private readonly _outsidePointer: OutsidePointerController;
   private readonly _popoutPosition: PopoutPositionController;
-  private _opGen = 0;
-  private _alignCancelled = false;
   private _siblingReadyWindow: Window | null = null;
 
   declare private _selectedUnitKey: string | null;
@@ -147,9 +155,6 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
   declare private _alignIncludeSettings: boolean;
   declare private _alignIncludeSchedule: boolean;
   declare private _alignTargets: ReadonlySet<string>;
-  declare private _alignRunning: boolean;
-  declare private _alignDone: number;
-  declare private _alignTotal: number;
   declare private _actionError: string | null;
   declare private _statusAnnouncement: string;
 
@@ -167,9 +172,6 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
     this._alignIncludeSettings = true;
     this._alignIncludeSchedule = true;
     this._alignTargets = new Set();
-    this._alignRunning = false;
-    this._alignDone = 0;
-    this._alignTotal = 0;
     this._actionError = null;
     this._statusAnnouncement = "";
     this._escape = new EscapeController(this);
@@ -180,7 +182,7 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
   protected override updated(changed: PropertyValues): void {
     super.updated(changed);
     this._outsidePointer.sync(
-      this._alignOpen && !this._alignRunning,
+      this._alignOpen && !this._bulkCopy.running,
       () => this._closeAlignPanel(false),
       (path) => {
         const anchor = this.shadowRoot?.querySelector('.dc-align-anchor[data-menu="align"]');
@@ -219,9 +221,7 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
       this._onSiblingReady,
     );
     this._siblingReadyWindow = null;
-    this._opGen += 1;
-    this._alignCancelled = true;
-    this._alignRunning = false;
+    this._bulkCopy.reset();
     this._alignOpen = false;
     this._pendingSwitch = null;
     this._outsidePointer.stop();
@@ -280,9 +280,12 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
       this._pendingSwitch = null;
     }
 
-    if (
-      !payload.can_manage ||
-      (!this._alignRunning && (payload.gateway_connected === false || payload.units.length < 2))
+    if (!payload.can_manage) {
+      this._bulkCopy.reset();
+      this._alignOpen = false;
+    } else if (
+      !this._bulkCopy.running &&
+      (payload.gateway_connected === false || payload.units.length < 2)
     ) {
       this._alignOpen = false;
     }
@@ -318,11 +321,11 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
   }
 
   private _isBusy(): boolean {
-    return this._alignRunning;
+    return this._bulkCopy.running;
   }
 
   private _syncEscape(): void {
-    const canEsc = this._pendingSwitch !== null || (this._alignOpen && !this._alignRunning);
+    const canEsc = this._pendingSwitch !== null || (this._alignOpen && !this._bulkCopy.running);
     if (!canEsc) {
       this._escape.stop();
       return;
@@ -529,7 +532,7 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
   }
 
   private _cancelAlign(): void {
-    this._alignCancelled = true;
+    this._bulkCopy.cancel();
   }
 
   private async _runAlign(data: DeviceConfigHubPayload): Promise<void> {
@@ -553,78 +556,83 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
     }
 
     const lang = this._lang();
-    const gen = ++this._opGen;
-    this._alignCancelled = false;
-    this._alignRunning = true;
-    this._alignDone = 0;
-    this._alignTotal = targetInfos.length;
+    const includeSettings = this._alignIncludeSettings;
+    const includeSchedule = this._alignIncludeSchedule;
     this._actionError = null;
     this._syncEscape();
 
-    const includeSettings = this._alignIncludeSettings;
-    const includeSchedule = this._alignIncludeSchedule;
-    const isStale = (): boolean => gen !== this._opGen || !this.isConnected;
-    let completed = 0;
+    const result = await this._bulkCopy.run(targetInfos, async (target, ctx) => {
+      this._statusAnnouncement = this._t("align_progress", {
+        done: formatInteger(this._bulkCopy.currentStep, lang),
+        total: formatInteger(targetInfos.length, lang),
+      });
+      const activeHass = this._widget.hass;
+      if (!activeHass) {
+        return { ...EMPTY_STEP_INSPECTION, cancelledMidStep: true };
+      }
 
-    try {
-      for (const target of targetInfos) {
-        if (this._alignCancelled || isStale()) break;
-        this._statusAnnouncement = this._t("align_progress", {
-          done: formatInteger(completed + 1, lang),
-          total: formatInteger(targetInfos.length, lang),
-        });
-        if (includeSettings) {
-          await hass.callWS(
-            buildAlignSettingsPayload(refUnit.key, target.key, data.entry_id, lang),
-          );
-          if (isStale()) return;
-          if (includeSchedule && this._alignCancelled) break;
+      let settingsInspection: BulkCopyStepInspection | null = null;
+      if (includeSettings) {
+        const resp = await activeHass.callWS<unknown>(
+          buildAlignSettingsPayload(refUnit.key, target.key, data.entry_id, lang),
+        );
+        settingsInspection = inspectCopyDeviceSettingsResponse(resp);
+        if (includeSchedule && ctx.isCancelled()) {
+          return { ...settingsInspection, cancelledMidStep: true };
         }
-        if (includeSchedule) {
-          await hass.callWS(
+      }
+
+      let scheduleInspection: BulkCopyStepInspection | null = null;
+      if (includeSchedule) {
+        try {
+          const resp = await activeHass.callWS<unknown>(
             buildAlignSchedulePayload(refUnit.key, target.key, data.entry_id, lang),
           );
-          if (isStale()) return;
+          scheduleInspection = inspectCopyScheduleResponse(resp);
+        } catch (err: unknown) {
+          if (settingsInspection) {
+            throw new PartialTargetCopyError(err);
+          }
+          throw err;
         }
-        completed += 1;
-        this._alignDone = completed;
       }
 
-      if (isStale()) return;
+      return mergeStepInspections(settingsInspection, scheduleInspection);
+    });
 
-      if (this._alignCancelled && completed < targetInfos.length) {
-        const msg = this._t("toast_align_cancelled", {
-          done: formatInteger(completed, lang),
-          total: formatInteger(targetInfos.length, lang),
-        });
-        this._statusAnnouncement = msg;
-        showToast(msg, { kind: "info", host: this, lang });
-      } else {
-        const msg =
-          completed === 1
-            ? this._t("toast_aligned_one", { unit: refUnit.name })
-            : this._t("toast_aligned", {
-                count: formatInteger(completed, lang),
-                unit: refUnit.name,
-              });
-        this._statusAnnouncement = msg;
-        this._alignOpen = false;
-        showToast(msg, { kind: "success", host: this, lang });
-      }
-      if (!this._widget.isSubscribed) {
-        void this._widget.refresh();
-      }
-    } catch (err: unknown) {
-      if (gen !== this._opGen || !this.isConnected) return;
-      const errMsg = extractHaErrorMessage(err, undefined, lang);
+    this._syncEscape();
+    if (result.outcome === "reset" || !this.isConnected) return;
+
+    if (result.outcome === "error") {
+      const errMsg = formatBulkCopyError(result, lang);
       this._actionError = errMsg;
       showToast(errMsg, { kind: "error", host: this, lang });
-    } finally {
-      if (gen === this._opGen) {
-        this._alignRunning = false;
-        this._alignCancelled = false;
-        this._syncEscape();
+      return;
+    }
+
+    const toast = resolveBulkCopyToast(result, lang, {
+      success: (count) =>
+        count === 1
+          ? this._t("toast_aligned_one", { unit: refUnit.name })
+          : this._t("toast_aligned", {
+              count: formatInteger(count, lang),
+              unit: refUnit.name,
+            }),
+      cancelled: (done, total) =>
+        this._t("toast_align_cancelled", {
+          done: formatInteger(done, lang),
+          total: formatInteger(total, lang),
+        }),
+    });
+    if (toast) {
+      this._statusAnnouncement = toast.message;
+      if (result.outcome === "success" || result.outcome === "partial_warnings") {
+        this._alignOpen = false;
       }
+      showToast(toast.message, { kind: toast.kind, host: this, lang });
+    }
+    if (!this._widget.isSubscribed) {
+      void this._widget.refresh();
     }
   }
 
@@ -761,11 +769,10 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
       (t) => t.available && this._alignTargets.has(t.key),
     ).length;
     const hasScope = this._alignIncludeSettings || this._alignIncludeSchedule;
+    const alignRunning = this._bulkCopy.running;
+    const alignCancelling = this._bulkCopy.cancelling;
     const canStart =
-      !this._alignRunning &&
-      data.gateway_connected !== false &&
-      hasScope &&
-      selectedAvailableCount > 0;
+      !alignRunning && data.gateway_connected !== false && hasScope && selectedAvailableCount > 0;
     const panelId = `${this._uid}-align-panel`;
     const refSelectId = `${this._uid}-align-ref`;
 
@@ -777,9 +784,12 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
           });
 
     const progressText = this._t("align_progress", {
-      done: formatInteger(Math.min(this._alignDone + 1, Math.max(1, this._alignTotal)), lang),
-      total: formatInteger(Math.max(1, this._alignTotal), lang),
+      done: formatInteger(Math.max(1, this._bulkCopy.currentStep), lang),
+      total: formatInteger(Math.max(1, this._bulkCopy.total), lang),
     });
+
+    const hasCompatWarning =
+      this._alignIncludeSchedule && targets.some((t) => t.scheduleCompatibilityWarning);
 
     return html`
       <div id=${panelId} class="dc-align-panel" role="region" aria-label=${this._t("btn_align")}>
@@ -792,7 +802,7 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
             class="mv-icon-btn dc-align-close"
             aria-label=${this._common("close")}
             title=${this._common("close")}
-            ?disabled=${this._alignRunning}
+            ?disabled=${alignRunning}
             @click=${() => this._closeAlignPanel(true)}
           >
             <ha-icon icon="mdi:close" aria-hidden="true"></ha-icon>
@@ -805,7 +815,7 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
             <select
               id=${refSelectId}
               class="mv-select dc-align-select"
-              ?disabled=${this._alignRunning}
+              ?disabled=${alignRunning}
               .value=${refUnit.key}
               @change=${(ev: Event) => {
                 const value = (ev.target as HTMLSelectElement).value;
@@ -829,7 +839,7 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
               type="button"
               class="mv-chip dc-scope-chip"
               aria-pressed=${this._alignIncludeSettings ? "true" : "false"}
-              ?disabled=${this._alignRunning}
+              ?disabled=${alignRunning}
               @click=${() => {
                 this._alignIncludeSettings = !this._alignIncludeSettings;
               }}
@@ -845,7 +855,7 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
               type="button"
               class="mv-chip dc-scope-chip"
               aria-pressed=${this._alignIncludeSchedule ? "true" : "false"}
-              ?disabled=${this._alignRunning}
+              ?disabled=${alignRunning}
               @click=${() => {
                 this._alignIncludeSchedule = !this._alignIncludeSchedule;
               }}
@@ -874,7 +884,12 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
                 class="mv-chip dc-target-chip"
                 data-align-target=${target.key}
                 aria-pressed=${selected ? "true" : "false"}
-                ?disabled=${this._alignRunning || !target.available}
+                title=${
+                  showCompatWarn
+                    ? this._t("align_compat_unit_tooltip", { profile: target.profileLabel })
+                    : nothing
+                }
+                ?disabled=${alignRunning || !target.available}
                 @click=${() => this._toggleAlignTarget(target.key)}
               >
                 ${
@@ -902,16 +917,21 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
             `;
           })}
           </div>
+          ${
+            hasCompatWarning
+              ? html`<p class="dc-compat-note">${this._t("align_compat_warning")}</p>`
+              : nothing
+          }
         </div>
 
         ${
-          this._alignRunning
+          alignRunning
             ? html`
                 <div class="dc-align-progress-wrap">
                   <progress
                     class="dc-align-progress"
-                    max=${Math.max(1, this._alignTotal)}
-                    value=${this._alignDone}
+                    max=${Math.max(1, this._bulkCopy.total)}
+                    value=${this._bulkCopy.done}
                     aria-label=${progressText}
                   ></progress>
                   <div class="dc-align-progress-row">
@@ -919,9 +939,10 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
                     <button
                       type="button"
                       class="mv-btn-tonal dc-align-cancel"
+                      ?disabled=${alignCancelling}
                       @click=${() => this._cancelAlign()}
                     >
-                      <span>${this._common("cancel")}</span>
+                      <span>${alignCancelling ? this._common("cancelling") : this._common("cancel")}</span>
                     </button>
                   </div>
                 </div>
@@ -944,17 +965,28 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
     `;
   }
 
-  private _renderDataCellValue(text: string, synced: boolean): TemplateResult {
+  private _renderDataCellValue(text: string, synced: boolean, differs = false): TemplateResult {
     return html`
-      <span class="dc-cell-value ${synced ? "" : "is-muted"}">${text}</span>
+      <span class="dc-cell-value ${synced ? "" : "is-muted"} ${differs ? "is-diff" : ""}">
+        ${differs ? html`<span class="dc-diff-dot" aria-hidden="true"></span>` : nothing}
+        <span>${text}</span>
+        ${differs ? html`<span class="mv-sr-only"> (${this._t("diff_badge")})</span>` : nothing}
+      </span>
     `;
   }
 
-  private _renderScheduleCellValue(unit: DeviceConfigHubUnitPayload): TemplateResult {
+  private _renderScheduleCellValue(
+    unit: DeviceConfigHubUnitPayload,
+    differs = false,
+  ): TemplateResult {
     const formatted = formatScheduleCell(unit, this._lang());
     const toneCls = chipToneClass(formatted.tone);
     return html`
-      <span class="mv-chip is-compact${toneCls}">${formatted.text}</span>
+      <span class="dc-cell-value ${differs ? "is-diff" : ""}">
+        ${differs ? html`<span class="dc-diff-dot" aria-hidden="true"></span>` : nothing}
+        <span class="mv-chip is-compact${toneCls}">${formatted.text}</span>
+        ${differs ? html`<span class="mv-sr-only"> (${this._t("diff_badge")})</span>` : nothing}
+      </span>
     `;
   }
 
@@ -985,6 +1017,12 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
       this._selectUnit(unit, data);
     };
 
+    const presetsDiff = isDifferingColumn(unit, "presets");
+    const intensiveDiff = isDifferingColumn(unit, "intensive");
+    const scheduleDiff = isDifferingColumn(unit, "schedule");
+    const standbyDiff = isDifferingColumn(unit, "standby");
+    const diffTip = this._t("diff_tooltip");
+
     return html`
       <tr
         class=${rowClasses.join(" ")}
@@ -1011,20 +1049,46 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
             </button>
             <div class="dc-room-meta">
               <span class="dc-profile-label">${unit.profile_label}</span>
+              ${
+                unit.differs_from_majority
+                  ? html`
+                      <span class="dc-diff-chip" title=${diffTip}>
+                        <span class="dc-diff-dot" aria-hidden="true"></span>
+                        <span>${this._t("diff_badge")}</span>
+                      </span>
+                    `
+                  : nothing
+              }
             </div>
           </div>
         </th>
-        <td class="dc-cell" data-label=${colLabels.presets}>
-          ${this._renderDataCellValue(presets.text, presets.synced)}
+        <td
+          class="dc-cell ${presetsDiff ? "is-diff" : ""}"
+          data-label=${colLabels.presets}
+          title=${presetsDiff ? diffTip : nothing}
+        >
+          ${this._renderDataCellValue(presets.text, presets.synced, presetsDiff)}
         </td>
-        <td class="dc-cell" data-label=${colLabels.intensive}>
-          ${this._renderDataCellValue(intensive.text, intensive.synced)}
+        <td
+          class="dc-cell ${intensiveDiff ? "is-diff" : ""}"
+          data-label=${colLabels.intensive}
+          title=${intensiveDiff ? diffTip : nothing}
+        >
+          ${this._renderDataCellValue(intensive.text, intensive.synced, intensiveDiff)}
         </td>
-        <td class="dc-cell" data-label=${colLabels.schedule}>
-          ${this._renderScheduleCellValue(unit)}
+        <td
+          class="dc-cell ${scheduleDiff ? "is-diff" : ""}"
+          data-label=${colLabels.schedule}
+          title=${scheduleDiff ? diffTip : nothing}
+        >
+          ${this._renderScheduleCellValue(unit, scheduleDiff)}
         </td>
-        <td class="dc-cell" data-label=${colLabels.standby}>
-          ${this._renderDataCellValue(standby.text, standby.synced)}
+        <td
+          class="dc-cell ${standbyDiff ? "is-diff" : ""}"
+          data-label=${colLabels.standby}
+          title=${standbyDiff ? diffTip : nothing}
+        >
+          ${this._renderDataCellValue(standby.text, standby.synced, standbyDiff)}
         </td>
         <td class="dc-cell" data-label=${colLabels.sync}>
           ${
@@ -1178,6 +1242,20 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
               ? this._renderMatrix(data)
               : renderEmptyState(this._common("no_units"), "mdi:tune-variant")
           }
+          ${(() => {
+            const diffCount = countDifferingUnits(data.units);
+            if (diffCount <= 0) return nothing;
+            const summary =
+              diffCount === 1
+                ? this._t("diffs_count_one")
+                : this._t("diffs_count", { count: formatInteger(diffCount, lang) });
+            return html`
+              <p class="dc-diff-legend">
+                <span class="dc-diff-dot" aria-hidden="true"></span>
+                <span><strong>${summary}</strong> — ${this._t("diff_legend")}</span>
+              </p>
+            `;
+          })()}
           ${
             selectedUnit && this._hasSiblingListener && !this._isEmbedded()
               ? html`

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from itertools import pairwise
@@ -11,6 +11,7 @@ from types import MappingProxyType
 from typing import Final, Literal
 
 from .coercion import is_finite_number, is_strict_int, opt_str
+from .const import profile_max_airflow
 
 __all__ = [
     "CONF_DIN_INSULATION_LEVEL",
@@ -27,6 +28,7 @@ __all__ = [
     "DIN_INSULATION_LEVELS",
     "DIN_INTENSIVE_FACTOR",
     "DIN_REDUCED_FACTOR",
+    "DIN_STAGE_HEADROOM_FACTOR",
     "DIN_STANDARD_AREA_MAX_M2",
     "DIN_STANDARD_AREA_MIN_M2",
     "MAX_LIVING_AREA_M2",
@@ -35,9 +37,12 @@ __all__ = [
     "MIN_LIVING_AREA_M2",
     "MIN_PLANNER_AIRFLOW_M3H",
     "MIN_ROOM_VOLUME_M3",
+    "M_WRG_II_MIN_OPERATING_AIRFLOW_M3H",
+    "M_WRG_S_MIN_OPERATING_AIRFLOW_M3H",
     "UNDER_VENTILATION_ALERT_HOURS",
     "UNDER_VENTILATION_OUTAGE_GRACE_SECONDS",
     "DinInsulationLevel",
+    "DinStageAirflowPlan",
     "DinVentilationTargets",
     "UnderVentilationTracker",
     "VentilationConceptConfig",
@@ -46,6 +51,9 @@ __all__ = [
     "VentilationLevelReached",
     "din_1946_6_base_nominal",
     "evaluate_ventilation_concept",
+    "min_operating_airflow_for_profile",
+    "min_operating_airflow_for_profiles",
+    "plan_din_stage_airflow",
     "resolve_ventilation_targets",
     "validate_planner_levels",
     "validate_ventilation_concept_config",
@@ -81,6 +89,9 @@ DIN_INSULATION_FACTORS: Final[Mapping[DinInsulationLevel, float]] = MappingProxy
 )
 DIN_REDUCED_FACTOR: Final = 0.70
 DIN_INTENSIVE_FACTOR: Final = 1.30
+DIN_STAGE_HEADROOM_FACTOR: Final = 1.05
+M_WRG_II_MIN_OPERATING_AIRFLOW_M3H: Final = 10
+M_WRG_S_MIN_OPERATING_AIRFLOW_M3H: Final = 15
 DIN_STANDARD_AREA_MIN_M2: Final = 30.0
 DIN_STANDARD_AREA_MAX_M2: Final = 210.0
 MIN_LIVING_AREA_M2: Final = 10.0
@@ -275,7 +286,7 @@ class VentilationConceptConfig:
 
 @dataclass(frozen=True, slots=True)
 class DinVentilationTargets:
-    """Resolved DIN 1946-6 target airflow levels in m³/h."""
+    """Resolved DIN 1946-6 target airflow levels in whole m³/h."""
 
     moisture_protection_m3h: float | None
     reduced_m3h: float | None
@@ -283,6 +294,21 @@ class DinVentilationTargets:
     intensive_m3h: float | None
     source: VentilationConceptSource
     area_outside_standard_range: bool
+
+
+@dataclass(frozen=True, slots=True)
+class DinStageAirflowPlan:
+    """Balanced per-unit setpoint plan to satisfy a DIN 1946-6 stage target."""
+
+    per_unit_m3h: int
+    total_m3h: int
+    target_unit_count: int
+    configured_unit_count: int
+    min_operating_airflow_m3h: int
+    max_operating_airflow_m3h: int
+    partial: bool
+    reaches_target: bool
+    capped: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -319,6 +345,88 @@ def din_1946_6_base_nominal(living_area_m2: float) -> float:
     )
 
 
+def _round_whole_m3h(value: float) -> float:
+    """Round a finite airflow target half-up to a whole m³/h integer-valued float."""
+
+    if not is_finite_number(value):
+        return value
+    numeric = float(value)
+    if abs(numeric) >= 1e15:
+        return numeric + 0.0
+    # Round to 9 decimals first so exact decimal half-ties (e.g. 50 m² -> 63.5)
+    # do not drift to 63.49999999999999 under IEEE-754 binary arithmetic.
+    return float(math.floor(round(numeric, 9) + 0.5)) + 0.0
+
+
+def _opt_round_whole_m3h(value: float | None) -> float | None:
+    return None if value is None else _round_whole_m3h(value)
+
+
+def min_operating_airflow_for_profile(profile: str) -> int:
+    """Return the minimum operating airflow in m³/h for one Meltem model profile."""
+
+    if profile.startswith("s_"):
+        return M_WRG_S_MIN_OPERATING_AIRFLOW_M3H
+    return M_WRG_II_MIN_OPERATING_AIRFLOW_M3H
+
+
+def min_operating_airflow_for_profiles(profiles: Iterable[str]) -> int:
+    """Return the common minimum operating airflow in m³/h across participating profiles."""
+
+    return max(
+        (min_operating_airflow_for_profile(profile) for profile in profiles),
+        default=M_WRG_II_MIN_OPERATING_AIRFLOW_M3H,
+    )
+
+
+def plan_din_stage_airflow(
+    stage_airflow_m3h: float,
+    profiles: Sequence[str],
+    *,
+    configured_unit_count: int | None = None,
+    headroom_factor: float = DIN_STAGE_HEADROOM_FACTOR,
+) -> DinStageAirflowPlan | None:
+    """Plan a balanced per-unit airflow setpoint in whole m³/h for a DIN stage target.
+
+    Applies ``headroom_factor``, rounds up to whole m³/h, enforces the strictest
+    series operating minimum (15 m³/h when any M-WRG-S unit participates, else
+    10 m³/h), and caps at the lowest profile maximum across participating units.
+    """
+
+    if (
+        not profiles
+        or not is_finite_number(stage_airflow_m3h)
+        or stage_airflow_m3h <= 0.0
+        or not is_finite_number(headroom_factor)
+        or headroom_factor < 1.0
+    ):
+        return None
+    target_count = len(profiles)
+    configured_count = (
+        max(target_count, configured_unit_count)
+        if is_strict_int(configured_unit_count) and configured_unit_count >= 0
+        else target_count
+    )
+    cap = min(profile_max_airflow(profile) for profile in profiles)
+    min_flow = min(cap, min_operating_airflow_for_profiles(profiles))
+    raw_with_headroom = math.ceil(
+        (float(stage_airflow_m3h) * float(headroom_factor)) / target_count
+    )
+    per_unit_m3h = min(cap, max(min_flow, raw_with_headroom))
+    total_m3h = per_unit_m3h * target_count
+    return DinStageAirflowPlan(
+        per_unit_m3h=per_unit_m3h,
+        total_m3h=total_m3h,
+        target_unit_count=target_count,
+        configured_unit_count=configured_count,
+        min_operating_airflow_m3h=min_flow,
+        max_operating_airflow_m3h=cap,
+        partial=target_count < configured_count,
+        reaches_target=total_m3h >= stage_airflow_m3h,
+        capped=raw_with_headroom > cap,
+    )
+
+
 def _resolve_raw_targets(
     config: VentilationConceptConfig,
 ) -> DinVentilationTargets | None:
@@ -347,10 +455,10 @@ def _resolve_raw_targets(
 
     base_nominal = din_1946_6_base_nominal(config.living_area_m2)
     f_ws = DIN_INSULATION_FACTORS[config.insulation_level]
-    computed_fl = round(f_ws * base_nominal, 1)
-    computed_rl = round(DIN_REDUCED_FACTOR * base_nominal, 1)
-    computed_nl = round(base_nominal, 1)
-    computed_il = round(DIN_INTENSIVE_FACTOR * base_nominal, 1)
+    computed_fl = _round_whole_m3h(f_ws * base_nominal)
+    computed_rl = _round_whole_m3h(DIN_REDUCED_FACTOR * base_nominal)
+    computed_nl = _round_whole_m3h(base_nominal)
+    computed_il = _round_whole_m3h(DIN_INTENSIVE_FACTOR * base_nominal)
 
     source: VentilationConceptSource = "mixed" if planner_count > 0 else "din_formula"
     area_outside = not (
@@ -381,7 +489,7 @@ def _resolve_raw_targets(
 def resolve_ventilation_targets(
     config: VentilationConceptConfig,
 ) -> DinVentilationTargets | None:
-    """Resolve DIN 1946-6 airflow targets from living area and planner overrides."""
+    """Resolve whole-m³/h DIN 1946-6 airflow targets from living area and planner overrides."""
 
     targets = _resolve_raw_targets(config)
     if targets is None:
@@ -396,7 +504,14 @@ def resolve_ventilation_targets(
         is not None
     ):
         return None
-    return targets
+    return DinVentilationTargets(
+        moisture_protection_m3h=_opt_round_whole_m3h(targets.moisture_protection_m3h),
+        reduced_m3h=_opt_round_whole_m3h(targets.reduced_m3h),
+        nominal_m3h=_opt_round_whole_m3h(targets.nominal_m3h),
+        intensive_m3h=_opt_round_whole_m3h(targets.intensive_m3h),
+        source=targets.source,
+        area_outside_standard_range=targets.area_outside_standard_range,
+    )
 
 
 def validate_planner_levels(

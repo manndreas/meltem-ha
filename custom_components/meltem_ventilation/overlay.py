@@ -115,6 +115,17 @@ class OptimisticOverlay[T, C = T]:
         self._drop_entry(room_key)
         return True
 
+    def prune_expired(self) -> tuple[str, ...]:
+        """Drop all entries whose monotonic TTL has elapsed and cancel their timers."""
+
+        now = time.monotonic()
+        expired = tuple(
+            room_key for room_key, entry in self._entries.items() if now >= entry.expires_at
+        )
+        for room_key in expired:
+            self._drop_entry(room_key)
+        return expired
+
     def shutdown(self) -> None:
         """Cancel all expiry timers and drop every pending value."""
 

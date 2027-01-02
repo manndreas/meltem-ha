@@ -9,6 +9,7 @@
 import { LitElement, type PropertyDeclarations } from "lit";
 
 import { WidgetDataController } from "../controllers/widget_data.ts";
+import { RUNTIME_CORE_MODULES } from "../shared/runtime_core.ts";
 import type { HomeAssistant } from "../types.ts";
 import {
   type CardConfigForm,
@@ -56,6 +57,7 @@ export abstract class MeltemWidgetCard<
   TConfig extends WidgetCardBaseConfig,
   TPayload extends WidgetPayloadWithLanguage,
 > extends LitElement {
+  protected static readonly _runtimeCore = RUNTIME_CORE_MODULES;
   protected static _meta: WidgetCardMeta;
 
   static override properties: PropertyDeclarations = {
@@ -76,6 +78,7 @@ export abstract class MeltemWidgetCard<
 
   protected readonly _widget: WidgetDataController<TPayload>;
   protected _hasConfig = false;
+  private _lastHassReactivitySig: string | null = null;
 
   constructor(options: WidgetCardOptions<TConfig>) {
     super();
@@ -87,6 +90,7 @@ export abstract class MeltemWidgetCard<
       getWatchKey: () => this._watchKey(),
       onData: (payload) => {
         this._onPayload(payload);
+        this._lastHassReactivitySig = this._computeHassReactivitySignature(this._widget.hass);
       },
     });
   }
@@ -109,10 +113,12 @@ export abstract class MeltemWidgetCard<
 
   public set hass(hass: HomeAssistant | null | undefined) {
     const prevHass = this._widget.hass;
-    const prevSig = this._hassReactivitySignature(prevHass);
+    const prevSig = this._lastHassReactivitySig;
     this._widget.setHass(hass);
     this._onHassChanged(prevHass, hass);
-    if (hass && this._hassReactivitySignature(hass) !== prevSig) {
+    const nextSig = this._computeHassReactivitySignature(hass);
+    this._lastHassReactivitySig = nextSig;
+    if (hass && nextSig !== prevSig) {
       this.requestUpdate();
     }
   }
@@ -170,8 +176,30 @@ export abstract class MeltemWidgetCard<
     _hadConfig: boolean,
   ): void {}
 
-  protected _hassReactivitySignature(hass: HomeAssistant | null | undefined): string | null {
-    return typeof hass?.themes?.darkMode === "boolean" ? String(hass.themes.darkMode) : null;
+  private _baseHassReactivitySignature(hass: HomeAssistant): string {
+    const darkMode = typeof hass.themes?.darkMode === "boolean" ? String(hass.themes.darkMode) : "";
+    const theme = typeof hass.themes?.theme === "string" ? hass.themes.theme : "";
+    const language = typeof hass.language === "string" ? hass.language : "";
+    const localeLanguage = typeof hass.locale?.language === "string" ? hass.locale.language : "";
+    const numberFormat =
+      typeof hass.locale?.number_format === "string" ? hass.locale.number_format : "";
+    const timeFormat = typeof hass.locale?.time_format === "string" ? hass.locale.time_format : "";
+    const unitSystem = hass.config?.unit_system;
+    const tempUnit = typeof unitSystem?.temperature === "string" ? unitSystem.temperature : "";
+    const lengthUnit = typeof unitSystem?.length === "string" ? unitSystem.length : "";
+    const volumeUnit = typeof unitSystem?.volume === "string" ? unitSystem.volume : "";
+    return `${darkMode}|${theme}|${language}|${localeLanguage}|${numberFormat}|${timeFormat}|${tempUnit}|${lengthUnit}|${volumeUnit}`;
+  }
+
+  private _computeHassReactivitySignature(hass: HomeAssistant | null | undefined): string | null {
+    if (!hass) return null;
+    const base = this._baseHassReactivitySignature(hass);
+    const extra = this._hassReactivitySignature(hass);
+    return extra !== null ? `${base}||${extra}` : base;
+  }
+
+  protected _hassReactivitySignature(_hass: HomeAssistant | null | undefined): string | null {
+    return null;
   }
 
   protected _onHassChanged(

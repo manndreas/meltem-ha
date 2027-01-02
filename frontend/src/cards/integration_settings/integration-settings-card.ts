@@ -14,6 +14,7 @@
 import { html, nothing, type TemplateResult } from "lit";
 
 import type { PairingCompletedEventDetail } from "../../components/pairing_dialog.ts";
+import { EscapeController } from "../../controllers/escape.ts";
 import { OutsidePointerController } from "../../controllers/outside_pointer.ts";
 import { WidgetDataController } from "../../controllers/widget_data.ts";
 import { extractHaErrorMessage } from "../../errors.ts";
@@ -22,6 +23,7 @@ import {
   INTEGRATION_SETTINGS_CARD_I18N,
   type IntegrationSettingsCardI18nKey,
 } from "../../generated/i18n/integration_settings.ts";
+import { bindDialogLightDismiss, MV_DIALOG_SHELL_STYLES } from "../../shared/dialog_helper.ts";
 import { loadDisclosureOpen, saveDisclosureOpen } from "../../shared/disclosure_state.ts";
 import {
   DEVICE_CONFIG_SELECT_UNIT_EVENT,
@@ -35,6 +37,7 @@ import {
   MV_BUTTON_STYLES,
   MV_CARD_CHROME_STYLES,
   MV_CHIP_STYLES,
+  MV_CONFIRM_BAR_STYLES,
   MV_DISCLOSURE_STYLES,
   MV_EXTERNAL_LINK_STYLES,
   MV_MENU_STYLES,
@@ -78,6 +81,7 @@ import {
 } from "./integration-settings-gateway.ts";
 import {
   buildSettingsPatch,
+  buildWorkspaceHash,
   computeDraftChanges,
   draftFromPayload,
   INTEGRATION_SETTINGS_SECTIONS,
@@ -85,9 +89,13 @@ import {
   type IntegrationSettingsDraft,
   type IntegrationSettingsLayout,
   type IntegrationSettingsSectionId,
+  isOlderServerTimestamp,
+  isUnauthorizedSettingsError,
   listTemperatureSensors,
+  mergeDraftWithPayload,
   moveRoomOrderItem,
   orderedDraftRooms,
+  parseWorkspaceHash,
   validateIntegrationSettingsDraft,
 } from "./integration-settings-logic.ts";
 import {
@@ -99,7 +107,12 @@ import {
 } from "./integration-settings-sections.ts";
 import { INTEGRATION_SETTINGS_STYLES } from "./integration-settings-styles.ts";
 import {
+  type EmbeddedDirtyChangeDetail,
+  extractRoomKeyFromNode,
+  isIntegrationSectionNode,
+  type PendingWorkspaceDirtyGuard,
   parseWorkspaceRoomSubpage,
+  renderAdminRequiredCard,
   renderSettingsWorkspace,
   resolveWorkspaceNode,
   type WorkspaceNodeId,
@@ -146,6 +159,20 @@ function _writeStorageString(key: string, value: string, host?: Node | null): vo
   }
 }
 
+type PendingWorkspaceNav =
+  | { readonly kind: "node"; readonly node: WorkspaceNodeId }
+  | { readonly kind: "subpage"; readonly page: WorkspaceRoomSubpage }
+  | {
+      readonly kind: "hash";
+      readonly node: WorkspaceNodeId;
+      readonly page?: WorkspaceRoomSubpage;
+    };
+
+function _scopedStorageKey(baseKey: string, entryId: string | null | undefined): string {
+  const clean = entryId?.trim();
+  return clean ? `${baseKey}:${clean}` : baseKey;
+}
+
 function _normalizeLayout(raw: unknown): IntegrationSettingsLayout {
   return raw === "workspace" ? "workspace" : "compact";
 }
@@ -162,10 +189,12 @@ export class MeltemIntegrationSettingsCard extends MeltemWidgetCard<
     MV_ALERT_STYLES,
     MV_BUTTON_STYLES,
     MV_CHIP_STYLES,
+    MV_CONFIRM_BAR_STYLES,
     MV_DISCLOSURE_STYLES,
     MV_EXTERNAL_LINK_STYLES,
     MV_MENU_STYLES,
     MV_DIALOG_STYLES,
+    MV_DIALOG_SHELL_STYLES,
     MV_SWITCH_STYLES,
     INTEGRATION_SETTINGS_STYLES,
   ];
@@ -181,6 +210,9 @@ export class MeltemIntegrationSettingsCard extends MeltemWidgetCard<
     _roomMenuOpen: { state: true },
     _devicesExpanded: { state: true },
     _pairedUnitsExpanded: { state: true },
+    _embeddedDirtyUnitKey: { state: true },
+    _embeddedDirtySections: { state: true },
+    _pendingNav: { state: true },
     _gatewayActionBusy: { state: true },
     _gatewayActionKind: { state: true },
     _gatewayActionError: { state: true },
@@ -191,13 +223,16 @@ export class MeltemIntegrationSettingsCard extends MeltemWidgetCard<
 
   private readonly _uid = `ig${++_instanceCounter}`;
   private readonly _hubWidget: WidgetDataController<DeviceConfigHubPayload>;
+  private readonly _escape: EscapeController;
   private readonly _outsidePointer: OutsidePointerController;
   private _saveGen = 0;
   private _gatewayActionGen = 0;
   private _lastPayload: IntegrationSettingsPayload | null = null;
+  private _draftBaseline: IntegrationSettingsPayload | null = null;
   private _lastValidPayload: IntegrationSettingsPayload | null = null;
   private _savedOverride: IntegrationSettingsPayload | null = null;
   private _unitSelectWindow: Window | null = null;
+  private _beforeUnloadWindow: Window | null = null;
   private _reloadHoldoverUntilMs = 0;
   private _reloadHoldoverTimer: ReturnType<typeof setTimeout> | null = null;
   private _pairingWasResumable = false;
@@ -206,6 +241,8 @@ export class MeltemIntegrationSettingsCard extends MeltemWidgetCard<
   private _pairingDialogLoadPromise: Promise<unknown> | null = null;
   private _hadSavedNav = false;
   private _didApplyInitialEmptyNav = false;
+  private _boundConfirmDialog: HTMLDialogElement | null = null;
+  private _unbindConfirmLightDismiss: (() => void) | null = null;
 
   declare private _draft: IntegrationSettingsDraft | null;
   declare private _expandedSections: ReadonlySet<IntegrationSettingsSectionId>;
@@ -217,6 +254,9 @@ export class MeltemIntegrationSettingsCard extends MeltemWidgetCard<
   declare private _roomMenuOpen: boolean;
   declare private _devicesExpanded: boolean;
   declare private _pairedUnitsExpanded: boolean;
+  declare private _embeddedDirtyUnitKey: string | null;
+  declare private _embeddedDirtySections: ReadonlySet<string>;
+  declare private _pendingNav: PendingWorkspaceNav | null;
   declare private _gatewayActionBusy: boolean;
   declare private _gatewayActionKind: GatewayActionKind | null;
   declare private _gatewayActionError: string | null;
@@ -236,6 +276,7 @@ export class MeltemIntegrationSettingsCard extends MeltemWidgetCard<
       getParams: () => this._wsParams(),
       getWatchKey: () => "",
     });
+    this._escape = new EscapeController(this);
     this._outsidePointer = new OutsidePointerController(this);
     this._draft = null;
     this._expandedSections = new Set();
@@ -247,6 +288,9 @@ export class MeltemIntegrationSettingsCard extends MeltemWidgetCard<
     this._roomMenuOpen = false;
     this._devicesExpanded = true;
     this._pairedUnitsExpanded = false;
+    this._embeddedDirtyUnitKey = null;
+    this._embeddedDirtySections = new Set();
+    this._pendingNav = null;
     this._gatewayActionBusy = false;
     this._gatewayActionKind = null;
     this._gatewayActionError = null;
@@ -259,6 +303,99 @@ export class MeltemIntegrationSettingsCard extends MeltemWidgetCard<
     return this._config.layout === "workspace";
   }
 
+  private _hostWindow(): Window | null {
+    return this.ownerDocument?.defaultView ?? (typeof window !== "undefined" ? window : null);
+  }
+
+  private _embeddedHost(): MvEmbeddedCardHost | null {
+    return this.shadowRoot?.querySelector<MvEmbeddedCardHost>("mv-embedded-card-host") ?? null;
+  }
+
+  private _hasIntegrationDraftChanges(): boolean {
+    const data = this._resolvedData();
+    if (!data?.found || !this._draft) return false;
+    return computeDraftChanges(data, this._draft).count > 0;
+  }
+
+  private _hasEmbeddedUnsavedChanges(): boolean {
+    return (
+      this._embeddedDirtyUnitKey !== null || this._embeddedHost()?.hasUnsavedChanges() === true
+    );
+  }
+
+  private _hasAnyUnsavedChanges(): boolean {
+    return this._hasIntegrationDraftChanges() || this._hasEmbeddedUnsavedChanges();
+  }
+
+  private _wouldLoseDraftOnNodeSwitch(nextNode: WorkspaceNodeId): boolean {
+    const data = this._resolvedData();
+    const rooms = data?.found ? orderedDraftRooms(data, this._draft ?? draftFromPayload(data)) : [];
+    const currentNode = resolveWorkspaceNode(this._activeNode, rooms);
+    if (nextNode === currentNode) return false;
+    if (isIntegrationSectionNode(currentNode) && this._hasIntegrationDraftChanges()) {
+      return true;
+    }
+    if (extractRoomKeyFromNode(currentNode) !== null && this._hasEmbeddedUnsavedChanges()) {
+      return true;
+    }
+    return false;
+  }
+
+  private _wouldLoseDraftOnSubpageSwitch(nextPage: WorkspaceRoomSubpage): boolean {
+    if (nextPage === this._roomSubpage) return false;
+    const crossingCardBoundary = (this._roomSubpage === "schedule") !== (nextPage === "schedule");
+    return crossingCardBoundary && this._hasEmbeddedUnsavedChanges();
+  }
+
+  private readonly _handleBeforeUnload = (ev: BeforeUnloadEvent): void => {
+    if (!this._hasAnyUnsavedChanges()) return;
+    ev.preventDefault();
+  };
+
+  private _syncBeforeUnloadGuard(): void {
+    const win = this._hostWindow();
+    const shouldGuard = this.isConnected && this._hasAnyUnsavedChanges() && win !== null;
+    if (shouldGuard && this._beforeUnloadWindow !== win) {
+      this._detachBeforeUnloadGuard();
+      win.addEventListener("beforeunload", this._handleBeforeUnload);
+      this._beforeUnloadWindow = win;
+    } else if (!shouldGuard) {
+      this._detachBeforeUnloadGuard();
+    }
+  }
+
+  private _detachBeforeUnloadGuard(): void {
+    if (this._beforeUnloadWindow) {
+      this._beforeUnloadWindow.removeEventListener("beforeunload", this._handleBeforeUnload);
+      this._beforeUnloadWindow = null;
+    }
+  }
+
+  private readonly _handleHashChange = (): void => {
+    if (!this._isWorkspace()) return;
+    const win = this._hostWindow();
+    const parsed = parseWorkspaceHash(win?.location?.hash);
+    if (!parsed) return;
+    const data = this._resolvedData();
+    const rooms = data?.found ? orderedDraftRooms(data, this._draft ?? draftFromPayload(data)) : [];
+    const nextNode = resolveWorkspaceNode(parsed.node, rooms);
+    const nextPage = parsed.subpage ? parseWorkspaceRoomSubpage(parsed.subpage) : undefined;
+    if (
+      this._wouldLoseDraftOnNodeSwitch(nextNode) ||
+      (nextNode === resolveWorkspaceNode(this._activeNode, rooms) &&
+        nextPage !== undefined &&
+        this._wouldLoseDraftOnSubpageSwitch(nextPage))
+    ) {
+      this._pendingNav = { kind: "hash", node: nextNode, page: nextPage };
+      focusShadowElement(this, [".ig-ws-dirty-stay", ".ig-ws-dirty-discard"]);
+      return;
+    }
+    this._commitWorkspaceNode(nextNode, false);
+    if (nextPage !== undefined) {
+      this._commitRoomSubpage(nextPage, false);
+    }
+  };
+
   private readonly _handleSelectUnitEvent = (ev: Event): void => {
     if (!this._isWorkspace()) return;
     const customEv = ev as CustomEvent<DeviceConfigSelectUnitDetail>;
@@ -266,18 +403,29 @@ export class MeltemIntegrationSettingsCard extends MeltemWidgetCard<
     if (!detail?.unitKey) return;
     const expectedEntry = this._config.entry_id ?? this._widget.data?.entry_id ?? null;
     if (expectedEntry && detail.entryId && detail.entryId !== expectedEntry) return;
+    const nextNode: WorkspaceNodeId = `room:${detail.unitKey}`;
     detail.handled = true;
-    if (!detail.checkOnly) {
-      this._selectWorkspaceNode(`room:${detail.unitKey}`);
+    if (detail.checkOnly) {
+      if (!detail.force && this._wouldLoseDraftOnNodeSwitch(nextNode)) {
+        ev.preventDefault();
+      }
+      return;
+    }
+    if (detail.force) {
+      this._discardActiveViewDrafts();
+      this._commitWorkspaceNode(nextNode, true);
+    } else {
+      this._selectWorkspaceNode(nextNode);
     }
   };
 
   private _syncWorkspaceWindowListener(): void {
-    const win = this.ownerDocument?.defaultView ?? (typeof window !== "undefined" ? window : null);
+    const win = this._hostWindow();
     const shouldListen = this.isConnected && this._isWorkspace() && win !== null;
     if (shouldListen && this._unitSelectWindow !== win) {
       this._detachWorkspaceWindowListener();
       win.addEventListener(DEVICE_CONFIG_SELECT_UNIT_EVENT, this._handleSelectUnitEvent);
+      win.addEventListener("hashchange", this._handleHashChange);
       this._unitSelectWindow = win;
       win.dispatchEvent(new CustomEvent(DEVICE_CONFIG_SIBLING_READY_EVENT));
     } else if (!shouldListen) {
@@ -291,7 +439,29 @@ export class MeltemIntegrationSettingsCard extends MeltemWidgetCard<
         DEVICE_CONFIG_SELECT_UNIT_EVENT,
         this._handleSelectUnitEvent,
       );
+      this._unitSelectWindow.removeEventListener("hashchange", this._handleHashChange);
       this._unitSelectWindow = null;
+    }
+  }
+
+  private _storageEntryId(): string | null {
+    return this._config.entry_id ?? this._widget.data?.entry_id ?? null;
+  }
+
+  private _syncUrlHash(node: WorkspaceNodeId, subpage: WorkspaceRoomSubpage): void {
+    if (!this._isWorkspace()) return;
+    const win = this._hostWindow();
+    if (!win?.history?.replaceState || !win.location) return;
+    const targetHash = buildWorkspaceHash(node, node.startsWith("room:") ? subpage : undefined);
+    if (win.location.hash === targetHash) return;
+    try {
+      win.history.replaceState(
+        win.history.state,
+        "",
+        `${win.location.pathname}${win.location.search}${targetHash}`,
+      );
+    } catch {
+      // Ignore sandboxed/opaque origin history restrictions.
     }
   }
 
@@ -304,27 +474,75 @@ export class MeltemIntegrationSettingsCard extends MeltemWidgetCard<
     this._expandedSections = initialExpanded;
     const savedBranch = loadDisclosureOpen(_WS_DEVICES_BRANCH_KEY, this);
     this._devicesExpanded = savedBranch !== false;
-    const savedTab = _readStorageString(_WS_ROOM_TAB_STORAGE_KEY, this);
+    const entryId = this._storageEntryId();
+    const savedTab =
+      _readStorageString(_scopedStorageKey(_WS_ROOM_TAB_STORAGE_KEY, entryId), this) ??
+      _readStorageString(_WS_ROOM_TAB_STORAGE_KEY, this);
     this._roomSubpage = parseWorkspaceRoomSubpage(savedTab);
-    const savedNav = _readStorageString(_WS_NAV_STORAGE_KEY, this);
-    this._hadSavedNav = savedNav !== null;
-    if (savedNav) {
-      this._activeNode = savedNav as WorkspaceNodeId;
+    const parsedHash = this._isWorkspace()
+      ? parseWorkspaceHash(this._hostWindow()?.location?.hash)
+      : null;
+    if (parsedHash) {
+      this._hadSavedNav = true;
+      this._activeNode = parsedHash.node as WorkspaceNodeId;
+      if (parsedHash.subpage) {
+        this._roomSubpage = parseWorkspaceRoomSubpage(parsedHash.subpage);
+      }
+    } else {
+      const savedNav =
+        _readStorageString(_scopedStorageKey(_WS_NAV_STORAGE_KEY, entryId), this) ??
+        _readStorageString(_WS_NAV_STORAGE_KEY, this);
+      this._hadSavedNav = savedNav !== null;
+      if (savedNav) {
+        this._activeNode = savedNav as WorkspaceNodeId;
+      }
     }
     this._syncWorkspaceWindowListener();
+    this._syncBeforeUnloadGuard();
   }
 
   override disconnectedCallback(): void {
     this._roomMenuOpen = false;
+    this._pendingNav = null;
+    this._embeddedDirtyUnitKey = null;
+    this._embeddedDirtySections = new Set();
+    this._escape.stop();
     this._outsidePointer.stop();
+    this._detachConfirmLightDismiss();
     this._detachWorkspaceWindowListener();
+    this._detachBeforeUnloadGuard();
     this._resetTransientGatewayState(false);
     this._clearReloadHoldover();
     super.disconnectedCallback();
   }
 
+  private _detachConfirmLightDismiss(): void {
+    this._unbindConfirmLightDismiss?.();
+    this._unbindConfirmLightDismiss = null;
+    this._boundConfirmDialog = null;
+  }
+
+  private _syncConfirmLightDismiss(dialog: HTMLDialogElement | null): void {
+    if (dialog === this._boundConfirmDialog) return;
+    this._detachConfirmLightDismiss();
+    if (!dialog) return;
+    this._boundConfirmDialog = dialog;
+    this._unbindConfirmLightDismiss = bindDialogLightDismiss(
+      dialog,
+      () => this._closeGatewayConfirmModal(),
+      {
+        canDismiss: () => !this._gatewayActionBusy,
+        manageAttribute: false,
+      },
+    );
+  }
+
   protected override updated(changed: Map<PropertyKey, unknown>): void {
     super.updated(changed);
+    this._escape.sync(this._pendingNav !== null, (ev) => {
+      ev.preventDefault();
+      this._cancelDirtyNav();
+    });
     this._outsidePointer.sync(
       this._roomMenuOpen,
       () => {
@@ -335,17 +553,20 @@ export class MeltemIntegrationSettingsCard extends MeltemWidgetCard<
         return Boolean(anchor && path.includes(anchor));
       },
     );
+    const confirmDialog =
+      this.shadowRoot?.querySelector<HTMLDialogElement>("dialog.ig-confirm-dialog") ?? null;
+    this._syncConfirmLightDismiss(confirmDialog);
     if (changed.has("_gatewayConfirmModal")) {
-      const dialog = this.shadowRoot?.querySelector<HTMLDialogElement>("dialog.ig-confirm-dialog");
-      if (dialog) {
-        if (this._gatewayConfirmModal && !dialog.open && dialog.isConnected) {
-          dialog.showModal();
+      if (confirmDialog) {
+        if (this._gatewayConfirmModal && !confirmDialog.open && confirmDialog.isConnected) {
+          confirmDialog.showModal();
           this.shadowRoot?.querySelector<HTMLButtonElement>(".ig-dialog-cancel")?.focus();
-        } else if (!this._gatewayConfirmModal && dialog.open) {
-          dialog.close();
+        } else if (!this._gatewayConfirmModal && confirmDialog.open) {
+          confirmDialog.close();
         }
       }
     }
+    this._syncBeforeUnloadGuard();
   }
 
   protected override _normalizeConfig(raw: Record<string, unknown>): IntegrationSettingsCardConfig {
@@ -381,12 +602,16 @@ export class MeltemIntegrationSettingsCard extends MeltemWidgetCard<
   ): void {
     if (prevConfig.entry_id !== nextConfig.entry_id) {
       this._draft = null;
+      this._draftBaseline = null;
       this._lastPayload = null;
       this._lastValidPayload = null;
       this._savedOverride = null;
       this._actionError = null;
       this._reloadRecommended = false;
       this._didApplyInitialEmptyNav = false;
+      this._pendingNav = null;
+      this._embeddedDirtyUnitKey = null;
+      this._embeddedDirtySections = new Set();
       this._resetTransientGatewayState(true);
       this._clearReloadHoldover();
       this._hubWidget.resetForConfig(true);
@@ -501,7 +726,7 @@ export class MeltemIntegrationSettingsCard extends MeltemWidgetCard<
     if (
       this._savedOverride?.found &&
       payload.found &&
-      payload.server_now_utc < this._savedOverride.server_now_utc
+      isOlderServerTimestamp(payload.server_now_utc, this._savedOverride.server_now_utc)
     ) {
       return;
     }
@@ -517,11 +742,12 @@ export class MeltemIntegrationSettingsCard extends MeltemWidgetCard<
       this._lastValidPayload = null;
     }
 
-    const prevData = this._lastPayload;
+    const prevBaseline = this._draftBaseline ?? this._lastPayload;
     this._lastPayload = payload;
     if (!payload.found) {
       this._resetTransientGatewayState(true);
       this._draft = null;
+      this._draftBaseline = null;
       return;
     }
 
@@ -556,15 +782,14 @@ export class MeltemIntegrationSettingsCard extends MeltemWidgetCard<
       }
     }
 
-    // Keep active user edits intact across background pushes; initialize or refresh when clean.
-    if (this._draft === null || !prevData?.found) {
+    // 3-way merge incoming backend payload against last baseline so user edits stay
+    // intact while untouched fields pick up live backend updates.
+    if (this._draft === null || !prevBaseline?.found) {
       this._draft = draftFromPayload(payload);
-      return;
+    } else {
+      this._draft = mergeDraftWithPayload(prevBaseline, payload, this._draft);
     }
-    const { count } = computeDraftChanges(prevData, this._draft);
-    if (count === 0) {
-      this._draft = draftFromPayload(payload);
-    }
+    this._draftBaseline = payload;
   }
 
   private _t(
@@ -720,7 +945,6 @@ export class MeltemIntegrationSettingsCard extends MeltemWidgetCard<
           language: lang,
         };
         if (cleanEntryId) msg.entry_id = cleanEntryId;
-        this._armReloadHoldover();
         await hass.callWS(msg);
         if (gen !== this._gatewayActionGen || !this.isConnected) return;
         this._gatewayActionBusy = false;
@@ -766,34 +990,117 @@ export class MeltemIntegrationSettingsCard extends MeltemWidgetCard<
     }
   }
 
-  private _selectWorkspaceNode(node: WorkspaceNodeId): void {
+  private _commitWorkspaceNode(node: WorkspaceNodeId, updateHash: boolean): void {
     this._roomMenuOpen = false;
+    this._pendingNav = null;
+    if (extractRoomKeyFromNode(node) !== extractRoomKeyFromNode(this._activeNode)) {
+      this._embeddedDirtyUnitKey = null;
+      this._embeddedDirtySections = new Set();
+    }
     this._activeNode = node;
+    const entryId = this._storageEntryId();
+    _writeStorageString(_scopedStorageKey(_WS_NAV_STORAGE_KEY, entryId), node, this);
     _writeStorageString(_WS_NAV_STORAGE_KEY, node, this);
+    if (updateHash) {
+      this._syncUrlHash(node, this._roomSubpage);
+    }
   }
 
-  private _selectRoomSubpage(page: WorkspaceRoomSubpage): void {
+  private _commitRoomSubpage(page: WorkspaceRoomSubpage, updateHash: boolean): void {
     this._roomMenuOpen = false;
+    this._pendingNav = null;
+    if ((this._roomSubpage === "schedule") !== (page === "schedule")) {
+      this._embeddedDirtyUnitKey = null;
+      this._embeddedDirtySections = new Set();
+    }
     this._roomSubpage = page;
+    const entryId = this._storageEntryId();
+    _writeStorageString(_scopedStorageKey(_WS_ROOM_TAB_STORAGE_KEY, entryId), page, this);
     _writeStorageString(_WS_ROOM_TAB_STORAGE_KEY, page, this);
+    if (updateHash) {
+      this._syncUrlHash(this._activeNode, page);
+    }
+  }
+
+  private _selectWorkspaceNode(node: WorkspaceNodeId): boolean {
+    if (this._wouldLoseDraftOnNodeSwitch(node)) {
+      this._roomMenuOpen = false;
+      this._pendingNav = { kind: "node", node };
+      focusShadowElement(this, [".ig-ws-dirty-stay", ".ig-ws-dirty-discard"]);
+      return false;
+    }
+    this._commitWorkspaceNode(node, true);
+    return true;
+  }
+
+  private _selectRoomSubpage(page: WorkspaceRoomSubpage): boolean {
+    if (this._wouldLoseDraftOnSubpageSwitch(page)) {
+      this._roomMenuOpen = false;
+      this._pendingNav = { kind: "subpage", page };
+      focusShadowElement(this, [".ig-ws-dirty-stay", ".ig-ws-dirty-discard"]);
+      return false;
+    }
+    this._commitRoomSubpage(page, true);
+    return true;
+  }
+
+  private _discardActiveViewDrafts(): void {
+    if (this._hasIntegrationDraftChanges()) {
+      this._discardChanges();
+    }
+    if (this._hasEmbeddedUnsavedChanges()) {
+      this._embeddedHost()?.discardUnsavedChanges();
+      this._embeddedDirtyUnitKey = null;
+      this._embeddedDirtySections = new Set();
+    }
+  }
+
+  private _confirmDiscardNav(): void {
+    const pending = this._pendingNav;
+    this._pendingNav = null;
+    if (!pending) return;
+    this._discardActiveViewDrafts();
+    if (pending.kind === "node") {
+      this._commitWorkspaceNode(pending.node, true);
+    } else if (pending.kind === "subpage") {
+      this._commitRoomSubpage(pending.page, true);
+    } else {
+      this._commitWorkspaceNode(pending.node, false);
+      if (pending.page !== undefined) {
+        this._commitRoomSubpage(pending.page, false);
+      }
+    }
+  }
+
+  private _cancelDirtyNav(): void {
+    if (!this._pendingNav) return;
+    const wasHash = this._pendingNav.kind === "hash";
+    this._pendingNav = null;
+    if (wasHash) {
+      this._syncUrlHash(this._activeNode, this._roomSubpage);
+    }
+  }
+
+  private _onEmbeddedDirtyChange(ev: CustomEvent<EmbeddedDirtyChangeDetail>): void {
+    const dirty = ev.detail?.dirty === true;
+    const activeRoomKey = extractRoomKeyFromNode(this._activeNode);
+    const unitKey = ev.detail?.unitKey ?? activeRoomKey;
+    if (dirty && unitKey) {
+      this._embeddedDirtyUnitKey = unitKey;
+      this._embeddedDirtySections = new Set(ev.detail?.dirtySections ?? []);
+    } else {
+      this._embeddedDirtyUnitKey = null;
+      this._embeddedDirtySections = new Set();
+    }
+    this._syncBeforeUnloadGuard();
+  }
+
+  private _onEmbeddedCopyClose(): void {
+    focusShadowElement(this, [".ig-ws-room-menu-btn"]);
   }
 
   private _triggerEmbeddedUnitAction(action: "refresh" | "copy"): void {
-    const embedHost = this.shadowRoot?.querySelector<MvEmbeddedCardHost>("mv-embedded-card-host");
-    const mounted = embedHost?.mountedElement;
-    if (!mounted) return;
-    // In production the bundle mounts a lazy wrapper shell whose real card
-    // implementation lives as its first Light-DOM child (`*-impl`).
-    const methodName = action === "refresh" ? "triggerRefresh" : "toggleCopyPanel";
-    const direct = mounted as HTMLElement & {
-      triggerRefresh?: () => void;
-      toggleCopyPanel?: () => void;
-    };
-    const child = mounted.firstElementChild as
-      | (HTMLElement & { triggerRefresh?: () => void; toggleCopyPanel?: () => void })
-      | null;
-    const target = typeof direct[methodName] === "function" ? direct : child;
-    target?.[methodName]?.();
+    this._embeddedHost()?.triggerUnitAction(action);
   }
 
   private _toggleDevicesBranch(): void {
@@ -863,7 +1170,7 @@ export class MeltemIntegrationSettingsCard extends MeltemWidgetCard<
     const errors = validateIntegrationSettingsDraft(data, draft);
     if (errors.length > 0) {
       if (this._isWorkspace()) {
-        this._selectWorkspaceNode(errors[0].section);
+        this._commitWorkspaceNode(errors[0].section, true);
       } else {
         const nextExpanded = new Set(this._expandedSections);
         for (const err of errors) {
@@ -871,6 +1178,7 @@ export class MeltemIntegrationSettingsCard extends MeltemWidgetCard<
         }
         this._expandedSections = nextExpanded;
       }
+      focusShadowElement(this, ['[aria-invalid="true"]']);
       return;
     }
 
@@ -894,6 +1202,7 @@ export class MeltemIntegrationSettingsCard extends MeltemWidgetCard<
       if (!this.isConnected || gen !== this._saveGen) return;
       this._savedOverride = response.settings;
       this._lastPayload = response.settings;
+      this._draftBaseline = response.settings;
       this._draft = draftFromPayload(response.settings);
       if (response.dashboard_reload_recommended) {
         this._reloadRecommended = true;
@@ -992,6 +1301,17 @@ export class MeltemIntegrationSettingsCard extends MeltemWidgetCard<
     const resolvedData = this._resolvedData();
 
     if (!resolvedData?.found) {
+      if (isUnauthorizedSettingsError(error, this._widget.hass)) {
+        const showHeader = this._config.show_header !== false;
+        const titleKey: IntegrationSettingsCardI18nKey = this._isWorkspace()
+          ? "workspace_title"
+          : "title";
+        return renderAdminRequiredCard({
+          showHeader,
+          title: tCard(INTEGRATION_SETTINGS_CARD_I18N, lang, titleKey),
+          message: tCard(INTEGRATION_SETTINGS_CARD_I18N, lang, "readonly_admin_hint"),
+        });
+      }
       return renderCardChromeState({
         loading,
         hasData: false,
@@ -1072,6 +1392,14 @@ export class MeltemIntegrationSettingsCard extends MeltemWidgetCard<
     const dialogs = this._renderGatewayDialogs(resolvedData, lang);
 
     if (this._isWorkspace()) {
+      const resolvedNode = resolveWorkspaceNode(this._activeNode, resolvedRooms);
+      const currentRoomKey = extractRoomKeyFromNode(resolvedNode);
+      const currentRoomName = currentRoomKey
+        ? (resolvedRooms.find((r) => r.key === currentRoomKey)?.name ?? null)
+        : null;
+      const pendingNavGuard: PendingWorkspaceDirtyGuard | null = this._pendingNav
+        ? { unitName: this._hasEmbeddedUnsavedChanges() ? currentRoomName : null }
+        : null;
       return renderSettingsWorkspace({
         ...ctx,
         host: this,
@@ -1081,12 +1409,15 @@ export class MeltemIntegrationSettingsCard extends MeltemWidgetCard<
         entryId: this._config.entry_id ?? resolvedData.entry_id ?? null,
         roomNavigationEnabled: this._config.room_navigation_enabled === true,
         hubPayload: this._hubWidget.data?.found ? this._hubWidget.data : null,
-        activeNode: resolveWorkspaceNode(this._activeNode, resolvedRooms),
+        activeNode: resolvedNode,
         roomSubpage: this._roomSubpage,
         roomMenuOpen: this._roomMenuOpen,
         devicesExpanded: this._devicesExpanded,
         dirtySections,
         dirtyCount,
+        embeddedDirtyUnitKey: this._embeddedDirtyUnitKey,
+        embeddedDirtySections: this._embeddedDirtySections,
+        pendingNavGuard,
         reloadRecommended: this._reloadRecommended,
         holdingOver,
         pairingBadge,
@@ -1096,6 +1427,10 @@ export class MeltemIntegrationSettingsCard extends MeltemWidgetCard<
         dialogs,
         onSelectNode: (node) => this._selectWorkspaceNode(node),
         onSelectRoomSubpage: (page) => this._selectRoomSubpage(page),
+        onConfirmDiscardNav: () => this._confirmDiscardNav(),
+        onCancelDirtyNav: () => this._cancelDirtyNav(),
+        onEmbeddedDirtyChange: (ev) => this._onEmbeddedDirtyChange(ev),
+        onEmbeddedCopyClose: () => this._onEmbeddedCopyClose(),
         onToggleRoomMenu: () => {
           this._roomMenuOpen = !this._roomMenuOpen;
         },
@@ -1199,7 +1534,7 @@ export class MeltemIntegrationSettingsCard extends MeltemWidgetCard<
                       type="button"
                       class="ig-disclosure-btn ${isDirty ? "is-dirty" : ""} ${hasError ? "is-invalid" : ""}"
                       aria-expanded=${isOpen ? "true" : "false"}
-                      aria-controls=${bodyId}
+                      aria-controls=${isOpen ? bodyId : nothing}
                       @click=${() => this._toggleSection(sectionId)}
                     >
                       <span class="ig-disclosure-lead">

@@ -9,6 +9,7 @@ import { userEvent } from "vitest/browser";
 
 import type { MeltemFilterMaintenanceCard } from "../../src/cards/filters/filter-maintenance-card.ts";
 import type { MeltemHouseControlCard } from "../../src/cards/house/house-card.ts";
+import { CARD_METAS } from "../../src/cards/meta.ts";
 import type { MeltemRoomCard } from "../../src/cards/room/room-card.ts";
 import { MeltemAirflowSlider } from "../../src/components/airflow_slider.ts";
 import { MeltemTooltip } from "../../src/components/tooltip.ts";
@@ -39,7 +40,8 @@ import {
   withMountedCard,
 } from "./a11y_wcag_helpers.ts";
 import {
-  buildAllElevenCardSpecs,
+  assertCoversAllRegisteredCards,
+  buildAllCardSpecs,
   buildSecondaryVariantSpecs,
   makeExpandedFilterMaintenancePayload,
 } from "./a11y_wcag_specs.ts";
@@ -58,8 +60,9 @@ setupBrowserSuite();
 // ---------------------------------------------------------------------------
 
 describe("WCAG 2.2 AA — Accessible Names, Headings, Label in Name & ARIA Semantics (4.1.2 / 1.3.1 / 2.5.3)", () => {
-  it("enforces h2 landmarks, non-empty accessible names, Label in Name, and valid ARIA across all 11 cards and secondary states", async () => {
-    const primarySpecs = buildAllElevenCardSpecs();
+  it(`enforces h2 landmarks, non-empty accessible names, Label in Name, and valid ARIA across all ${CARD_METAS.length} cards and secondary states`, async () => {
+    const primarySpecs = buildAllCardSpecs();
+    assertCoversAllRegisteredCards(primarySpecs);
     const primaryIds = new Set(primarySpecs.map((s) => s.id));
     const specs = [...primarySpecs, ...buildSecondaryVariantSpecs()];
     const violations: string[] = [];
@@ -96,7 +99,7 @@ describe("WCAG 2.2 AA — Accessible Names, Headings, Label in Name & ARIA Seman
             }
           }
 
-          // 1b. Strict semantic <h2> heading landmark check for all 11 primary cards.
+          // 1b. Strict semantic <h2> heading landmark check for all registered primary cards.
           if (primaryIds.has(spec.id)) {
             const heading = root.querySelector("h2");
             if (!heading || !isElementVisible(heading) || !computeAccessibleName(heading)) {

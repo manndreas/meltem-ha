@@ -514,11 +514,12 @@ describe("<mv-tooltip>", () => {
     expect(vvAddSpy).toHaveBeenCalledWith("resize", expect.any(Function), { passive: true });
     expect(vvAddSpy).toHaveBeenCalledWith("scroll", expect.any(Function), { passive: true });
 
-    // Scrolling trigger near top edge gives more room below -> flips to bottom;
+    // Scrolling trigger near top edge gives more room below -> flips to bottom (throttled via rAF);
     // fractional left overflow (27.6 < 20 + 8 = 28) clamps strictly inward to +1px.
     hostRectSpy.mockReturnValue(makeRect({ top: 24, bottom: 42, left: 40, right: 58 }));
     bubbleRectSpy.mockReturnValue(makeRect({ top: -100, bottom: 17, left: 27.6, right: 170 }));
     document.dispatchEvent(new Event("scroll"));
+    await settle(tip);
     expect(bubble.classList.contains("is-bottom")).toBe(true);
     expect(bubble.style.getPropertyValue("--mv-tip-shift")).toBe("1px");
 
@@ -532,6 +533,7 @@ describe("<mv-tooltip>", () => {
 
     hostRectSpy.mockReturnValue(makeRect({ top: 145, bottom: 163, left: 140, right: 158 }));
     fakeVisualViewport.dispatchEvent(new Event("scroll"));
+    await settle(tip);
     expect(bubble.classList.contains("is-top")).toBe(true);
 
     // Zero-size bubble resets placement/shift cleanly.
@@ -891,6 +893,58 @@ describe("<mv-tooltip>", () => {
     expect(shadowTip.hasAttribute("data-open")).toBe(false);
     expect(shadowTip.shadowRoot?.querySelector("button")).toBeNull();
   });
+
+  it("enforces single-active tooltip singleton, calls preventDefault on Escape, and coalesces scroll via rAF", async () => {
+    const first = await mountTooltip({ text: "First tooltip", label: "First" });
+    const second = await mountTooltip({ text: "Second tooltip", label: "Second" });
+
+    // Opening second tooltip immediately closes the previously active first tooltip.
+    first.btn.click();
+    await settle(first.tip);
+    expect(first.tip.hasAttribute("data-open")).toBe(true);
+    expect(second.tip.hasAttribute("data-open")).toBe(false);
+
+    second.btn.click();
+    await settle(second.tip);
+    expect(first.tip.hasAttribute("data-open")).toBe(false);
+    expect(second.tip.hasAttribute("data-open")).toBe(true);
+
+    // Pressing Escape cancels default action as well as propagation so enclosing dialogs remain open.
+    const escEv = new KeyboardEvent("keydown", {
+      key: "Escape",
+      bubbles: true,
+      cancelable: true,
+    });
+    document.dispatchEvent(escEv);
+    await settle(second.tip);
+    expect(escEv.defaultPrevented).toBe(true);
+    expect(second.tip.hasAttribute("data-open")).toBe(false);
+
+    // Multiple scroll events within one animation frame coalesce into a single rAF callback and cancel on disconnect.
+    let nextRafId = 1;
+    const rafQueue = new Map<number, FrameRequestCallback>();
+    const rafSpy = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+      const id = nextRafId++;
+      rafQueue.set(id, cb);
+      return id;
+    });
+    const cancelSpy = vi.spyOn(window, "cancelAnimationFrame").mockImplementation((id) => {
+      rafQueue.delete(id);
+    });
+    try {
+      first.btn.click();
+      await settle(first.tip);
+      document.dispatchEvent(new Event("scroll"));
+      document.dispatchEvent(new Event("scroll"));
+      document.dispatchEvent(new Event("scroll"));
+      expect(rafSpy).toHaveBeenCalledTimes(1);
+      first.tip.remove();
+      expect(cancelSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      rafSpy.mockRestore();
+      cancelSpy.mockRestore();
+    }
+  });
 });
 
 describe("<mv-airflow-slider>", () => {
@@ -914,7 +968,7 @@ describe("<mv-airflow-slider>", () => {
 
     expect(slider.showTicks).toBe(false);
     expect(slider.shadowRoot?.querySelector(".mv-ticks")).toBeNull();
-    expect(input.getAttribute("aria-valuetext")).toBe("30 m³/h (Actual: 50 m³/h)");
+    expect(input.getAttribute("aria-valuetext")).toBe("30 m³/h (Actual: 50 m³/h) — → Manual");
     expect(slider.shadowRoot?.querySelector(".mv-measured-marker")).not.toBeNull();
     expect(slider.shadowRoot?.querySelector(".mv-soft-limit-zone")).not.toBeNull();
     expect(slider.shadowRoot?.querySelector(".mv-handle")).not.toBeNull();
@@ -969,14 +1023,13 @@ describe("<mv-airflow-slider>", () => {
     expect(slider.shadowRoot?.querySelector(".mv-handle.is-at-min")).not.toBeNull();
     expect(slider.shadowRoot?.querySelector(".mv-fill.is-at-max")).toBeNull();
 
-    // Non-zero lower bound (lo > 0) keeps the 16px colored fill floor at active === lo
-    // instead of applying zero-width muted .is-at-min styling.
+    // Non-zero lower bound (lo > 0) collapses active fill to zero width (.is-at-min) at active === lo.
     slider.min = 10;
     slider.max = 100;
     slider.value = 10;
     await settle(slider);
-    expect(slider.shadowRoot?.querySelector(".mv-fill.is-at-min")).toBeNull();
-    expect(slider.shadowRoot?.querySelector(".mv-handle.is-at-min")).toBeNull();
+    expect(slider.shadowRoot?.querySelector(".mv-fill.is-at-min")).not.toBeNull();
+    expect(slider.shadowRoot?.querySelector(".mv-handle.is-at-min")).not.toBeNull();
 
     // Drag bubble formats English percentages tightly ("60%"), German percentages with NBSP ("60\u00a0%"),
     // and non-percent units with NBSP ("60\u00a0m³/h").
@@ -1461,6 +1514,78 @@ describe("<mv-airflow-slider>", () => {
     slider.remove();
     expect(removeWinSpy).toHaveBeenCalledWith("pointerup", expect.any(Function));
     expect(removeWinSpy).toHaveBeenCalledWith("pointercancel", expect.any(Function));
+  });
+
+  it("preserves fractional steps and handles pointer track taps, drags, and vertical touch scroll aborts", async () => {
+    const { slider, input } = await mountSlider({
+      min: 18,
+      max: 26,
+      step: 0.5,
+      value: 20.5,
+      unitLabel: "°C",
+    });
+    expect(input.value).toBe("20.5");
+    expect(input.getAttribute("aria-valuetext")).toBe("20.5 °C");
+
+    const track = queryRequired<HTMLElement>(slider.shadowRoot, ".mv-track-shell");
+    vi.spyOn(track, "getBoundingClientRect").mockReturnValue(
+      makeRect({ top: 0, bottom: 40, left: 0, right: 200 }),
+    );
+    const commits = captureEvents<{ value: number }>(slider, "airflow-commit");
+
+    // Touch single tap at 50% of [18, 26] commits 22.
+    input.dispatchEvent(
+      Object.assign(new Event("pointerdown", { bubbles: true, cancelable: true }), {
+        pointerId: 11,
+        pointerType: "touch",
+        isPrimary: true,
+        clientX: 100,
+        clientY: 20,
+      }),
+    );
+    window.dispatchEvent(
+      Object.assign(new Event("pointerup", { bubbles: true }), {
+        pointerId: 11,
+        pointerType: "touch",
+        isPrimary: true,
+        clientX: 100,
+        clientY: 20,
+      }),
+    );
+    await settle(slider);
+    expect(commits.events).toEqual([{ value: 22 }]);
+
+    // Vertical touch swipe aborts tracking so page scroll proceeds without committing.
+    commits.clear();
+    input.dispatchEvent(
+      Object.assign(new Event("pointerdown", { bubbles: true, cancelable: true }), {
+        pointerId: 12,
+        pointerType: "touch",
+        isPrimary: true,
+        clientX: 50,
+        clientY: 20,
+      }),
+    );
+    window.dispatchEvent(
+      Object.assign(new Event("pointermove", { bubbles: true }), {
+        pointerId: 12,
+        pointerType: "touch",
+        isPrimary: true,
+        clientX: 52,
+        clientY: 45,
+      }),
+    );
+    window.dispatchEvent(
+      Object.assign(new Event("pointerup", { bubbles: true }), {
+        pointerId: 12,
+        pointerType: "touch",
+        isPrimary: true,
+        clientX: 52,
+        clientY: 45,
+      }),
+    );
+    await settle(slider);
+    expect(commits.events).toEqual([]);
   });
 });
 

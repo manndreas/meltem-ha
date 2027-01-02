@@ -7,7 +7,7 @@ import functools
 import logging
 import operator
 from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Final, NoReturn, Protocol, TypeGuard
 
 from homeassistant.core import HomeAssistant
@@ -92,6 +92,7 @@ from .write_confirmation import (
     CONTROL_SETTING_WRITE_PREFIX,
     EXTERNAL_INPUT_WRITE_PREFIX,
     WriteConfirmations,
+    is_recent,
     is_stale_pre_write_readback,
     readback_value,
     write_group,
@@ -227,6 +228,19 @@ _VOC_PREFIX = "two_sensor_voc_"
 _DEACTIVATE_INTENSIVE_PRESETS: Final[frozenset[str]] = frozenset(
     {PresetMode.LOW, PresetMode.MEDIUM, PresetMode.HIGH}
 )
+_PRESERVED_BASE_STATUSES: Final[frozenset[WriteStatus]] = frozenset(
+    {WriteStatus.PENDING, WriteStatus.UNVERIFIABLE, WriteStatus.UNCONFIRMED}
+)
+
+
+@dataclass(slots=True)
+class _QueuedAirflowWrite:
+    """One waiting airflow target queued ahead of the shared gateway lock."""
+
+    epoch: int
+    target: tuple[int, int]
+    completed: bool = False
+    error: BaseException | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -367,6 +381,15 @@ class WriteController:
             "intensive": self.intensive_overlay,
             WRITE_KEY_TIME_PROGRAM: self.time_program_overlay,
         }
+        # Per-room latest-wins coalescing for concurrent airflow slider bursts.
+        self._room_write_epoch: dict[str, int] = {}
+        self._airflow_coalesce_seq = 0
+        self._queued_airflow_writes: dict[str, dict[int, _QueuedAirflowWrite]] = {}
+
+    def _advance_room_write_epoch(self, room_key: str) -> None:
+        """Fence queued airflow coalescing whenever a non-airflow command arrives."""
+
+        self._room_write_epoch[room_key] = self._room_write_epoch.get(room_key, 0) + 1
 
     def shutdown(self) -> None:
         """Drop all pending overlays and cancel their expiry timers."""
@@ -399,7 +422,10 @@ class WriteController:
         confirm_key = "intensive" if expectation.expected_intensive else "preset_mode"
         confirmation = self.confirmations.get(room_key, confirm_key)
         if confirmation is not None and is_stale_pre_write_readback(
-            state, confirm_key, confirmation
+            state,
+            confirm_key,
+            confirmation,
+            extra_grace_values=self.confirmations.stale_grace_values(room_key, confirm_key),
         ):
             return False
         intensive_read = read_health.read_since(state, "intensive", expectation.intensive_baseline)
@@ -465,7 +491,7 @@ class WriteController:
         return None
 
     def resolve_levels(self, room_key: str) -> tuple[LevelPair, LevelSource | None]:
-        """Return the effective supply/extract pair and where it comes from."""
+        """Return the effective supply/extract pair and where it comes from without mutating."""
 
         if self.flow_write_uncertain(room_key):
             return (None, None), None
@@ -474,15 +500,17 @@ class WriteController:
         confirmed = _confirmed_levels(state, reported, source)
         if (pending := self.levels_overlay.active(room_key, state, confirmed)) is not None:
             return pending, LEVEL_SOURCE_PENDING
-        if state is None or not state.external_override_active:
-            if self._preset_levels_contradicted(room_key, state):
-                self._clear_preset_levels_overlay(room_key)
-            elif (
+        if (
+            (state is None or not state.external_override_active)
+            and not self._preset_levels_contradicted(room_key, state)
+            and (
                 preset_levels := self.preset_levels_overlay.active(
                     room_key, state, _measured_levels(state)
                 )
-            ) is not None:
-                return preset_levels, LEVEL_SOURCE_TARGET
+            )
+            is not None
+        ):
+            return preset_levels, LEVEL_SOURCE_TARGET
         if (synced_levels := self._synced_state_preset_levels(room_key, state)) is not None:
             return synced_levels, LEVEL_SOURCE_TARGET
         return (reported if reported is not None else (None, None)), source
@@ -494,10 +522,7 @@ class WriteController:
         if runtime.uncertain_flow is None:
             return False
         state = self._state_fn(room_key)
-        if state is not None and _levels_reported_since(state, *runtime.uncertain_flow):
-            runtime.uncertain_flow = None
-            return False
-        return True
+        return not (state is not None and _levels_reported_since(state, *runtime.uncertain_flow))
 
     def _clears_stale_intensive(self, room_key: str) -> bool:
         """Return whether the next mode write should zero the intensive registers.
@@ -578,7 +603,12 @@ class WriteController:
             for write_key, confirmation in self.confirmations.for_room(room_key).items():
                 if (
                     write_key in self._overlays or write_key == "operation_mode"
-                ) and is_stale_pre_write_readback(state, write_key, confirmation):
+                ) and is_stale_pre_write_readback(
+                    state,
+                    write_key,
+                    confirmation,
+                    extra_grace_values=self.confirmations.stale_grace_values(room_key, write_key),
+                ):
                     fc_health = state.read_health_for("flow_control")
                     if fc_health.last_attempt is not None and fc_health != confirmation.baseline:
                         self._reschedule_readback(
@@ -587,20 +617,73 @@ class WriteController:
                             delay=WRITE_RETRY_READBACK_DELAY_SECONDS,
                         )
                         break
+        for overlay in self._overlays.values():
+            if overlay.prune_expired():
+                changed = True
+        for expired_room in self.preset_levels_overlay.prune_expired():
+            self._preset_levels_expectation.pop(expired_room, None)
+            changed = True
         return changed
 
     async def async_set_airflow(self, room_key: str, supply_level: int, extract_level: int) -> None:
-        """Write explicit supply and extract airflow targets in m³/h in one commit."""
+        """Write explicit supply and extract airflow targets in m³/h in one commit.
 
-        async with self._gateway_lock:
-            if supply_level == extract_level:
-                await self._async_set_level_locked(
-                    room_key, supply_level, level_fallback=(supply_level, None)
-                )
-            else:
-                await self._async_set_unbalanced_levels_locked(
-                    room_key, supply_level, extract_level, level_fallback=(supply_level, None)
-                )
+        Concurrent airflow updates queued for the same room ahead of the shared
+        gateway lock coalesce latest-wins so rapid slider drags send only the
+        newest target over the 868.3 MHz bus.
+        """
+
+        self._airflow_coalesce_seq += 1
+        seq = self._airflow_coalesce_seq
+        epoch = self._room_write_epoch.get(room_key, 0)
+        entry = _QueuedAirflowWrite(epoch=epoch, target=(supply_level, extract_level))
+        queued = self._queued_airflow_writes.setdefault(room_key, {})
+        queued[seq] = entry
+
+        try:
+            async with self._gateway_lock:
+                if seq not in queued:
+                    if entry.error is not None:
+                        raise entry.error
+                    return
+                batch_keys = [key for key, item in queued.items() if item.epoch == epoch]
+                batch = [(key, queued.pop(key)) for key in batch_keys]
+                if not queued:
+                    self._queued_airflow_writes.pop(room_key, None)
+                target_supply, target_extract = batch[-1][1].target
+                try:
+                    if target_supply == target_extract:
+                        await self._async_set_level_locked(
+                            room_key, target_supply, level_fallback=(target_supply, None)
+                        )
+                    else:
+                        await self._async_set_unbalanced_levels_locked(
+                            room_key,
+                            target_supply,
+                            target_extract,
+                            level_fallback=(target_supply, None),
+                        )
+                except asyncio.CancelledError:
+                    # Restore sibling waiters so cancelling the leader does not drop newer drags.
+                    siblings = [(key, item) for key, item in batch if key != seq]
+                    if siblings:
+                        restored = self._queued_airflow_writes.setdefault(room_key, {})
+                        for key, item in siblings:
+                            restored[key] = item
+                    raise
+                except BaseException as err:
+                    for _key, item in batch:
+                        item.completed = True
+                        item.error = err
+                    raise
+                else:
+                    for _key, item in batch:
+                        item.completed = True
+        finally:
+            if seq in queued:
+                queued.pop(seq, None)
+                if not queued:
+                    self._queued_airflow_writes.pop(room_key, None)
 
     async def async_set_direction_level(
         self, room_key: str, direction: Direction, level: int
@@ -611,6 +694,7 @@ class WriteController:
         and mode writes, so every command builds on the latest accepted state.
         """
 
+        self._advance_room_write_epoch(room_key)
         room = self._rooms_by_key[room_key]
         unit_name = self._unit_display_name(room)
         async with self._gateway_lock:
@@ -645,12 +729,14 @@ class WriteController:
     async def async_set_operation_mode(self, room_key: str, operation_mode: str) -> None:
         """Write a new operating mode for one room and refresh afterwards."""
 
+        self._advance_room_write_epoch(room_key)
         async with self._gateway_lock:
             await self._async_set_operation_mode_locked(room_key, operation_mode)
 
     async def async_set_preset_mode(self, room_key: str, preset_mode: str) -> None:
         """Write one app-style preset mode and refresh afterwards."""
 
+        self._advance_room_write_epoch(room_key)
         room = self._rooms_by_key[room_key]
         async with self._gateway_lock:
             clear_scheduler = self._clears_stale_scheduler(room_key)
@@ -666,12 +752,14 @@ class WriteController:
                 preset_mode,
                 read_back=True,
                 clears_intensive=preset_mode != PRESET_MODE_INTENSIVE,
+                sets_intensive=preset_mode == PRESET_MODE_INTENSIVE,
                 clears_scheduler=clear_scheduler,
             )
 
     async def async_clear_preset_mode(self, room_key: str) -> None:
         """Leave the quick-mode shortcut and keep the current airflow behavior."""
 
+        self._advance_room_write_epoch(room_key)
         async with self._gateway_lock:
             state = self._state_fn(room_key) or EMPTY_ROOM_STATE
             effective_preset_mode = self.optimistic_preset_mode(room_key) or state.preset_mode
@@ -689,6 +777,7 @@ class WriteController:
     async def async_activate_intensive(self, room_key: str) -> None:
         """Start temporary intensive ventilation without changing the base preset."""
 
+        self._advance_room_write_epoch(room_key)
         room = self._rooms_by_key[room_key]
         async with self._gateway_lock:
             clear_scheduler = self._clears_stale_scheduler(room_key)
@@ -703,12 +792,81 @@ class WriteController:
                 room,
                 PRESET_MODE_INTENSIVE,
                 read_back=True,
+                sets_intensive=True,
                 clears_scheduler=clear_scheduler,
             )
 
-    async def async_deactivate_intensive(self, room_key: str) -> None:
-        """Cancel a running intensive override and restore the known base mode."""
+    def _effective_base_state_for_deactivate_intensive(
+        self, room_key: str, state: RoomState | None
+    ) -> RoomState | None:
+        """Project any unconfirmed base-mode write issued during intensive onto ``state``."""
 
+        latest_key: str | None = None
+        latest_expected: WriteValue | None = None
+        latest_order: tuple[float, float] | None = None
+        for write_key, confirmation in self.confirmations.for_room(room_key).items():
+            if (
+                write_key not in BASE_MODE_WRITES
+                or confirmation.status not in _PRESERVED_BASE_STATUSES
+                or not is_recent(confirmation)
+            ):
+                continue
+            order = (
+                confirmation.started_monotonic
+                if confirmation.started_monotonic is not None
+                else 0.0,
+                confirmation.started_at.timestamp(),
+            )
+            if latest_order is None or order >= latest_order:
+                latest_order = order
+                latest_key = write_key
+                latest_expected = confirmation.expected_value
+
+        if latest_key is None or latest_expected is None:
+            return state
+        base = state if state is not None else EMPTY_ROOM_STATE
+        if latest_key == "airflow_levels" and isinstance(latest_expected, tuple):
+            supply, extract = latest_expected
+            if supply == 0 and extract == 0:
+                return replace(
+                    base,
+                    operation_mode=OPERATION_MODE_OFF,
+                    preset_mode=None,
+                    target_level=0,
+                    balanced_target_readback=None,
+                    extract_target_level=None,
+                )
+            if supply == extract:
+                return replace(
+                    base,
+                    operation_mode=OPERATION_MODE_MANUAL,
+                    preset_mode=None,
+                    target_level=supply,
+                    balanced_target_readback=supply,
+                    extract_target_level=None,
+                )
+            return replace(
+                base,
+                operation_mode=OPERATION_MODE_UNBALANCED,
+                preset_mode=None,
+                target_level=supply,
+                balanced_target_readback=None,
+                extract_target_level=extract,
+            )
+        if latest_key == "operation_mode" and isinstance(latest_expected, str):
+            return replace(base, operation_mode=latest_expected, preset_mode=None)
+        if (
+            latest_key == "preset_mode"
+            and isinstance(latest_expected, str)
+            and latest_expected != PRESET_MODE_INTENSIVE
+        ):
+            return replace(base, operation_mode=OPERATION_MODE_MANUAL, preset_mode=latest_expected)
+        return state
+
+    async def async_deactivate_intensive(self, room_key: str) -> None:
+        """Cancel a running intensive override and restore the effective base mode."""
+
+        self._advance_room_write_epoch(room_key)
         room = self._rooms_by_key[room_key]
         async with self._gateway_lock:
             state = self._state_fn(room_key)
@@ -722,13 +880,14 @@ class WriteController:
                     translation_key="external_override_active",
                     translation_placeholders={"unit": self._unit_display_name(room)},
                 )
+            effective_base = self._effective_base_state_for_deactivate_intensive(room_key, state)
             clear_scheduler = self._clears_stale_scheduler(room_key)
             await self._async_write_with_confirmation_locked(
                 room,
                 "intensive",
                 False,
                 _mode_write_method(
-                    functools.partial(self._client().clear_intensive, base_state=state),
+                    functools.partial(self._client().clear_intensive, base_state=effective_base),
                     clear_stale_scheduler=clear_scheduler,
                 ),
                 room,
@@ -741,6 +900,8 @@ class WriteController:
         self, room_key: str, enabled: bool, *, verify_non_empty: bool = True
     ) -> None:
         """Enable or disable the unit's weekly time program via register ``41126``."""
+
+        self._advance_room_write_epoch(room_key)
 
         room = self._rooms_by_key[room_key]
         if enabled and verify_non_empty and self._probe_schedule_non_empty is not None:
@@ -1300,7 +1461,9 @@ class WriteController:
                 expected_intensive = True
                 expected_preset = None
             else:
-                state = self._state_fn(room.key)
+                state = self._effective_base_state_for_deactivate_intensive(
+                    room.key, self._state_fn(room.key)
+                )
                 target_mode = (
                     state.preset_mode
                     if state is not None
@@ -1346,9 +1509,32 @@ class WriteController:
             if pre_state is not None and read_health.group_fresh(pre_state, "flow_control")
             else None
         )
-        if pre_value is None and write_key != "airflow_levels":
-            return None, 0.0
+        if pre_value is None:
+            previous = self.confirmations.get(room_key, write_key)
+            if previous is not None and previous.status in _PRESERVED_BASE_STATUSES:
+                return previous.expected_value, WRITE_MISMATCH_GRACE_SECONDS
+            if write_key != "airflow_levels":
+                return None, 0.0
         return pre_value, WRITE_MISMATCH_GRACE_SECONDS
+
+    def _clear_superseded_overlays(
+        self,
+        room_key: str,
+        write_key: str,
+        extra_supersede: tuple[str, ...],
+    ) -> None:
+        """Drop overlays superseded by a newly accepted command."""
+
+        clear_overlays = (
+            BASE_MODE_WRITES if write_key in BASE_MODE_WRITES else frozenset[str]()
+        ) | frozenset(extra_supersede)
+        for previous_key in clear_overlays:
+            if previous_key != write_key and (
+                (previous_overlay := self._overlays.get(previous_key)) is not None
+            ):
+                previous_overlay.clear(room_key, notify=False)
+        if write_key in BASE_MODE_WRITES or write_key in {"intensive", WRITE_KEY_TIME_PROGRAM}:
+            self._clear_preset_levels_overlay(room_key)
 
     async def _async_send_write_locked(
         self,
@@ -1360,6 +1546,7 @@ class WriteController:
         baseline: ReadHealth = EMPTY_READ_HEALTH,
         use_write_result: bool = False,
         clears_intensive: bool = False,
+        sets_intensive: bool = False,
         clears_scheduler: bool = False,
         sets_scheduler: bool = False,
         supersede_base_modes: bool = False,
@@ -1372,8 +1559,12 @@ class WriteController:
             *(("intensive",) if clears_intensive else ()),
             *(tuple(BASE_MODE_WRITES) if supersede_base_modes else ()),
         )
-        if sets_scheduler and (runtime := self._runtimes.get(room.key)) is not None:
-            runtime.scheduler_register_set = True
+        runtime = self._runtimes.get(room.key)
+        if runtime is not None:
+            if sets_intensive:
+                runtime.intensive_registers_set = True
+            if sets_scheduler:
+                runtime.scheduler_register_set = True
         try:
             write_result = await write_method(*write_args)
         except asyncio.CancelledError:
@@ -1400,8 +1591,8 @@ class WriteController:
             raise
 
         self._on_transport_success()
-        if (runtime := self._runtimes.get(room.key)) is not None:
-            if clears_intensive:
+        if runtime is not None:
+            if not sets_intensive and clears_intensive:
                 runtime.intensive_registers_set = False
             if not sets_scheduler and clears_scheduler:
                 runtime.scheduler_register_set = False
@@ -1419,16 +1610,7 @@ class WriteController:
             pre_write_value=pre_write_value,
             mismatch_grace_seconds=mismatch_grace_seconds,
         )
-        clear_overlays = (
-            BASE_MODE_WRITES if write_key in BASE_MODE_WRITES else frozenset[str]()
-        ) | frozenset(extra_supersede)
-        for previous_key in clear_overlays:
-            if previous_key != write_key and (
-                (previous_overlay := self._overlays.get(previous_key)) is not None
-            ):
-                previous_overlay.clear(room.key, notify=False)
-        if write_key in BASE_MODE_WRITES or write_key in {"intensive", WRITE_KEY_TIME_PROGRAM}:
-            self._clear_preset_levels_overlay(room.key)
+        self._clear_superseded_overlays(room.key, write_key, extra_supersede)
         return confirmed_expected
 
     async def _async_write_with_confirmation_locked(
@@ -1441,6 +1623,7 @@ class WriteController:
         read_back: bool = False,
         use_write_result: bool = False,
         clears_intensive: bool = False,
+        sets_intensive: bool = False,
         clears_scheduler: bool = False,
         sets_scheduler: bool = False,
         supersede_base_modes: bool = False,
@@ -1467,6 +1650,7 @@ class WriteController:
                 baseline=baseline,
                 use_write_result=use_write_result,
                 clears_intensive=clears_intensive,
+                sets_intensive=sets_intensive,
                 clears_scheduler=clears_scheduler,
                 sets_scheduler=sets_scheduler,
                 supersede_base_modes=supersede_base_modes,
@@ -1521,7 +1705,10 @@ class WriteController:
             return
         confirmation = self.confirmations.get(room.key, write_key)
         if confirmation is not None and is_stale_pre_write_readback(
-            self._state_fn(room.key), write_key, confirmation
+            self._state_fn(room.key),
+            write_key,
+            confirmation,
+            extra_grace_values=self.confirmations.stale_grace_values(room.key, write_key),
         ):
             self._reschedule_readback(
                 room.key, readback_plan, delay=WRITE_RETRY_READBACK_DELAY_SECONDS

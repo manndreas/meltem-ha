@@ -1330,8 +1330,32 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
           const shFooter = requireEl(root, ".sh-footer", ctxLabel);
           const linksFooter = requireEl(shFooter, ".sh-links-footer", ctxLabel);
 
-          const reportIssueLink = requireEl<HTMLAnchorElement>(
+          const reportTrigger = requireEl<HTMLButtonElement>(
             linksFooter,
+            "button.sh-report-issue-trigger",
+            `${ctxLabel} report issue trigger`,
+          );
+          expect(reportTrigger.getAttribute("aria-expanded")).toBe("false");
+          expect(root.querySelector("#sh-issue-report-panel")).toBeNull();
+          const triggerRect = reportTrigger.getBoundingClientRect();
+          expect(
+            triggerRect.width,
+            `${ctxLabel} report trigger width >= 24px`,
+          ).toBeGreaterThanOrEqual(24);
+          expect(
+            triggerRect.height,
+            `${ctxLabel} report trigger height >= 24px`,
+          ).toBeGreaterThanOrEqual(24);
+          reportTrigger.click();
+          await card.updateComplete;
+          expect(reportTrigger.getAttribute("aria-expanded")).toBe("true");
+          const reportPanel = requireEl(
+            shFooter,
+            "#sh-issue-report-panel",
+            `${ctxLabel} report issue panel`,
+          );
+          const reportIssueLink = requireEl<HTMLAnchorElement>(
+            reportPanel,
             "a.sh-report-issue-link",
             `${ctxLabel} report issue link`,
           );
@@ -1346,7 +1370,16 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
             reportRect.height,
             `${ctxLabel} report link height >= 24px`,
           ).toBeGreaterThanOrEqual(24);
+          assertNoOverflow(reportPanel, `${ctxLabel} report issue panel`);
           assertNoOverflow(reportIssueLink, `${ctxLabel} report issue link`);
+          if (rtl) {
+            const extIcon = requireEl(
+              reportIssueLink,
+              "ha-icon.mv-ext-link-icon",
+              `${ctxLabel} report issue external icon`,
+            );
+            expect(getComputedStyle(extIcon).transform).toBe("matrix(-1, 0, 0, 1, 0, 0)");
+          }
 
           assertNoOverflow(shFooter, `${ctxLabel} footer`);
           expect(getComputedStyle(shFooter).borderTopWidth, `${ctxLabel} footer divider`).toBe(
@@ -1487,6 +1520,7 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
       ({ haCard, root }) => {
         expect(root.querySelector(".sh-disclosure")).toBeNull();
         expect(root.querySelector(".sh-selftest-toggle")).toBeNull();
+        expect(root.querySelector(".sh-report-issue-trigger")).toBeNull();
         expect(root.querySelector(".sh-report-issue-link")).toBeNull();
         expect(root.querySelector(".sh-footer")).toBeNull();
         assertNoOverflow(haCard, "system-health non-admin@360");
@@ -1801,13 +1835,23 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
           expect(select.options.length).toBeGreaterThanOrEqual(3);
           assertNoOverflow(haCard, `${ctxLabel} expanded idle`);
 
-          // Select a single unit and trigger start_self_test WS call
+          // Select a single unit, verify 2-step confirmation bar, and confirm start_self_test WS call
           select.value = "slave_2";
           select.dispatchEvent(new Event("change", { bubbles: true }));
           await card.updateComplete;
           const startBtn = requireEl<HTMLButtonElement>(panel, ".sh-selftest-start", ctxLabel);
           expect(startBtn.disabled).toBe(false);
           startBtn.click();
+          await card.updateComplete;
+          expect(wsCalls).toEqual([]);
+          const confirmBar = requireEl(panel, "#sh-selftest-confirm-bar", `${ctxLabel} confirm`);
+          assertNoOverflow(haCard, `${ctxLabel} self-test confirm`);
+          const confirmSubmit = requireEl<HTMLButtonElement>(
+            confirmBar,
+            ".sh-selftest-confirm-submit",
+            `${ctxLabel} confirm submit`,
+          );
+          confirmSubmit.click();
           await card.updateComplete;
           expect(wsCalls).toContainEqual({
             type: "meltem_ventilation/start_self_test",
@@ -1838,7 +1882,7 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
             `${ctxLabel} running`,
           );
           expect(progressEl.max).toBe(6);
-          expect(progressEl.value).toBe(1);
+          expect(progressEl.value).toBe(2);
           const progressText = requireEl(
             root,
             '.sh-selftest-progress-text[role="status"]',
@@ -2479,7 +2523,7 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
             lang === "de" ? "182\u00a0Tage" : "182 days",
           );
 
-          // Switch to Physics: DIN 4-stage preview, volume total, and 2-column volumes-only rows.
+          // Switch to Physics: DIN 4-stage preview, volume total, and 1-column collapse when inner section pane <= 520px (32.5rem).
           navButtons[1].click();
           await card.updateComplete;
           assertNoOverflow(haCard, `${ctxLabel} physics`);
@@ -2495,7 +2539,7 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
             `${ctxLabel} physics`,
             volumesOnlyRooms.length,
           );
-          expectGridColumns(physicsRows[0], 2, `${ctxLabel} volumes-only desktop`);
+          expectGridColumns(physicsRows[0], 1, `${ctxLabel} volumes-only 464px section collapse`);
           expect(physicsRows[0].querySelectorAll(".ig-room-physics-cell")).toHaveLength(1);
 
           // Switch to Filters: inspection reminder hint renders cleanly.
@@ -2507,6 +2551,40 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
         },
       );
     }
+
+    // Wide workspace (>= 520px inner section pane) renders .ig-room-physics-row.is-volumes-only as 2 columns.
+    await withMountedCard<MeltemIntegrationSettingsCard>(
+      {
+        tag: "mv-browser-integration-settings-card",
+        width: 960,
+        height: 1100,
+        config: { show_header: true, layout: "workspace", language: "en" },
+        hass: makeBrowserHass(
+          (msg) =>
+            msg.type === WS_COMMANDS.deviceConfigHub
+              ? makeBrowserDeviceConfigHubPayload({ language: "en" })
+              : makeBrowserIntegrationSettingsPayload({
+                  language: "en",
+                  rooms: volumesOnlyRooms,
+                }),
+          "en",
+        ),
+        waitForSelector: ".ig-ws-sidebar",
+      },
+      async ({ card, haCard, root }) => {
+        const navButtons = requireAll<HTMLButtonElement>(
+          requireEl(root, ".ig-ws-sidebar", "ig-workspace@960"),
+          ".ig-ws-nav-btn",
+          "ig-workspace@960",
+          { min: 4 },
+        );
+        navButtons[1].click();
+        await card.updateComplete;
+        assertNoOverflow(haCard, "ig-workspace-physics@960");
+        const row = requireEl(root, ".ig-room-physics-row.is-volumes-only", "ig-workspace@960");
+        expectGridColumns(row, 2, "ig-workspace@960 volumes-only 2-column desktop");
+      },
+    );
 
     // Compact width <= 520px collapses .ig-room-physics-row.is-volumes-only cleanly to 1 column.
     await withMountedCard<MeltemIntegrationSettingsCard>(
@@ -2535,45 +2613,46 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
   });
 
   it("verifies unit settings 230 V inline approx layout without collision across widths and inline confirmed write-check contrast in Light & Dark", async () => {
-    const extPayload = makeBrowserUnitSettingsPayload({
-      language: "en",
-      max_airflow: 100,
-      external_input_enabled: true,
-      external_input_settings: [
-        makeSettingField({
-          key: "external_input_level",
-          entity_id: "number.living_ext_level",
-          enabled: true,
-          value: 60,
-          min_value: 10,
-          max_value: 100,
-          step: 10,
-          unit: "%",
-          write_status: "confirmed",
-        }),
-        makeSettingField({
-          key: "external_input_on_delay",
-          entity_id: "number.living_ext_delay",
-          enabled: true,
-          value: 1,
-          min_value: 0,
-          max_value: 240,
-          step: 1,
-          unit: "min",
-          write_status: "confirmed",
-        }),
-        makeSettingField({
-          key: "external_input_run_on",
-          entity_id: "number.living_ext_run_on",
-          enabled: true,
-          value: 15,
-          min_value: 0,
-          max_value: 240,
-          step: 1,
-          unit: "min",
-        }),
-      ],
-    });
+    const makeExtPayload = (confirmed: boolean) =>
+      makeBrowserUnitSettingsPayload({
+        language: "en",
+        max_airflow: 100,
+        external_input_enabled: true,
+        external_input_settings: [
+          makeSettingField({
+            key: "external_input_level",
+            entity_id: "number.living_ext_level",
+            enabled: true,
+            value: confirmed ? 60 : 50,
+            min_value: 10,
+            max_value: 100,
+            step: 10,
+            unit: "%",
+            write_status: confirmed ? "confirmed" : null,
+          }),
+          makeSettingField({
+            key: "external_input_on_delay",
+            entity_id: "number.living_ext_delay",
+            enabled: true,
+            value: confirmed ? 1 : 0,
+            min_value: 0,
+            max_value: 240,
+            step: 1,
+            unit: "min",
+            write_status: confirmed ? "confirmed" : null,
+          }),
+          makeSettingField({
+            key: "external_input_run_on",
+            entity_id: "number.living_ext_run_on",
+            enabled: true,
+            value: 15,
+            min_value: 0,
+            max_value: 240,
+            step: 1,
+            unit: "min",
+          }),
+        ],
+      });
 
     for (const [width, dark] of [
       [320, false],
@@ -2584,6 +2663,7 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
       [840, true],
     ] as const) {
       const ctxLabel = `us-ext-confirm@${width}${dark ? "-dark" : ""}`;
+      const { hass, push } = makeSubHass(makeExtPayload(false), { language: "en" });
       await withMountedCard<MeltemUnitSettingsCard>(
         {
           tag: "mv-browser-unit-settings-card",
@@ -2591,10 +2671,14 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
           height: 900,
           dark,
           config: { unit: "slave_2", language: "en", active_section: "external_input" },
-          hass: makeBrowserHass(extPayload, "en"),
+          hass,
           waitForSelector: ".us-ext-summary",
         },
-        ({ haCard, root, cardBg }) => {
+        async ({ card, haCard, root, cardBg }) => {
+          // Initial mount never flashes stale confirmation tags; push a fresh write confirmation transition.
+          expect(root.querySelector(".us-write-tag.is-confirmed")).toBeNull();
+          push(makeExtPayload(true));
+          await card.updateComplete;
           for (const anim of root.getAnimations()) {
             anim.finish();
           }
@@ -2608,7 +2692,11 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
           expect(levelField.querySelector(".us-field-foot")).toBeNull();
           const valueWrap = requireEl(levelField, ".us-value-wrap", ctxLabel);
           const sliderRow = requireEl(levelField, ".us-slider-row", ctxLabel);
-          const confirmedTag = requireEl(valueWrap, ".us-write-tag.is-confirmed", ctxLabel);
+          const confirmedTag = requireEl(
+            levelField,
+            ".us-field-label-wrap .us-write-tag.is-confirmed",
+            ctxLabel,
+          );
 
           // On desktop (>= 600px card width so inner section >= 560px), valueWrap and sliderRow sit side-by-side without overlapping.
           if (width >= 840) {

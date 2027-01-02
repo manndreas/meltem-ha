@@ -17,12 +17,17 @@ from types import MappingProxyType
 from typing import Final
 
 from .const import (
+    AIRFLOW_STALE_AFTER_SECONDS,
     CONTROL_SETTINGS_REFRESH_SECONDS,
+    DEFAULT_MAX_REQUESTS_PER_SECOND,
     FILTER_REFRESH_SECONDS,
+    FLOW_CYCLE_REQUESTS_PER_UNIT,
     FLOW_REFRESH_SECONDS,
+    MEDIUM_CYCLE_REQUESTS_PER_UNIT,
     OPERATING_HOURS_REFRESH_SECONDS,
     OPTIONAL_DIAGNOSTIC_READ_GROUPS,
     READ_GROUP_ENTITY_KEYS,
+    STARTUP_WARMUP_REQUESTS_PER_UNIT,
     STATUS_REFRESH_SECONDS,
     TEMPERATURE_REFRESH_SECONDS,
     TRANSPORT_READ_RECOVERY_SECONDS,
@@ -49,6 +54,11 @@ __all__ = [
     "PollScheduler",
     "backoff_seconds",
     "build_jobs",
+    "effective_flow_cycle_seconds",
+    "effective_flow_overdue_floor_seconds",
+    "effective_read_group_stale_after_seconds",
+    "effective_room_silent_after_seconds",
+    "effective_warmup_window_seconds",
     "next_tick_seconds",
     "room_needs_job",
     "select_due_job",
@@ -188,12 +198,13 @@ class PollJob:
         elapsed_since_start: float,
         never_read: bool = False,
         room_silent: bool = False,
+        warmup_window_seconds: float = STARTUP_UNREAD_RETRY_WINDOW_SECONDS,
     ) -> float:
         """Return the job interval, shortened while unread and stretched while silent."""
 
         interval = float(self.interval_seconds)
         if never_read:
-            if not room_silent and elapsed_since_start < STARTUP_UNREAD_RETRY_WINDOW_SECONDS:
+            if not room_silent and elapsed_since_start < warmup_window_seconds:
                 interval = min(interval, STARTUP_UNREAD_RETRY_SECONDS)
             else:
                 interval = min(interval, max(UNREAD_GROUP_RETRY_SECONDS, elapsed_since_start))
@@ -288,13 +299,88 @@ def backoff_seconds(consecutive_failures: int) -> float | None:
     )
 
 
-def _tick_seconds(max_requests_per_second: float) -> float:
-    """Return the minimum job-start spacing for a configured read request rate."""
+def _effective_rate(max_requests_per_second: float) -> float:
+    """Return a finite positive scheduler request rate clamped to the floor."""
 
     rate = (
         max_requests_per_second if math.isfinite(max_requests_per_second) else _MIN_SCHEDULER_RATE
     )
-    return 1.0 / max(_MIN_SCHEDULER_RATE, rate)
+    return max(_MIN_SCHEDULER_RATE, rate)
+
+
+def _tick_seconds(max_requests_per_second: float) -> float:
+    """Return the minimum job-start spacing for a configured read request rate."""
+
+    return 1.0 / _effective_rate(max_requests_per_second)
+
+
+def effective_flow_cycle_seconds(unit_count: int, max_requests_per_second: float) -> float:
+    """Return the achievable airflow poll cycle for ``unit_count`` units at the given rate."""
+
+    units = max(0, unit_count)
+    rate = _effective_rate(max_requests_per_second)
+    return max(float(FLOW_REFRESH_SECONDS), (units * FLOW_CYCLE_REQUESTS_PER_UNIT) / rate)
+
+
+def effective_read_group_stale_after_seconds(
+    group_key: str,
+    *,
+    unit_count: int = 1,
+    max_requests_per_second: float = DEFAULT_MAX_REQUESTS_PER_SECOND,
+) -> float:
+    """Return the dynamic staleness limit for ``group_key`` scaled by unit count and rate."""
+
+    interval = READ_GROUP_INTERVAL_SECONDS[group_key]
+    base = float(AIRFLOW_STALE_AFTER_SECONDS) if group_key == "flow" else float(interval * 3)
+    if interval <= FLOW_REFRESH_SECONDS:
+        cycle = effective_flow_cycle_seconds(unit_count, max_requests_per_second)
+        return max(base, cycle * 3.0)
+    if interval <= TEMPERATURE_REFRESH_SECONDS:
+        units = max(0, unit_count)
+        rate = _effective_rate(max_requests_per_second)
+        cycle = max(float(interval), (units * MEDIUM_CYCLE_REQUESTS_PER_UNIT) / rate)
+        return max(base, cycle * 3.0)
+    return base
+
+
+def effective_warmup_window_seconds(unit_count: int, max_requests_per_second: float) -> float:
+    """Return the cold-start warmup window scaled for unit count and configured rate."""
+
+    units = max(0, unit_count)
+    rate = _effective_rate(max_requests_per_second)
+    return max(
+        STARTUP_UNREAD_RETRY_WINDOW_SECONDS,
+        (units * STARTUP_WARMUP_REQUESTS_PER_UNIT) / rate,
+    )
+
+
+def effective_room_silent_after_seconds(
+    unit_count: int,
+    max_requests_per_second: float,
+    *,
+    floor_seconds: float = STARTUP_UNREAD_RETRY_WINDOW_SECONDS,
+) -> float:
+    """Return the room silence threshold scaled above the dynamic airflow staleness window."""
+
+    flow_stale = effective_read_group_stale_after_seconds(
+        "flow",
+        unit_count=unit_count,
+        max_requests_per_second=max_requests_per_second,
+    )
+    return max(floor_seconds, flow_stale * 2.0)
+
+
+def effective_flow_overdue_floor_seconds(
+    unit_count: int,
+    max_requests_per_second: float,
+    *,
+    floor_seconds: float = 2.0,
+) -> float:
+    """Return how overdue a flow job may be before blocking background fairness preemption."""
+
+    cycle = effective_flow_cycle_seconds(unit_count, max_requests_per_second)
+    structural_lag = max(0.0, cycle - FLOW_REFRESH_SECONDS)
+    return max(floor_seconds, structural_lag + floor_seconds)
 
 
 class PollScheduler:
@@ -310,6 +396,8 @@ class PollScheduler:
     ) -> None:
         self._now = now_fn
         self._started_at = self._now()
+        self._room_keys: set[str] = {room.key for room in rooms}
+        self._max_requests_per_second = _effective_rate(max_requests_per_second)
         # Jobs are precomputed once and then executed in a due-time round robin.
         self.jobs: list[PollJob] = build_jobs(
             rooms, self._started_at, disabled_entities_by_room=disabled_entities_by_room
@@ -320,6 +408,74 @@ class PollScheduler:
         self.tick_seconds = _tick_seconds(max_requests_per_second)
         self.consecutive_transport_failures = 0
         self.backoff_seconds: float | None = None
+        self._stale_after_cache: Mapping[str, float] = self._build_stale_after_overrides()
+
+    def _build_stale_after_overrides(self) -> Mapping[str, float]:
+        return MappingProxyType(
+            {
+                group_key: effective_read_group_stale_after_seconds(
+                    group_key,
+                    unit_count=len(self._room_keys),
+                    max_requests_per_second=self._max_requests_per_second,
+                )
+                for group_key in READ_GROUP_INTERVAL_SECONDS
+            }
+        )
+
+    @property
+    def unit_count(self) -> int:
+        """Return the number of units currently tracked by this scheduler."""
+
+        return len(self._room_keys)
+
+    @property
+    def max_requests_per_second(self) -> float:
+        """Return the effective positive request-rate cap used for dynamic scaling."""
+
+        return self._max_requests_per_second
+
+    @property
+    def warmup_window_seconds(self) -> float:
+        """Return the dynamic startup warmup window for this gateway's size and rate."""
+
+        return effective_warmup_window_seconds(len(self._room_keys), self._max_requests_per_second)
+
+    def room_silent_after_seconds(
+        self, *, floor_seconds: float = STARTUP_UNREAD_RETRY_WINDOW_SECONDS
+    ) -> float:
+        """Return the dynamic silence cutoff for this gateway's size and rate."""
+
+        return effective_room_silent_after_seconds(
+            len(self._room_keys),
+            self._max_requests_per_second,
+            floor_seconds=floor_seconds,
+        )
+
+    def flow_overdue_floor_seconds(self, *, floor_seconds: float = 2.0) -> float:
+        """Return the dynamic flow-overdue floor for background trickle fairness."""
+
+        return effective_flow_overdue_floor_seconds(
+            len(self._room_keys),
+            self._max_requests_per_second,
+            floor_seconds=floor_seconds,
+        )
+
+    def stale_after_seconds(self, group_key: str) -> float:
+        """Return the dynamic staleness limit in seconds for one read group."""
+
+        return self._stale_after_cache[group_key]
+
+    def stale_after_overrides(self) -> Mapping[str, float]:
+        """Return a read-only mapping of dynamic staleness limits per read group."""
+
+        return self._stale_after_cache
+
+    def has_due_flow_job(self, now: float) -> bool:
+        """Return whether any airflow job is currently due or awaiting initial startup."""
+
+        if self.startup_jobs and any(job.key == "flow" for job in self.startup_jobs):
+            return True
+        return any(job.key == "flow" and job.next_due <= now for job in self.jobs)
 
     def select_job(
         self,
@@ -385,6 +541,7 @@ class PollScheduler:
             elapsed_since_start=self.elapsed_since_start(now),
             never_read=never_read,
             room_silent=room_silent,
+            warmup_window_seconds=self.warmup_window_seconds,
         )
 
     def start_job(
@@ -514,6 +671,9 @@ class PollScheduler:
         self.jobs = [job for job in self.jobs if job.room_key != room_key]
         if self.startup_jobs is not None:
             self.startup_jobs = [job for job in self.startup_jobs if job.room_key != room_key]
+        if room_key in self._room_keys:
+            self._room_keys.discard(room_key)
+            self._stale_after_cache = self._build_stale_after_overrides()
         return len(self.jobs) != before
 
     def next_tick_delay(
@@ -583,5 +743,7 @@ class PollScheduler:
     def update_request_rate(self, max_requests_per_second: float) -> bool:
         """Update the tick spacing; return whether polling is not backed off."""
 
-        self.tick_seconds = _tick_seconds(max_requests_per_second)
+        self._max_requests_per_second = _effective_rate(max_requests_per_second)
+        self.tick_seconds = 1.0 / self._max_requests_per_second
+        self._stale_after_cache = self._build_stale_after_overrides()
         return self.backoff_seconds is None

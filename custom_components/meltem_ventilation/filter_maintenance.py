@@ -72,6 +72,7 @@ DEFAULT_FILTER_HEATING_SEASON_HINT: Final = True
 MAX_PLAUSIBLE_FILTER_DAYS: Final = 400
 RESET_DETECT_MIN_JUMP_DAYS: Final = 30
 RESET_DETECT_MIN_NEW_DAYS: Final = 200
+_RESET_CONFIRMATION_MAX_DELTA_DAYS: Final = 7
 MAX_HISTORY_PER_UNIT: Final = 20
 MAX_STORED_UNITS: Final = 256
 
@@ -222,6 +223,8 @@ class FilterMaintenanceStore(DebouncedJsonStore):
         super().__init__(store)
         self._listeners: dict[object, Callable[[str | None], None]] = {}
         self._units: dict[str, UnitFilterLifecycle] = _load_units(stored)
+        self._pending_reset_days: dict[str, int] = {}
+        self._pending_zero_rooms: set[str] = set()
 
     def add_listener(self, listener: Callable[[str | None], None]) -> Callable[[], None]:
         """Call ``listener(room_key)`` when filter lifecycle state changes."""
@@ -242,6 +245,40 @@ class FilterMaintenanceStore(DebouncedJsonStore):
 
         self._closed = True
         self._listeners.clear()
+        self._pending_reset_days.clear()
+        self._pending_zero_rooms.clear()
+
+    def _confirm_zero_sample(
+        self,
+        room_key: str,
+        previous_days: int | None,
+        filter_change_due: bool | None,
+    ) -> bool:
+        """Return True when a ``0``-day reading is corroborated or confirmed twice."""
+
+        if filter_change_due is False:
+            self._pending_zero_rooms.discard(room_key)
+            self._pending_reset_days.pop(room_key, None)
+            return False
+        if previous_days in (0, 1) or filter_change_due is True:
+            self._pending_zero_rooms.discard(room_key)
+            return True
+        self._pending_reset_days.pop(room_key, None)
+        if room_key not in self._pending_zero_rooms:
+            self._pending_zero_rooms.add(room_key)
+            return False
+        self._pending_zero_rooms.discard(room_key)
+        return True
+
+    def _confirm_reset_sample(self, room_key: str, days: int) -> bool:
+        """Require two consecutive consistent reset samples before logging a change."""
+
+        pending = self._pending_reset_days.get(room_key)
+        if pending is None or abs(days - pending) > _RESET_CONFIRMATION_MAX_DELTA_DAYS:
+            self._pending_reset_days[room_key] = days
+            return False
+        self._pending_reset_days.pop(room_key, None)
+        return True
 
     def observe_days(
         self,
@@ -249,8 +286,15 @@ class FilterMaintenanceStore(DebouncedJsonStore):
         days: int | None,
         *,
         now: datetime | None = None,
+        filter_change_due: bool | None = None,
     ) -> bool:
-        """Observe reported remaining filter days and detect automatic filter resets."""
+        """Observe reported remaining filter days and detect confirmed filter resets.
+
+        Single-sample glitches (such as a transient ``0`` followed by ``240``,
+        or an isolated upward spike) are filtered by requiring two consecutive
+        corroborated samples before recording a reset or adopting an unexpected
+        ``0``-day reading.
+        """
 
         if self._closed or not is_strict_int(days) or not (0 <= days <= MAX_PLAUSIBLE_FILTER_DAYS):
             return False
@@ -258,7 +302,15 @@ class FilterMaintenanceStore(DebouncedJsonStore):
         unit = self._units.get(room_key, _EMPTY_LIFECYCLE)
         previous_days = unit.last_observed_days
 
+        if days == 0:
+            if not self._confirm_zero_sample(room_key, previous_days, filter_change_due):
+                return False
+        else:
+            self._pending_zero_rooms.discard(room_key)
+
         if detect_filter_reset(previous_days, days):
+            if not self._confirm_reset_sample(room_key, days):
+                return False
             record = FilterChangeRecord(
                 changed_at=normalize_datetime_utc(now, now_factory=dt_util.utcnow),
                 previous_remaining_days=previous_days,
@@ -275,6 +327,7 @@ class FilterMaintenanceStore(DebouncedJsonStore):
             self._notify_listeners(room_key)
             return True
 
+        self._pending_reset_days.pop(room_key, None)
         ack_cleared = (
             unit.check_acknowledged_at is not None
             and unit.check_acknowledged_days is not None
@@ -307,8 +360,9 @@ class FilterMaintenanceStore(DebouncedJsonStore):
         if self._closed:
             raise HomeAssistantError("Filter maintenance store is closed")
 
-        ack_days = _opt_plausible_days(current_days)
+        parsed_days = _opt_plausible_days(current_days)
         unit = self._units.get(room_key, _EMPTY_LIFECYCLE)
+        ack_days = parsed_days if parsed_days is not None else unit.last_observed_days
         if unit.check_acknowledged_at is not None and self.is_check_acknowledged(
             room_key,
             threshold_days=threshold_days,
@@ -337,6 +391,10 @@ class FilterMaintenanceStore(DebouncedJsonStore):
         if self._closed:
             return False
         allowed = set(valid_room_keys)
+        for key in list(self._pending_reset_days):
+            if key not in allowed:
+                del self._pending_reset_days[key]
+        self._pending_zero_rooms.intersection_update(allowed)
         stale = [key for key in self._units if key not in allowed]
         if not stale:
             return False

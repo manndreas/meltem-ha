@@ -89,7 +89,7 @@ no observation backs are marked as mock choices.
 | --- | --- |
 | A unit answers only its readable register islands (`40000..40022`, `40024..40033`, `40041`, `40050..40051`, `40071`, `40100..40104`, `40109..40110`, `40120`, `40200..40209`, `40901..40902`, `40954`, `41000..41034`, `41100..41113`, `42000..42009`, `49000..49002`, `49011..49017`). A block read touching any unmapped register (including `41125` or the `49003..49010` hole) fails as a whole with `0x02`. | [Product registers and readable islands](MELTEM.md#product-registers-and-readable-islands), [Quick-reference register map](MELTEM.md#quick-reference-register-map) |
 | Register access classes enforce read-only (`40901..40902`, `40954`, `49001..49002` reject FC06 with `0x02`), write-only (`40911`, `40949..40952`, `41132` reject FC03 with `0x02`), read/write (`49000`, `49011..49017`), and cold-`0x05` (`40901..40902` until a tag is selected, `40954` until a tag write commits, and set registers `41120..41124` + `41126` until written in this session). | [MELTEM.md](MELTEM.md#quick-reference-register-map); `reboot` re-locks cold registers while preserving NVM tag values |
-| Persistent device-setting tag protocol (`40911` select → `40901..40902` u32 read; `40949..40952` write → `40954 = 2`): initialized per profile (`33` user tags incl. `19`, `122`, `132` plus read-only diagnostic `Tag 33` `available_internal_sensors`; `11=80, 12=15, 13=20, 14=30, 15=60` defaults matching Slave 3), coupled live to active preset/app-program airflows, rejecting unknown/service/profile-incompatible/`refused_tags` with `0x02` and out-of-range values or non-zero subindex with `0x03`. | [ADR-10](ADRS.md#adr-10-strict-persistent-device-settings-tag-allowlist-separate-config-store-and-two-tier-paced-sync), [ADR-12](ADRS.md#adr-12-local-100-offline-commissioning-slave-1-transport-guardrails-eu-dst-winter-offset-sync-and-shadow-dom-native-dialogs), [SETTING_RE_BACKLOG.md](SETTING_RE_BACKLOG.md) |
+| Persistent device-setting tag protocol (`40911` select → `40901..40902` u32 read; `40949..40952` write → `40954 = 2`): initialized per profile (`33` user tags incl. `19`, `122`, `132` plus read-only diagnostic `Tag 33` `available_internal_sensors`; `11=80, 12=15, 13=20, 14=30, 15=60` defaults matching Slave 3), coupled live to active preset/app-program airflows, rejecting unknown/service/profile-incompatible/`refused_tags` with `0x02` and out-of-range values or non-zero subindex with `0x03`. | [ADR-10](ADRS.md#adr-10-strict-persistent-device-settings-tag-allowlist-separate-config-store-and-two-tier-paced-sync), [ADR-12](ADRS.md#adr-12-local-100-offline-commissioning-slave-1-transport-guardrails-eu-dst-winter-offset-sync-and-shadow-dom-native-dialogs), [MELTEM.md](MELTEM.md#local-parameter-tag-protocol-40911409014094940954-on-2026-12-29) |
 | Weekly schedule CRUD (`49000..49002` + `49011..49017`, `49003..49010` unmapped `0x02`): supports `READ = 0`, `EDIT = 1`, `DELETE = 2` (dense auto-compaction), `DELETEALL = 3`, and `ADD = 4` (chronological auto-sort, max 42 slots / 6 per weekday, profile & duplicate validation). | [ADR-11](ADRS.md#adr-11-local-on-device-weekly-schedule-crud-41126-sticky-latch-handling-and-canonical-native-unit-settings-save) |
 | Scheduler sticky latch (`41126` + `41132 = 0` ↔ `41106`): `41126 = 1` activates directly from any mode (including `OFF`) and latches `41106 = 1` (clobbering subsequent normal `41120..41121` commits unless `41126 = 0` is also written, which applies the override and sets `41106 = 2`); `41126 = 3` disarms (`41106 = 3`) and restores prior status. | [ADR-11](ADRS.md#adr-11-local-on-device-weekly-schedule-crud-41126-sticky-latch-handling-and-canonical-native-unit-settings-save), [MELTEM.md](MELTEM.md#live-hardware-acceptance-on-2026-12-30) |
 | Gateway (address `1`, `BRDG-02EM23`) identity, clock/DST, soft-reboot & local binding emulation: serves read-only identity & build dates (`40002..40005`, `40009..40020` `"BRDG-02EM23"`, `41101 = 0x006B`, plus unit `40009..40010`), MAC (`41012..41014`), read-only `UTC_TIME` (`41015..41016`, `0x02` on write, `0` with `--mock-no-ntp`), `LOCAL_TIME` (`41017..41018`), uptime (`41019..41020`), writable `DAYLIGHT_SAVING_TYPE` (`41021` `{0, 4}`, default `4`) & signed `TIMEZONE_OFFSET` (`41022` `-720..840`, default `+60`), RF stats (`42100..42105`), non-destructive soft-reboot (`41107 = 12345` via `FC 0x06` only; `56789` factory reset permanently rejected and `41030..41098` permanently blocked), and local RF binding/unbinding (`43000..43005`, `43399`, `43900..43933`). Other gateway registers return `0x02`. | [ADR-12](ADRS.md#adr-12-local-100-offline-commissioning-slave-1-transport-guardrails-eu-dst-winter-offset-sync-and-shadow-dom-native-dialogs), [Gateway registers and function codes](MELTEM.md#gateway-registers-and-function-codes) |
@@ -97,7 +97,7 @@ no observation backs are marked as mock choices.
 | The set registers `41120..41124` and `41126` answer reads with `0x05` until they are written in the current gateway session; written ones read back. `41125` and `41132` are never readable. | [Set-register readback](MELTEM.md#set-register-readback-at-4112041124) |
 | During an RF warm-up (`--warmup-seconds`, `reboot`, `warmup`), units answer `41000..41006`, `41009..41011`, and `41016..41021` with `0x05` while other blocks answer. | [Request pacing and block reads](MELTEM.md#request-pacing-and-block-reads), T-8 |
 | Writing `41132 = 0` commits the set registers to the status map `41100..41102` and the airflow `41020..41021`, optionally after `--settle-ms`. | [Operating mode and set registers](MELTEM.md#operating-mode-and-set-registers) |
-| Intensive (`41123 = 3`, `41124 = 227`) keeps running, also after switching off, while both registers still hold `3`/`227` (clearing either ends it on commit); its status reads `3/227/227` by default, or `0/0/0` with `41103..41105 = 3/227/0` when `intensive_status_encoding="0/0"`. An intensive start from the app (`app ADDR intensive`) reads `0/0/0` with `41103..41105 = 3/227/0`. | [Read-only mode status](MELTEM.md#read-only-mode-status-at-4110041102), W-8, [HW-13](HARDWARE_BACKLOG.md#hw-13--temporary-override-status-4110341105); `3/227/227` is a mock choice |
+| Intensive (`41123 = 3`, `41124 = 227`) keeps running, also after switching off, while both registers still hold `3`/`227` (clearing either ends it on commit); its status reads `3/227/227` by default, or `0/0/0` with `41103..41105 = 3/227/0` when `intensive_status_encoding="0/0"`. An intensive start from the app (`app ADDR intensive`) reads `0/0/0` with `41103..41105 = 3/227/0`. | [Read-only mode status](MELTEM.md#read-only-mode-status-at-4110041102), `W-8`, resolved `HW-13`; `3/227/227` is a mock choice |
 | Sensor control reports the written value with bit `32` set (`112`, `176`, `48`). | Community decode, see [Status values without hardware evidence](MELTEM.md#status-values-without-hardware-evidence) |
 | Uptime counts up from `12345` s and restarts at `0` after `reboot`; the UTC clock follows the host clock plus `clock OFFSET_S`. | Mock choice |
 | Quick-mode airflow: LOW 20, MEDIUM 30, HIGH 60, intensive 80 m³/h (capped at the profile maximum). | Mock choice; intensive ran at 80/80 m³/h in W-8 |
@@ -274,8 +274,8 @@ makes it readable (and writable on units), even outside the islands above.
 `null` makes a register refuse with `0x02`. The unit list on the gateway always
 follows the paired units.
 
-Captures written by `tools.capture_setting_family`
-(`{"metadata": {"slave": N, ...}, "values": {...}}`) load the same way into the
+Register-capture JSON files in the
+`{"metadata": {"slave": N, ...}, "values": {...}}` format load the same way into
 unit `N`, which must already be set with `--units`. A `null` for a set register
 or `41132` in a capture only means it was not readable yet, which the model
 already covers, so it is ignored.
@@ -304,20 +304,19 @@ tests (such as `tests/components/meltem_ventilation/test_control_sequences.py`):
 - **Intensive status encoding:** `intensive_status_encoding="0/0"` switches
   Modbus-committed intensive from the default `3/227/227` status map to the
   observed `41100..41102 = 0/0/0` plus `41103..41105 = 3/227/0` encoding
-  ([HW-13](HARDWARE_BACKLOG.md#hw-13--temporary-override-status-4110341105)).
+  (resolved `HW-13`, [MELTEM.md](MELTEM.md#reverse-engineered-app-preset-behavior)).
 - **Intensive self-expiry (`expire_intensive(address)`):** emulates the unit
   ending an intensive run on its own while `41123`/`41124` stay latched at
   `3`/`227`, so any later commit that omits clearing them re-triggers intensive
-  ([HW-1](HARDWARE_BACKLOG.md#hw-1--intensive-shadow-registers-survive-a-power-off-write)).
+  (resolved `HW-1`).
 - **External temporary override (`set_external_override(address, active, ...)`):**
   forces `41100..41102 = 0/0/0`, `41103..41105 = [override_mode, override_sub_mode, 0]`,
   and override airflow (defaulting to `42007` capped at the profile maximum)
   across Modbus commits until released, at which point status and airflow
   immediately recompute from the committed set registers
-  ([HW-13](HARDWARE_BACKLOG.md#hw-13--temporary-override-status-4110341105)).
+  (resolved `HW-13`).
 - **Staged registers:** writing `41120..41122` without `41132 = 0` stages
-  those registers on the unit until the next commit, matching
-  [HW-8](HARDWARE_BACKLOG.md#hw-8--an-interrupted-mode-command-leaves-staged-registers-for-the-next-commit).
+  those registers on the unit until the next commit, matching resolved `HW-8`.
 
 The POSIX-only RTU protocol tests in `test_serial_protocol.py` keep their own
 pseudo-terminal simulator: they test the serial transport, which the TCP mock

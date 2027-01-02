@@ -118,12 +118,32 @@ describe("MvEmbeddedCardHost", () => {
     getSpy.mockRestore();
   });
 
-  it("swallows loader errors gracefully for an unknown card tag", async () => {
+  it("surfaces explicit error and Retry UI for an unknown or failing card tag", async () => {
     const host = document.createElement("mv-embedded-card-host") as MvEmbeddedCardHost;
+    host.language = "en";
     host.cardTag = "meltem-nonexistent-card" as EmbeddedMeltemCardTag;
     document.body.append(host);
-    await settle(host);
+    await vi.waitFor(() => {
+      expect(host.shadowRoot?.querySelector(".mv-error-box")).not.toBeNull();
+    });
     expect(host.shadowRoot?.querySelector(".ig-embed-slot")?.childElementCount).toBe(0);
+    expect(host.shadowRoot?.querySelector(".mv-retry-btn")).not.toBeNull();
+
+    // Switching to a valid tag clears the error box and mounts cleanly, supporting DirtyGuard & action delegation.
+    host.cardTag = "meltem-unit-settings-card";
+    host.cardConfig = { show_header: false, unit: "living" };
+    await vi.waitFor(() => {
+      expect(host.shadowRoot?.querySelector("meltem-unit-settings-card")).not.toBeNull();
+    });
+    expect(host.shadowRoot?.querySelector(".mv-error-box")).toBeNull();
+    const discardSpy = vi.fn();
+    Object.assign(host.mountedElement!, {
+      hasUnsavedChanges: () => true,
+      discardUnsavedChanges: discardSpy,
+    });
+    expect(host.hasUnsavedChanges()).toBe(true);
+    host.discardUnsavedChanges();
+    expect(discardSpy).toHaveBeenCalledTimes(1);
   });
 
   it("handles internal no-element sync guard and same-reference config short-circuit", async () => {

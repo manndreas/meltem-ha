@@ -127,6 +127,43 @@ export function summarizeFilters(
   return { due, soon, check, ok, initializing, unavailable, unknown, total: filters.length };
 }
 
+/**
+ * Return units that currently have an actionable, unacknowledged half-year
+ * filter check recommendation (excluding units already due for replacement).
+ */
+export function listAcknowledgeableCheckUnits(
+  filters: readonly Readonly<FilterMaintenanceItemPayload>[],
+  optimisticAckUnits?: ReadonlySet<string>,
+  gatewayOffline = false,
+): FilterMaintenanceItemPayload[] {
+  const targets: FilterMaintenanceItemPayload[] = [];
+  for (const item of filters) {
+    const urgency = filterUrgency(item, gatewayOffline);
+    if (
+      item.check_recommended === true &&
+      !optimisticAckUnits?.has(item.unit_key) &&
+      urgency !== "due"
+    ) {
+      targets.push(item);
+    }
+  }
+  return targets;
+}
+
+/**
+ * Normalize a series guide's standard kit article string so M-WRG-S accurately
+ * indicates the required pair (`2× 200095`) even when a payload supplies the
+ * bare single-cartridge article number.
+ */
+export function formatReferenceKitArticles(guide: Readonly<FilterReferenceGuidePayload>): string {
+  const trimmed = guide.recommended_kit_articles.trim();
+  if (!trimmed) return "";
+  if (guide.series === "m_wrg_s" && trimmed === "200095") {
+    return "2× 200095";
+  }
+  return trimmed;
+}
+
 /** Map aggregate filter urgency counts to the circular header icon badge tone. */
 export function filterBadgeTone(
   summary: FilterSummaryCounts,

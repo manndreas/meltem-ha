@@ -42,6 +42,11 @@ from custom_components.meltem_ventilation.polling import (
     PollScheduler,
     backoff_seconds,
     build_jobs,
+    effective_flow_cycle_seconds,
+    effective_flow_overdue_floor_seconds,
+    effective_read_group_stale_after_seconds,
+    effective_room_silent_after_seconds,
+    effective_warmup_window_seconds,
     next_tick_seconds,
     room_needs_job,
     select_due_job,
@@ -556,3 +561,92 @@ class TestPollScheduler:
 
         assert scheduler.enable_job(restricted, control_group, due_now=True) is False
         assert all(job.key != "control_settings" for job in scheduler.jobs)
+
+
+class TestDynamicScalingThresholds:
+    def test_small_gateways_preserve_single_unit_floors(self) -> None:
+        for units in (0, 1, 4, 6):
+            assert effective_flow_cycle_seconds(units, 4.0) == FLOW_REFRESH_SECONDS
+            assert (
+                effective_read_group_stale_after_seconds(
+                    "flow", unit_count=units, max_requests_per_second=4.0
+                )
+                == 30.0
+            )
+            assert (
+                effective_read_group_stale_after_seconds(
+                    "temperature", unit_count=units, max_requests_per_second=4.0
+                )
+                == 180.0
+            )
+            assert (
+                effective_read_group_stale_after_seconds(
+                    "hours", unit_count=units, max_requests_per_second=4.0
+                )
+                == 10_800.0
+            )
+            assert (
+                effective_warmup_window_seconds(units, 4.0) == STARTUP_UNREAD_RETRY_WINDOW_SECONDS
+            )
+            assert effective_room_silent_after_seconds(units, 4.0) == 120.0
+            assert effective_flow_overdue_floor_seconds(units, 4.0) == 2.0
+
+    def test_large_gateways_at_low_rates_scale_smoothly(self) -> None:
+        # 16 units at 2.0 req/s: 24 s cycle -> 72 s flow stale, 160 s warmup, 16 s overdue floor.
+        assert effective_flow_cycle_seconds(16, 2.0) == pytest.approx(24.0)
+        assert effective_read_group_stale_after_seconds(
+            "flow", unit_count=16, max_requests_per_second=2.0
+        ) == pytest.approx(72.0)
+        assert effective_read_group_stale_after_seconds(
+            "temperature", unit_count=16, max_requests_per_second=2.0
+        ) == pytest.approx(192.0)
+        assert effective_warmup_window_seconds(16, 2.0) == pytest.approx(160.0)
+        assert effective_room_silent_after_seconds(16, 2.0) == pytest.approx(144.0)
+        assert effective_flow_overdue_floor_seconds(16, 2.0) == pytest.approx(16.0)
+
+        # 16 units at 1.0 req/s: 48 s cycle -> 144 s flow stale, 320 s warmup, 288 s silence.
+        assert effective_flow_cycle_seconds(16, 1.0) == pytest.approx(48.0)
+        assert effective_read_group_stale_after_seconds(
+            "flow", unit_count=16, max_requests_per_second=1.0
+        ) == pytest.approx(144.0)
+        assert effective_warmup_window_seconds(16, 1.0) == pytest.approx(320.0)
+        assert effective_room_silent_after_seconds(16, 1.0) == pytest.approx(288.0)
+        assert effective_flow_overdue_floor_seconds(16, 1.0) == pytest.approx(40.0)
+
+    def test_scheduler_recomputes_dynamic_bounds_on_rate_or_room_changes(self) -> None:
+        clock = _Clock(100.0)
+        rooms = [
+            RoomConfig(key=f"unit_{idx}", name=f"Unit {idx}", profile="ii_fc", slave=idx + 1)
+            for idx in range(1, 16)
+        ]
+        scheduler = PollScheduler(rooms, max_requests_per_second=1.0, now_fn=clock)
+        assert scheduler.unit_count == 15
+        assert scheduler.max_requests_per_second == 1.0
+        assert scheduler.stale_after_seconds("flow") == pytest.approx(135.0)
+        assert scheduler.stale_after_overrides()["flow"] == pytest.approx(135.0)
+        assert scheduler.warmup_window_seconds == pytest.approx(300.0)
+        assert scheduler.room_silent_after_seconds() == pytest.approx(270.0)
+        assert scheduler.flow_overdue_floor_seconds() == pytest.approx(37.0)
+
+        # Rate increase tightens dynamic thresholds immediately.
+        assert scheduler.update_request_rate(4.0) is True
+        assert scheduler.max_requests_per_second == 4.0
+        assert scheduler.stale_after_seconds("flow") == pytest.approx(33.75)
+        assert scheduler.warmup_window_seconds == pytest.approx(120.0)
+
+        # Removing rooms shrinks the unit count and recomputes cached overrides.
+        for idx in range(10, 16):
+            assert scheduler.remove_room_jobs(f"unit_{idx}") is True
+        assert scheduler.remove_room_jobs("unit_99") is False
+        assert scheduler.unit_count == 9
+        assert scheduler.stale_after_seconds("flow") == pytest.approx(30.0)
+
+        # has_due_flow_job checks both startup_jobs and scheduled due jobs.
+        for job in scheduler.jobs:
+            job.next_due = clock.now + 100.0
+        assert scheduler.has_due_flow_job(clock.now) is False
+        scheduler.startup_jobs = [job for job in scheduler.jobs if job.key == "flow"][:1]
+        assert scheduler.has_due_flow_job(clock.now) is True
+        scheduler.startup_jobs = []
+        next(job for job in scheduler.jobs if job.key == "flow").next_due = clock.now
+        assert scheduler.has_due_flow_job(clock.now) is True

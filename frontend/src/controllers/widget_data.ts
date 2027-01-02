@@ -76,6 +76,8 @@ export class WidgetDataController<T> implements ReactiveController {
   private _connection: HassConnection | null = null;
   private _readyConn: HassConnection | null = null;
   private _readyListener: (() => void) | null = null;
+  private _disconnectedListener: (() => void) | null = null;
+  private _wasDisconnected = false;
   private _unsub: HassUnsubscribeFunc | null = null;
   private _data: T | null = null;
   private _loading = false;
@@ -144,12 +146,24 @@ export class WidgetDataController<T> implements ReactiveController {
     return cooldown > 0 ? nowMs + cooldown : 0;
   }
 
+  private _handleConnectionDisconnected(): void {
+    this._wasDisconnected = true;
+  }
+
   private _handleConnectionReady(conn: HassConnection): void {
+    const wasDisconnected = this._wasDisconnected;
+    this._wasDisconnected = false;
     if (this._state === "fallback" || this._state === "idle") {
       if (this._state === "fallback") {
         const gen = this._teardown(conn);
         if (gen !== this._gen) return;
       }
+      this.sync(false);
+      return;
+    }
+    if (wasDisconnected && (this._state === "subscribed" || this._state === "subscribing")) {
+      const gen = this._teardown(conn);
+      if (gen !== this._gen) return;
       this.sync(false);
       return;
     }
@@ -161,11 +175,19 @@ export class WidgetDataController<T> implements ReactiveController {
 
   private _detachReadyListener(): void {
     const conn = this._readyConn;
-    const listener = this._readyListener;
+    const readyListener = this._readyListener;
+    const disconnectedListener = this._disconnectedListener;
     this._readyConn = null;
     this._readyListener = null;
-    if (conn && listener && typeof conn.removeEventListener === "function") {
-      conn.removeEventListener("ready", listener);
+    this._disconnectedListener = null;
+    this._wasDisconnected = false;
+    if (conn && typeof conn.removeEventListener === "function") {
+      if (readyListener) {
+        conn.removeEventListener("ready", readyListener);
+      }
+      if (disconnectedListener) {
+        conn.removeEventListener("disconnected", disconnectedListener);
+      }
     }
   }
 
@@ -173,13 +195,19 @@ export class WidgetDataController<T> implements ReactiveController {
     if (this._readyConn === conn) return;
     this._detachReadyListener();
     if (conn && typeof conn.addEventListener === "function") {
-      const listener = (): void => {
+      const readyListener = (): void => {
         if (this._readyConn !== conn) return;
         this._handleConnectionReady(conn);
       };
-      conn.addEventListener("ready", listener);
+      const disconnectedListener = (): void => {
+        if (this._readyConn !== conn) return;
+        this._handleConnectionDisconnected();
+      };
+      conn.addEventListener("ready", readyListener);
+      conn.addEventListener("disconnected", disconnectedListener);
       this._readyConn = conn;
-      this._readyListener = listener;
+      this._readyListener = readyListener;
+      this._disconnectedListener = disconnectedListener;
     }
   }
 
@@ -532,6 +560,7 @@ export class WidgetDataController<T> implements ReactiveController {
         }
         this._unsub = unsub;
         this._state = "subscribed";
+        this._wasDisconnected = false;
         this._retryAfterMs = 0;
         return;
       } catch (err) {

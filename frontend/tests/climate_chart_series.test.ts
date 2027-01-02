@@ -244,8 +244,27 @@ describe("ChartSeriesController", () => {
       unavailable: false,
     });
 
-    // clearForRetry cancels an in-flight request and restores the committed window.
+    // Returning to a fresh cached metric (airflow) serves synchronously from FetchCache with 0 extra WS calls.
     h.state.metric = "airflow";
+    await h.ctrl.fetchSeries(false);
+    expect(callWS).toHaveBeenCalledTimes(4);
+    expect(h.ctrl.loadingSeries).toBe(false);
+    expect(h.ctrl.seriesMap.supply_air_flow[0].v).toBe(55);
+
+    // Transient errors do NOT lock _fetchedSeriesKey: passive fetchSeries(false) auto-recovers.
+    h.state.metric = "co2";
+    const co2Retry = h.ctrl.fetchSeries(false);
+    expect(callWS).toHaveBeenCalledTimes(5);
+    expect(h.ctrl.loadingSeries).toBe(true);
+    deferred[4].resolve({
+      "sensor.living_co2": [{ s: "720", lu: (TEST_NOW_MS - 600_000) / 1000 }],
+    });
+    await co2Retry;
+    expect(h.ctrl.seriesError).toBeNull();
+    expect(h.ctrl.seriesMap.co2_extract_air).toHaveLength(1);
+
+    // clearForRetry cancels an in-flight request on an uncached metric and restores the committed window.
+    h.state.metric = "humidity";
     const retryTarget = h.ctrl.fetchSeries(false);
     expect(h.ctrl.loadingSeries).toBe(true);
     h.ctrl.clearForRetry();
@@ -253,11 +272,11 @@ describe("ChartSeriesController", () => {
     expect(h.ctrl.windowStartMs).toBe(h.ctrl.seriesWindowStartMs);
     expect(h.ctrl.windowEndMs).toBe(h.ctrl.seriesWindowEndMs);
 
-    deferred[4].resolve({
-      "sensor.living_supply_flow": [{ s: "99", lu: TEST_NOW_MS / 1000 }],
+    deferred[5].resolve({
+      "sensor.living_humidity": [{ s: "52", lu: TEST_NOW_MS / 1000 }],
     });
     await retryTarget;
-    expect(h.ctrl.seriesMap).toEqual({});
+    expect(h.ctrl.seriesMap.humidity_extract_air).toBeUndefined();
 
     h.host.disconnect();
   });

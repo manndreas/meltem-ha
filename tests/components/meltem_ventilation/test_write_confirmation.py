@@ -1109,3 +1109,80 @@ def test_transient_split_register_airflow_readback_stays_pending_within_grace() 
     assert not is_stale_pre_write_readback(
         intensive_state, "airflow_levels", conf_half, now_monotonic=100.5
     )
+
+
+def test_rapid_superseded_targets_stay_in_grace_values_until_confirmed_or_expired() -> None:
+    """Intermediate in-flight targets must not cause false-positive mismatch during rapid drags."""
+
+    issues: list[tuple[str, str, WriteStatus]] = []
+    confirmations = WriteConfirmations(on_issue=lambda *issue: issues.append(issue))
+    now = dt_util.utcnow()
+
+    # Rapid writes 20 -> 30 -> 40 -> 60 before any poll readback arrives.
+    confirmations.record_pending(
+        "unit_1",
+        "airflow_levels",
+        (30, 30),
+        pre_write_value=(20, 20),
+        mismatch_grace_seconds=4.0,
+    )
+    confirmations.record_pending(
+        "unit_1",
+        "airflow_levels",
+        (40, 40),
+        pre_write_value=(20, 20),
+        mismatch_grace_seconds=4.0,
+    )
+    confirmations.record_pending(
+        "unit_1",
+        "airflow_levels",
+        (60, 60),
+        pre_write_value=(20, 20),
+        mismatch_grace_seconds=4.0,
+    )
+
+    assert confirmations.stale_grace_values("unit_1", "airflow_levels") == (
+        (20, 20),
+        (30, 30),
+        (40, 40),
+    )
+
+    # Delayed RF readbacks showing intermediate (30, 30) or (40, 40) stay PENDING.
+    for intermediate in (30, 40):
+        mid_state = _with_fresh_groups(
+            RoomState(
+                operation_mode=OPERATION_MODE_MANUAL,
+                balanced_target_readback=intermediate,
+            ),
+            "flow_control",
+            at=now + timedelta(seconds=1),
+        )
+        assert confirmations.confirm({"unit_1": mid_state}) is False
+        assert _require_outcome(confirmations, "unit_1", "airflow_levels").status == "pending"
+        assert issues == []
+
+    # An unrelated value (80, 80) is still flagged immediately as mismatch.
+    wrong_state = _with_fresh_groups(
+        RoomState(
+            operation_mode=OPERATION_MODE_MANUAL,
+            balanced_target_readback=80,
+        ),
+        "flow_control",
+        at=now + timedelta(seconds=2),
+    )
+    assert confirmations.confirm({"unit_1": wrong_state}) is True
+    assert _require_outcome(confirmations, "unit_1", "airflow_levels").status == "mismatch"
+    assert issues == [("unit_1", "airflow_levels", "mismatch")]
+
+    # Reaching the expected target confirms and clears stored stale grace values.
+    final_state = _with_fresh_groups(
+        RoomState(
+            operation_mode=OPERATION_MODE_MANUAL,
+            balanced_target_readback=60,
+        ),
+        "flow_control",
+        at=now + timedelta(seconds=3),
+    )
+    assert confirmations.confirm({"unit_1": final_state}) is True
+    assert _require_outcome(confirmations, "unit_1", "airflow_levels").status == "confirmed"
+    assert confirmations.stale_grace_values("unit_1", "airflow_levels") == ()

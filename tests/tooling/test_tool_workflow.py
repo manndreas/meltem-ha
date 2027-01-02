@@ -1,8 +1,7 @@
-"""Tests for repository hygiene, changed-file routing, and PR shipping tools."""
+"""Tests for repository hygiene, changed-file routing, and Makefile contracts."""
 
 from __future__ import annotations
 
-import json
 import os
 import stat
 import subprocess
@@ -12,7 +11,7 @@ from unittest.mock import patch
 import pytest
 import yaml
 
-from tools import check_changed, ship_pr
+from tools import check_changed
 
 
 class TestCheckChangedAndHygiene:
@@ -173,8 +172,44 @@ class TestCheckChangedAndHygiene:
             ["docs/DIAGNOSTICS.md"], include_browser=True, quiet=True
         ) == ["hygiene", "docs-lint"]
         assert check_changed.select_targets(["LICENSE"], include_browser=True, quiet=True) == [
-            "hygiene"
+            "hygiene",
+            "lint",
+            "mypy",
+            "test",
         ]
+        assert check_changed.classify_changes(["LICENSE"]) == {
+            "ha_meta": True,
+            "python": True,
+            "docs_only_py": False,
+            "frontend": False,
+            "frontend_browser": False,
+            "docs": False,
+        }
+        assert check_changed.classify_changes([".lychee.toml"]) == {
+            "ha_meta": False,
+            "python": True,
+            "docs_only_py": False,
+            "frontend": False,
+            "frontend_browser": False,
+            "docs": False,
+        }
+        assert check_changed.classify_changes([".env.example"]) == {
+            "ha_meta": False,
+            "python": True,
+            "docs_only_py": False,
+            "frontend": False,
+            "frontend_browser": False,
+            "docs": False,
+        }
+        assert check_changed.classify_changes(["tools/_atomic_io.py"]) == {
+            "ha_meta": False,
+            "python": True,
+            "docs_only_py": False,
+            "frontend": True,
+            "frontend_browser": False,
+            "docs": False,
+        }
+        assert check_changed.classify_changes(["tools/_gh_actions.py"]) == all_true
         assert check_changed.select_targets(["Makefile"], include_browser=False, quiet=True) == [
             "check-ai"
         ]
@@ -955,724 +990,38 @@ class TestCheckChangedAndHygiene:
         )
         assert "'./*.md' docs" in lychee_step["with"]["args"]
 
-
-class TestShipPrTool:
-    @pytest.mark.parametrize("branch", ["main", "master", "HEAD"])
-    def test_refuses_default_or_detached_branch(
-        self, branch: str, capsys: pytest.CaptureFixture[str]
-    ) -> None:
-        with patch.object(ship_pr, "_current_branch", return_value=branch):
-            assert ship_pr.main([]) == 2
-        err = capsys.readouterr().err
-        assert f"Refusing to ship from '{branch}'" in err
-        if branch == "HEAD":
-            assert "detached HEAD" in err
-
-    def test_refuses_origin_default_branch(self, capsys: pytest.CaptureFixture[str]) -> None:
-        with (
-            patch.object(ship_pr, "_current_branch", return_value="develop"),
-            patch.object(ship_pr, "_origin_default_branch", return_value="develop"),
-        ):
-            assert ship_pr.main(["--skip-check"]) == 2
-        assert "Refusing to ship from 'develop'" in capsys.readouterr().err
-
-    @pytest.mark.parametrize("branch", ["-evil", "--delete"])
-    def test_refuses_option_like_branch_names(
-        self, branch: str, capsys: pytest.CaptureFixture[str]
-    ) -> None:
-        with (
-            patch.object(ship_pr, "_current_branch", return_value=branch),
-            patch.object(ship_pr, "_run") as mock_run,
-        ):
-            with pytest.raises(ship_pr.ShipPRError, match="option-like branch"):
-                ship_pr._require_topic_branch()
-            assert ship_pr.main(["--skip-check"]) == 2
-            mock_run.assert_not_called()
-        assert f"Refusing to ship from option-like branch '{branch}'" in capsys.readouterr().err
-
-    def test_refuses_dirty_tree_without_commit_flag(
-        self, capsys: pytest.CaptureFixture[str]
-    ) -> None:
-        with (
-            patch.object(ship_pr, "_current_branch", return_value="feat/demo"),
-            patch.object(ship_pr, "_origin_default_branch", return_value="main"),
-            patch.object(ship_pr, "_working_tree_dirty", return_value=True),
-            patch.object(ship_pr, "_run") as mock_run,
-        ):
-            assert ship_pr.main(["--skip-check"]) == 2
-            assert "uncommitted changes" in capsys.readouterr().err
-            assert ship_pr.main(["--sync"]) == 2
-            assert "uncommitted changes" in capsys.readouterr().err
-            assert ship_pr.main(["--dry-run"]) == 2
-            captured = capsys.readouterr()
-            assert captured.out == ""
-            assert "uncommitted changes" in captured.err
-            assert ship_pr._commit_if_requested(None, dry_run=True) == 2
-            assert "uncommitted changes" in capsys.readouterr().err
-            mock_run.assert_not_called()
-
-    def test_refuses_dirty_tree_introduced_by_sync_or_checks(
-        self, capsys: pytest.CaptureFixture[str]
-    ) -> None:
-        cmds: list[list[str]] = []
-
-        def fake_run(
-            cmd: list[str],
-            *,
-            env: dict[str, str] | None = None,
-            dry_run: bool = False,
-            timeout: float = 0.0,
-        ) -> int:
-            cmds.append(cmd)
-            return 0
-
-        with (
-            patch.object(ship_pr, "_current_branch", return_value="feat/demo"),
-            patch.object(ship_pr, "_origin_default_branch", return_value="main"),
-            patch.object(ship_pr, "_working_tree_dirty", side_effect=[False, True]),
-            patch.object(ship_pr, "_run", side_effect=fake_run),
-        ):
-            assert ship_pr.main(["--sync"]) == 2
-        assert cmds == [["make", "sync"]]
-        assert "uncommitted changes" in capsys.readouterr().err
-
-        cmds.clear()
-        with (
-            patch.object(ship_pr, "_current_branch", return_value="feat/demo"),
-            patch.object(ship_pr, "_origin_default_branch", return_value="main"),
-            patch.object(ship_pr, "_working_tree_dirty", return_value=False),
-            patch.object(ship_pr, "_existing_pr_url", return_value="https://example.invalid/pr/1"),
-            patch.object(ship_pr, "_run", side_effect=fake_run),
-        ):
-            assert ship_pr.main(["--sync", "--no-auto-merge"]) == 0
-        assert cmds == [
-            ["make", "sync"],
-            ["make", "check-ai"],
-            ["git", "push", "-u", "origin", "--", "refs/heads/feat/demo"],
-        ]
-
-        cmds.clear()
-        with (
-            patch.object(ship_pr, "_current_branch", return_value="feat/demo"),
-            patch.object(ship_pr, "_origin_default_branch", return_value="main"),
-            patch.object(ship_pr, "_working_tree_dirty", side_effect=[False, True]),
-            patch.object(ship_pr, "_run", side_effect=fake_run),
-        ):
-            assert ship_pr.main([]) == 2
-        assert cmds == [["make", "check-ai"]]
-        assert "uncommitted changes" in capsys.readouterr().err
-
-    def test_validates_cli_flags_and_empty_arguments(
-        self, capsys: pytest.CaptureFixture[str]
-    ) -> None:
-        with patch.object(ship_pr, "_current_branch") as mock_branch:
-            assert ship_pr.main(["--commit", ""]) == 2
-            assert "--commit message must not be empty" in capsys.readouterr().err
-            assert ship_pr.main(["--commit", "   "]) == 2
-            assert "--commit message must not be empty" in capsys.readouterr().err
-            assert ship_pr.main(["--title", ""]) == 2
-            assert "--title must not be empty" in capsys.readouterr().err
-            assert ship_pr.main(["--title", "   "]) == 2
-            assert "--title must not be empty" in capsys.readouterr().err
-            mock_branch.assert_not_called()
-
-        with pytest.raises(SystemExit) as exc_info:
-            ship_pr.main(["--full", "--skip-check"])
-        assert exc_info.value.code == 2
-
-    def test_dry_run_sync_full_commit_and_custom_pr_flags(
-        self, capsys: pytest.CaptureFixture[str]
-    ) -> None:
-        with (
-            patch.object(ship_pr, "_current_branch", return_value="feat/demo"),
-            patch.object(ship_pr, "_origin_default_branch", return_value="main"),
-            patch.object(ship_pr, "_working_tree_dirty", return_value=True),
-        ):
-            rc = ship_pr.main(
-                [
-                    "--sync",
-                    "--full",
-                    "--commit",
-                    "feat: demo",
-                    "--title",
-                    "Demo PR",
-                    "--body",
-                    "Body text",
-                    "--no-auto-merge",
-                    "--dry-run",
-                ]
-            )
-        assert rc == 0
-        out = capsys.readouterr().out
-        assert "[dry-run] make sync" in out
-        assert "[dry-run] make check-full" in out
-        assert "[dry-run] git add -A" in out
-        assert "[dry-run] git commit -m 'feat: demo'" in out
-        assert "[dry-run] git push -u origin -- refs/heads/feat/demo" in out
-        assert "[dry-run] gh pr create --title 'Demo PR' --body 'Body text'" in out
-        assert "gh pr merge" not in out
-
-        with (
-            patch.object(ship_pr, "_current_branch", return_value="feat/demo"),
-            patch.object(ship_pr, "_origin_default_branch", return_value="main"),
-            patch.object(ship_pr, "_working_tree_dirty", return_value=False),
-        ):
-            assert ship_pr.main(["--body", "Only body", "--dry-run"]) == 0
-        out = capsys.readouterr().out
-        assert "[dry-run] gh pr create --fill --body 'Only body'" in out
-        assert "[dry-run] gh pr merge --auto --squash" in out
-
-    def test_reuses_and_updates_existing_open_pr(self, capsys: pytest.CaptureFixture[str]) -> None:
-        cmds: list[list[str]] = []
-
-        def fake_run(
-            cmd: list[str],
-            *,
-            env: dict[str, str] | None = None,
-            dry_run: bool = False,
-            timeout: float = 0.0,
-        ) -> int:
-            cmds.append(cmd)
-            return 0
-
-        pr_url = "https://example.invalid/pr/1"
-        with (
-            patch.object(ship_pr, "_current_branch", return_value="feat/demo"),
-            patch.object(ship_pr, "_origin_default_branch", return_value="main"),
-            patch.object(ship_pr, "_working_tree_dirty", return_value=False),
-            patch.object(ship_pr, "_existing_pr_url", return_value=pr_url),
-            patch.object(ship_pr, "_run", side_effect=fake_run),
-        ):
-            assert ship_pr.main([]) == 0
-        assert cmds == [
-            ["make", "check-ai"],
-            ["git", "push", "-u", "origin", "--", "refs/heads/feat/demo"],
-            ["gh", "pr", "merge", "--auto", "--squash"],
-        ]
-        assert f"Using existing open PR: {pr_url}" in capsys.readouterr().out
-
-        cmds.clear()
-        with (
-            patch.object(ship_pr, "_current_branch", return_value="feat/demo"),
-            patch.object(ship_pr, "_origin_default_branch", return_value="main"),
-            patch.object(ship_pr, "_working_tree_dirty", return_value=False),
-            patch.object(ship_pr, "_existing_pr_url", return_value=pr_url),
-            patch.object(ship_pr, "_run", side_effect=fake_run),
-        ):
-            assert ship_pr.main(["--skip-check", "--body", "Updated body"]) == 0
-        assert cmds == [
-            ["git", "push", "-u", "origin", "--", "refs/heads/feat/demo"],
-            ["gh", "pr", "edit", pr_url, "--body", "Updated body"],
-            ["gh", "pr", "merge", "--auto", "--squash"],
-        ]
-
-        cmds.clear()
-        with (
-            patch.object(ship_pr, "_current_branch", return_value="feat/demo"),
-            patch.object(ship_pr, "_origin_default_branch", return_value="main"),
-            patch.object(ship_pr, "_working_tree_dirty", return_value=False),
-            patch.object(ship_pr, "_existing_pr_url", return_value=pr_url),
-            patch.object(ship_pr, "_run", side_effect=fake_run),
-        ):
-            assert ship_pr.main(["--skip-check", "--title", "Only updated title"]) == 0
-        assert cmds == [
-            ["git", "push", "-u", "origin", "--", "refs/heads/feat/demo"],
-            ["gh", "pr", "edit", pr_url, "--title", "Only updated title"],
-            ["gh", "pr", "merge", "--auto", "--squash"],
-        ]
-
-        cmds.clear()
-        with (
-            patch.object(ship_pr, "_current_branch", return_value="feat/demo"),
-            patch.object(ship_pr, "_origin_default_branch", return_value="main"),
-            patch.object(ship_pr, "_working_tree_dirty", return_value=False),
-            patch.object(ship_pr, "_existing_pr_url", return_value=pr_url),
-            patch.object(ship_pr, "_run", side_effect=fake_run),
-        ):
-            assert ship_pr.main(["--skip-check", "--title", "New title", "--body", ""]) == 0
-        assert cmds == [
-            ["git", "push", "-u", "origin", "--", "refs/heads/feat/demo"],
-            ["gh", "pr", "edit", pr_url, "--title", "New title", "--body", ""],
-            ["gh", "pr", "merge", "--auto", "--squash"],
-        ]
-
-        cmds.clear()
-
-        def fail_edit(
-            cmd: list[str],
-            *,
-            env: dict[str, str] | None = None,
-            dry_run: bool = False,
-            timeout: float = 0.0,
-        ) -> int:
-            cmds.append(cmd)
-            return 4 if cmd[:3] == ["gh", "pr", "edit"] else 0
-
-        with (
-            patch.object(ship_pr, "_current_branch", return_value="feat/demo"),
-            patch.object(ship_pr, "_origin_default_branch", return_value="main"),
-            patch.object(ship_pr, "_working_tree_dirty", return_value=False),
-            patch.object(ship_pr, "_existing_pr_url", return_value=pr_url),
-            patch.object(ship_pr, "_run", side_effect=fail_edit),
-        ):
-            assert ship_pr.main(["--skip-check", "--body", "Updated"]) == 4
-        assert cmds == [
-            ["git", "push", "-u", "origin", "--", "refs/heads/feat/demo"],
-            ["gh", "pr", "edit", pr_url, "--body", "Updated"],
-        ]
-
-    def test_creates_new_pr_with_fill_title_body_and_skips_clean_commit(
-        self, capsys: pytest.CaptureFixture[str]
-    ) -> None:
-        cmds: list[list[str]] = []
-
-        def fake_run(
-            cmd: list[str],
-            *,
-            env: dict[str, str] | None = None,
-            dry_run: bool = False,
-            timeout: float = 0.0,
-        ) -> int:
-            cmds.append(cmd)
-            return 0
-
-        with (
-            patch.object(ship_pr, "_current_branch", return_value="feat/new"),
-            patch.object(ship_pr, "_origin_default_branch", return_value="main"),
-            patch.object(ship_pr, "_working_tree_dirty", return_value=False),
-            patch.object(ship_pr, "_existing_pr_url", return_value=None),
-            patch.object(ship_pr, "_run", side_effect=fake_run),
-        ):
-            assert ship_pr.main(["--skip-check", "--commit", "feat: clean"]) == 0
-            assert "Working tree is clean; skipping commit." in capsys.readouterr().out
-            assert cmds == [
-                ["git", "push", "-u", "origin", "--", "refs/heads/feat/new"],
-                ["gh", "pr", "create", "--fill"],
-                ["gh", "pr", "merge", "--auto", "--squash"],
-            ]
-
-            cmds.clear()
-            assert ship_pr.main(["--skip-check", "--title", "Only title", "--no-auto-merge"]) == 0
-            assert cmds == [
-                ["git", "push", "-u", "origin", "--", "refs/heads/feat/new"],
-                ["gh", "pr", "create", "--fill", "--title", "Only title"],
-            ]
-
-            cmds.clear()
-            assert ship_pr.main(["--skip-check", "--body", "Only body", "--no-auto-merge"]) == 0
-            assert cmds == [
-                ["git", "push", "-u", "origin", "--", "refs/heads/feat/new"],
-                ["gh", "pr", "create", "--fill", "--body", "Only body"],
-            ]
-
-            cmds.clear()
-            assert ship_pr.main(["--skip-check", "--body", "", "--no-auto-merge"]) == 0
-            assert cmds == [
-                ["git", "push", "-u", "origin", "--", "refs/heads/feat/new"],
-                ["gh", "pr", "create", "--fill", "--body", ""],
-            ]
-
-            cmds.clear()
-            assert (
-                ship_pr.main(
-                    ["--skip-check", "--title", "Explicit", "--body", "", "--no-auto-merge"]
-                )
-                == 0
-            )
-            assert cmds == [
-                ["git", "push", "-u", "origin", "--", "refs/heads/feat/new"],
-                ["gh", "pr", "create", "--title", "Explicit", "--body", ""],
-            ]
-
-    def test_propagates_step_exit_codes_and_make_env(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.delenv("QUIET", raising=False)
-        assert ship_pr._build_make_env()["QUIET"] == "1"
-        monkeypatch.setenv("QUIET", "")
-        assert ship_pr._build_make_env()["QUIET"] == "1"
-        monkeypatch.setenv("QUIET", "0")
-        assert ship_pr._build_make_env()["QUIET"] == "0"
-
-        with (
-            patch.object(ship_pr, "_current_branch", return_value="feat/demo"),
-            patch.object(ship_pr, "_origin_default_branch", return_value="main"),
-            patch.object(ship_pr, "_working_tree_dirty", return_value=False),
-            patch.object(ship_pr, "_existing_pr_url", return_value=None),
-        ):
-            with patch.object(ship_pr, "_run", return_value=2):
-                assert ship_pr.main(["--sync"]) == 2
-                assert ship_pr.main([]) == 2
-            with patch.object(ship_pr, "_run", return_value=128):
-                assert ship_pr.main(["--skip-check"]) == 128
-
-        with (
-            patch.object(ship_pr, "_current_branch", return_value="feat/demo"),
-            patch.object(ship_pr, "_origin_default_branch", return_value="main"),
-            patch.object(ship_pr, "_working_tree_dirty", return_value=True),
-            patch.object(ship_pr, "_run", return_value=128),
-        ):
-            assert ship_pr.main(["--skip-check", "--commit", "feat: add fails"]) == 128
-
-        with (
-            patch.object(ship_pr, "_current_branch", return_value="feat/demo"),
-            patch.object(ship_pr, "_origin_default_branch", return_value="main"),
-            patch.object(ship_pr, "_working_tree_dirty", return_value=False),
-            patch.object(ship_pr, "_existing_pr_url", return_value=None),
-            patch.object(ship_pr, "_run", side_effect=[0, 4]),
-        ):
-            assert ship_pr.main(["--skip-check"]) == 4
-
-    def test_git_and_gh_helpers_parse_branch_status_and_pr_state(self) -> None:
-        with patch.object(
-            ship_pr,
-            "_capture",
-            return_value=subprocess.CompletedProcess([], 0, "feat/topic\n", ""),
-        ):
-            assert ship_pr._current_branch() == "feat/topic"
-
-        with patch.object(
-            ship_pr,
-            "_capture",
-            return_value=subprocess.CompletedProcess([], 0, "", ""),
-        ):
-            assert ship_pr._current_branch() == "HEAD"
-
-        with (
-            patch.object(
-                ship_pr,
-                "_capture",
-                return_value=subprocess.CompletedProcess([], 128, "", "not a git repo\n"),
-            ),
-            pytest.raises(RuntimeError, match="not a git repo"),
-        ):
-            ship_pr._current_branch()
-
-        with patch.object(
-            ship_pr,
-            "_capture",
-            return_value=subprocess.CompletedProcess([], 0, "origin/main\n", ""),
-        ):
-            assert ship_pr._origin_default_branch() == "main"
-
-        with patch.object(
-            ship_pr,
-            "_capture",
-            return_value=subprocess.CompletedProcess([], 0, "origin/release/v2\n", ""),
-        ):
-            assert ship_pr._origin_default_branch() == "release/v2"
-
-        with patch.object(
-            ship_pr,
-            "_capture",
-            return_value=subprocess.CompletedProcess([], 0, "origin/\n", ""),
-        ):
-            assert ship_pr._origin_default_branch() is None
-
-        with patch.object(
-            ship_pr,
-            "_capture",
-            return_value=subprocess.CompletedProcess([], 0, "trunk\n", ""),
-        ):
-            assert ship_pr._origin_default_branch() == "trunk"
-
-        with patch.object(
-            ship_pr,
-            "_capture",
-            return_value=subprocess.CompletedProcess([], 1, "", ""),
-        ):
-            assert ship_pr._origin_default_branch() is None
-
-        with patch.object(
-            ship_pr,
-            "_capture",
-            return_value=subprocess.CompletedProcess([], 0, "", ""),
-        ):
-            assert ship_pr._working_tree_dirty() is False
-
-        with patch.object(
-            ship_pr,
-            "_capture",
-            return_value=subprocess.CompletedProcess([], 0, " M tools/ship_pr.py\n", ""),
-        ):
-            assert ship_pr._working_tree_dirty() is True
-
-        with (
-            patch.object(
-                ship_pr,
-                "_capture",
-                return_value=subprocess.CompletedProcess([], 128, "", "bad index\n"),
-            ),
-            pytest.raises(RuntimeError, match="bad index"),
-        ):
-            ship_pr._working_tree_dirty()
-
-        with patch.object(
-            ship_pr,
-            "_capture",
-            return_value=subprocess.CompletedProcess(
-                [], 0, json.dumps({"state": "OPEN", "url": "https://example.invalid/pr/42"}), ""
-            ),
-        ):
-            assert ship_pr._existing_pr_url() == "https://example.invalid/pr/42"
-
-        with patch.object(
-            ship_pr,
-            "_capture",
-            return_value=subprocess.CompletedProcess(
-                [], 0, json.dumps({"state": "OPEN", "url": ""}), ""
-            ),
-        ):
-            assert ship_pr._existing_pr_url() is None
-
-        with patch.object(
-            ship_pr,
-            "_capture",
-            return_value=subprocess.CompletedProcess(
-                [], 0, json.dumps({"state": "MERGED", "url": "https://example.invalid/pr/42"}), ""
-            ),
-        ):
-            assert ship_pr._existing_pr_url() is None
-
-        with patch.object(
-            ship_pr,
-            "_capture",
-            return_value=subprocess.CompletedProcess([], 1, "", "no pull requests found"),
-        ):
-            assert ship_pr._existing_pr_url() is None
-
-        with (
-            patch.object(
-                ship_pr,
-                "_capture",
-                return_value=subprocess.CompletedProcess([], 0, "not json", ""),
-            ),
-            pytest.raises(RuntimeError, match="Failed to parse JSON"),
-        ):
-            ship_pr._existing_pr_url()
-
-        with (
-            patch.object(
-                ship_pr,
-                "_capture",
-                return_value=subprocess.CompletedProcess([], 0, "[]", ""),
-            ),
-            pytest.raises(RuntimeError, match="Unexpected non-object JSON"),
-        ):
-            ship_pr._existing_pr_url()
-
-    def test_handles_missing_commands_and_runtime_errors_cleanly(
-        self, capsys: pytest.CaptureFixture[str]
-    ) -> None:
-        with patch.object(subprocess, "run", side_effect=FileNotFoundError("gh")):
-            assert ship_pr._run(["gh", "pr", "create"]) == 127
-        assert "Required command not found: gh" in capsys.readouterr().err
-
-        with patch.object(subprocess, "run", side_effect=OSError("permission denied")):
-            assert ship_pr._run(["make", "check-ai"]) == 1
-        assert "Failed to execute make: permission denied" in capsys.readouterr().err
-
-        with patch.object(subprocess, "run", side_effect=FileNotFoundError("git")):
-            assert ship_pr.main([]) == 127
-        assert "Required command not found: git" in capsys.readouterr().err
-
-        with (
-            patch.object(subprocess, "run", side_effect=OSError("io error")),
-            pytest.raises(RuntimeError, match="Failed to execute git: io error"),
-        ):
-            ship_pr._capture(["git", "status"])
-
-        with patch.object(ship_pr, "_current_branch", side_effect=RuntimeError("not a git repo")):
-            assert ship_pr.main([]) == 1
-        assert "ERROR: not a git repo" in capsys.readouterr().err
-
-    def test_timeouts_gh_prompt_disabled_auth_exit_4_and_signal_codes(
-        self, capsys: pytest.CaptureFixture[str]
-    ) -> None:
-        with pytest.raises(ValueError, match="must not be empty"):
-            ship_pr._run([])
-        with pytest.raises(ValueError, match="must not be empty"):
-            ship_pr._capture([])
-
-        # Subprocess timeouts map to exit code 124 in both _run and _capture.
-        with patch.object(
-            subprocess, "run", side_effect=subprocess.TimeoutExpired(["git", "push"], 5.0)
-        ):
-            assert ship_pr._run(["git", "push"], timeout=5.0) == 124
-        assert "timed out after 5s" in capsys.readouterr().err
-
-        with (
-            patch.object(
-                subprocess, "run", side_effect=subprocess.TimeoutExpired(["git", "status"], 3.0)
-            ),
-            pytest.raises(ship_pr._CommandError, match="timed out after 3s") as timeout_err,
-        ):
-            ship_pr._capture(["git", "status"], timeout=3.0)
-        assert timeout_err.value.returncode == 124
-
-        # Negative signal return codes normalize to 128 + signal.
-        with patch.object(
-            subprocess, "run", return_value=subprocess.CompletedProcess(["make"], -15)
-        ):
-            assert ship_pr._run(["make", "check-ai"]) == 143
-
-        # gh exit code 4 surfaces clear authentication guidance in both _run and _existing_pr_url.
-        with patch.object(
-            subprocess, "run", return_value=subprocess.CompletedProcess(["gh"], 4)
-        ) as gh_run_mock:
-            assert ship_pr._run(["gh", "pr", "create", "--fill"], env=ship_pr._gh_env()) == 4
-        assert gh_run_mock.call_args.kwargs["env"]["GH_PROMPT_DISABLED"] == "1"
-        assert "gh auth login" in capsys.readouterr().err
-
-        with (
-            patch.object(
-                ship_pr,
-                "_capture",
-                return_value=subprocess.CompletedProcess([], 4, "", "not logged in\n"),
-            ) as capture_mock,
-            pytest.raises(ship_pr._CommandError, match="not logged in") as auth_err,
-        ):
-            ship_pr._existing_pr_url()
-        assert auth_err.value.returncode == 4
-        assert capture_mock.call_args.kwargs["env"]["GH_PROMPT_DISABLED"] == "1"
-        assert capture_mock.call_args.kwargs["timeout"] == ship_pr._GH_QUERY_TIMEOUT_SECONDS
-
-        # All gh commands in _push_and_open_pr pass GH_PROMPT_DISABLED=1 and explicit timeouts.
-        recorded_calls: list[tuple[list[str], dict[str, str] | None, float]] = []
-
-        def _record_run(
-            cmd: list[str],
-            *,
-            env: dict[str, str] | None = None,
-            dry_run: bool = False,
-            timeout: float = 0.0,
-        ) -> int:
-            recorded_calls.append((list(cmd), dict(env) if env is not None else None, timeout))
-            return 0
-
-        with (
-            patch.object(ship_pr, "_current_branch", return_value="feat/hardened"),
-            patch.object(ship_pr, "_origin_default_branch", return_value="main"),
-            patch.object(ship_pr, "_in_progress_git_operation", return_value=None),
-            patch.object(ship_pr, "_working_tree_dirty", return_value=False),
-            patch.object(ship_pr, "_existing_pr_url", return_value=None),
-            patch.object(ship_pr, "_run", side_effect=_record_run),
-        ):
-            assert ship_pr.main(["--skip-check"]) == 0
-        assert [c[0][0] for c in recorded_calls] == ["git", "gh", "gh"]
-        assert recorded_calls[0][2] == ship_pr._GIT_WRITE_TIMEOUT_SECONDS
-        for _, env, timeout in recorded_calls[1:]:
-            assert env is not None and env["GH_PROMPT_DISABLED"] == "1"
-            assert timeout == ship_pr._GH_WRITE_TIMEOUT_SECONDS
-
-        # KeyboardInterrupt exits cleanly with 130.
-        with patch.object(ship_pr, "_ship", side_effect=KeyboardInterrupt):
-            assert ship_pr.main([]) == 130
-        assert "Aborted." in capsys.readouterr().err
-
-    @pytest.mark.parametrize(
-        ("marker", "expected_op"),
-        [
-            ("MERGE_HEAD", "merge"),
-            ("REBASE_HEAD", "rebase"),
-            ("rebase-merge", "rebase"),
-            ("rebase-apply", "rebase"),
-            ("CHERRY_PICK_HEAD", "cherry-pick"),
-            ("REVERT_HEAD", "revert"),
-            ("BISECT_LOG", "bisect"),
-        ],
-    )
-    def test_blocks_in_progress_git_operations(
-        self,
-        tmp_path: Path,
-        marker: str,
-        expected_op: str,
-        capsys: pytest.CaptureFixture[str],
-    ) -> None:
-        git_dir = tmp_path / ".git"
-        git_dir.mkdir()
-        (git_dir / marker).write_text("active\n", encoding="utf-8")
-
-        with (
-            patch.object(ship_pr, "REPO_ROOT", tmp_path),
-            patch.object(
-                ship_pr,
-                "_capture",
-                return_value=subprocess.CompletedProcess([], 0, ".git\n", ""),
-            ),
-        ):
-            assert ship_pr._in_progress_git_operation() == expected_op
-
-        with (
-            patch.object(ship_pr, "_current_branch", return_value="feat/demo"),
-            patch.object(ship_pr, "_origin_default_branch", return_value="main"),
-            patch.object(ship_pr, "_in_progress_git_operation", return_value=expected_op),
-            patch.object(ship_pr, "_run") as mock_run,
-        ):
-            assert ship_pr.main(["--skip-check"]) == 2
-            mock_run.assert_not_called()
-        assert f"Git {expected_op} is currently in progress" in capsys.readouterr().err
-
-    @pytest.mark.parametrize("code", ["DD", "AU", "UD", "UA", "DU", "AA", "UU"])
-    def test_blocks_unresolved_merge_conflicts_even_with_commit_flag(
-        self, code: str, capsys: pytest.CaptureFixture[str]
-    ) -> None:
-        with (
-            patch.object(ship_pr, "_current_branch", return_value="feat/demo"),
-            patch.object(ship_pr, "_origin_default_branch", return_value="main"),
-            patch.object(ship_pr, "_in_progress_git_operation", return_value=None),
-            patch.object(
-                ship_pr,
-                "_capture",
-                return_value=subprocess.CompletedProcess([], 0, f"{code} conflict.py\n", ""),
-            ),
-            patch.object(ship_pr, "_run") as mock_run,
-        ):
-            assert ship_pr.main(["--skip-check", "--commit", "feat: try"]) == 2
-            mock_run.assert_not_called()
-        assert "unresolved merge conflicts" in capsys.readouterr().err
-
-    def test_rejects_invalid_branch_names_nul_multiline_options_and_abbreviated_flags(
-        self, capsys: pytest.CaptureFixture[str]
-    ) -> None:
-        for bad_branch in ("feat..bad", "feat/bad name", "feat/.hidden", "feat/x.lock", "@"):
-            with patch.object(ship_pr, "_current_branch", return_value=bad_branch):
-                assert ship_pr.main(["--skip-check"]) == 2
-            assert "invalid branch name" in capsys.readouterr().err
-
-        with patch.object(ship_pr, "_current_branch", return_value="MAIN"):
-            assert ship_pr.main(["--skip-check"]) == 2
-        assert "Refusing to ship from 'MAIN'" in capsys.readouterr().err
-
-        assert ship_pr.main(["--title", "line1\nline2"]) == 2
-        assert "--title must not be empty" in capsys.readouterr().err
-        assert ship_pr.main(["--body", "bad\x00body"]) == 2
-        assert "--body must not contain NUL bytes" in capsys.readouterr().err
-        assert ship_pr.main(["--commit", "bad\x00msg"]) == 2
-        assert "--commit message must not be empty" in capsys.readouterr().err
-
-        with pytest.raises(SystemExit) as exit_info:
-            ship_pr.main(["--dry"])
-        assert exit_info.value.code == 2
-
-        # _in_progress_git_operation raises _CommandError when git rev-parse fails or is empty.
-        with (
-            patch.object(
-                ship_pr,
-                "_capture",
-                return_value=subprocess.CompletedProcess([], 128, "", "not a git repo\n"),
-            ),
-            pytest.raises(ship_pr._CommandError, match="not a git repo"),
-        ):
-            ship_pr._in_progress_git_operation()
-
-        with (
-            patch.object(
-                ship_pr,
-                "_capture",
-                return_value=subprocess.CompletedProcess([], 0, "\n", ""),
-            ),
-            pytest.raises(ship_pr._CommandError, match="Failed to locate git metadata"),
-        ):
-            ship_pr._in_progress_git_operation()
+        # Both browser workflows reuse the local setup-browser composite action.
+        fb_steps = workflow["jobs"]["frontend-browser"]["steps"]
+        assert any(s.get("uses") == "./.github/actions/setup-browser" for s in fb_steps)
+        baselines_path = (
+            check_changed.REPO_ROOT / ".github" / "workflows" / "update-visual-baselines.yml"
+        )
+        baselines_wf = yaml.safe_load(baselines_path.read_text(encoding="utf-8"))
+        assert any(
+            s.get("uses") == "./.github/actions/setup-browser"
+            for s in baselines_wf["jobs"]["update-baselines"]["steps"]
+        )
+
+    def test_tracked_repo_files_are_covered_by_ci_change_filter(self) -> None:
+        """Ensure tracked config files do not silently bypass all CI scopes."""
+        proc = subprocess.run(
+            ["git", "ls-files", "-z"],
+            cwd=check_changed.REPO_ROOT,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=True,
+        )
+        tracked = [entry for entry in proc.stdout.split("\x00") if entry]
+        allowlist = frozenset({".editorconfig", ".gitattributes", ".gitignore"})
+        uncovered = {
+            path
+            for path in tracked
+            if not any(check_changed.classify_changes([path], event_name="pull_request").values())
+        }
+        assert uncovered <= allowlist, (
+            f"Tracked files silently bypass all CI scopes: {sorted(uncovered - allowlist)}"
+        )
 
 
 class TestMakefile:
@@ -1685,6 +1034,8 @@ class TestMakefile:
         assert "PYTEST_WORKERS ?= auto" in makefile
         assert "-n $(PYTEST_WORKERS)" in makefile
         assert "coverage-tools" in makefile
+        assert "drift-check" not in makefile
+        assert "ship_pr" not in makefile
         assert "--cov=tools --cov-branch --cov-report=term-missing:skip-covered" in makefile
         assert "npx " not in makefile
         assert "./node_modules/.bin/vitest run --config vitest.browser.config.ts" in makefile
@@ -1697,10 +1048,22 @@ class TestMakefile:
         assert sync_block.index("format") < sync_block.index("ws-types i18n-sync")
         assert sync_block.index("ws-types i18n-sync") < sync_block.index("frontend-build")
 
+        # ship is a crisp 4-line recipe without a separate Python wrapper.
+        ship_block = makefile.split("\nship:\n", 1)[1].split("\n\n", 1)[0]
+        assert "check-ai" in ship_block
+        assert "git push -u origin HEAD" in ship_block
+        assert "gh pr create --fill" in ship_block
+        assert "gh pr merge --auto --squash" in ship_block
+
+        # update-visual-baselines fails fast on non-Linux with CI and Docker Linux hints.
+        baselines_block = makefile.split("\nupdate-visual-baselines:\n", 1)[1].split("\n\n", 1)[0]
+        assert "uname -s" in baselines_block
+        assert "gh workflow run update-visual-baselines.yml --ref" in baselines_block
+        assert "mcr.microsoft.com/playwright:" in baselines_block
+
         # Extension hooks are wired on developer targets.
         for hook_var in (
             "$(CHECK_CHANGED_ARGS)",
-            "$(SHIP_ARGS)",
             "$(DEPLOY_ARGS)",
             "$(SCREENSHOT_ARGS)",
             "$(TEST_ARGS)",

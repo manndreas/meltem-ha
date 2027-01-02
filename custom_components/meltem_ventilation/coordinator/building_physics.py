@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import math
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Final
+from weakref import WeakKeyDictionary
 
 from homeassistant.components.sensor import SensorDeviceClass
 from homeassistant.const import UnitOfTemperature
@@ -14,6 +16,8 @@ from homeassistant.util.unit_conversion import TemperatureConverter
 
 from ..coercion import is_strict_int
 from ..const import HUMIDITY_PROFILES
+from ..environment import MoldRiskAssessment, MoldRiskHysteresis
+from ..environment import room_mold_risk as raw_room_mold_risk
 from ..frontend.subscriptions import FRONTEND_TOPIC_ALL, FRONTEND_TOPIC_ROOM
 from ..ventilation_concept import (
     VentilationConceptConfig,
@@ -30,8 +34,11 @@ __all__ = [
     "external_outdoor_temperature",
     "external_outdoor_temperature_entity",
     "notify_building_physics_listeners",
+    "observe_mold_risk",
     "observe_under_ventilation",
     "refresh_building_physics_options",
+    "reset_mold_risk_hysteresis",
+    "room_mold_risk",
     "room_surface_temperature",
     "room_volume_m3",
     "total_configured_room_volume_m3",
@@ -43,6 +50,157 @@ __all__ = [
 
 _MIN_SURFACE_TEMPERATURE_C: Final = -50.0
 _MAX_SURFACE_TEMPERATURE_C: Final = 100.0
+
+
+@dataclass(slots=True)
+class _RoomMoldRiskTracker:
+    """In-memory per-room mold risk hysteresis filter and deduplication token."""
+
+    hysteresis: MoldRiskHysteresis
+    last_sample_key: tuple[object, ...] | None = None
+    last_assessment: MoldRiskAssessment | None = None
+
+
+_MOLD_RISK_TRACKERS: WeakKeyDictionary[object, dict[str, _RoomMoldRiskTracker]] = (
+    WeakKeyDictionary()
+)
+
+
+def _coordinator_mold_trackers(
+    coordinator: MeltemDataUpdateCoordinator,
+) -> dict[str, _RoomMoldRiskTracker] | None:
+    try:
+        trackers = _MOLD_RISK_TRACKERS.get(coordinator)
+        if trackers is None:
+            trackers = {}
+            _MOLD_RISK_TRACKERS[coordinator] = trackers
+        return trackers
+    except TypeError:
+        return None
+
+
+def reset_mold_risk_hysteresis(
+    coordinator: MeltemDataUpdateCoordinator,
+    room_key: str | None = None,
+) -> None:
+    """Reset in-memory mold risk hysteresis state for one room or the whole coordinator."""
+
+    try:
+        trackers = _MOLD_RISK_TRACKERS.get(coordinator)
+    except TypeError:
+        return
+    if trackers is None:
+        return
+    if room_key is None:
+        trackers.clear()
+    else:
+        trackers.pop(room_key, None)
+
+
+def room_mold_risk(
+    coordinator: MeltemDataUpdateCoordinator,
+    room_key: str,
+) -> MoldRiskAssessment | None:
+    """Return the hysteresis-smoothed mold risk assessment for ``room_key``.
+
+    Deduplicates repeated reads against the same humidity, temperature, and
+    surface-temperature observation so multiple property reads or 10-second
+    flow polls do not double-count a single humidity sample.
+    """
+
+    state = coordinator.safe_data.get(room_key)
+    if state is None:
+        reset_mold_risk_hysteresis(coordinator, room_key)
+        return None
+
+    flow_available = coordinator.read_group_available(room_key, "flow")
+    effective_state = state if flow_available else replace(state, extract_air_flow=None)
+    surface_temp = coordinator.room_surface_temperature(room_key)
+    raw = raw_room_mold_risk(effective_state, surface_temperature=surface_temp)
+    if raw is None:
+        reset_mold_risk_hysteresis(coordinator, room_key)
+        return None
+
+    trackers = _coordinator_mold_trackers(coordinator)
+    if trackers is None:
+        return raw
+
+    aq_health = state.read_health_for("air_quality")
+    temp_health = state.read_health_for("temperature")
+    aq_stamp = (
+        aq_health.last_success_monotonic
+        if aq_health.last_success_monotonic is not None
+        else aq_health.last_successful_read
+    )
+    temp_stamp = (
+        temp_health.last_success_monotonic
+        if temp_health.last_success_monotonic is not None
+        else temp_health.last_successful_read
+    )
+    sample_key: tuple[object, ...] = (
+        aq_stamp,
+        temp_stamp,
+        state.extract_air_temperature,
+        state.humidity_extract_air,
+        surface_temp,
+    )
+
+    tracker = trackers.get(room_key)
+    if tracker is None:
+        tracker = _RoomMoldRiskTracker(hysteresis=MoldRiskHysteresis())
+        trackers[room_key] = tracker
+
+    if sample_key == tracker.last_sample_key and tracker.last_assessment is not None:
+        if tracker.last_assessment.extract_air_moving != raw.extract_air_moving:
+            tracker.last_assessment = replace(
+                tracker.last_assessment,
+                extract_air_moving=raw.extract_air_moving,
+            )
+        return tracker.last_assessment
+
+    smoothed = tracker.hysteresis.update(raw, humidity=state.humidity_extract_air)
+    tracker.last_sample_key = sample_key
+    tracker.last_assessment = smoothed
+    return smoothed
+
+
+def observe_mold_risk(
+    coordinator: MeltemDataUpdateCoordinator,
+    *,
+    room_keys: tuple[str, ...] | None = None,
+) -> None:
+    """Advance in-memory mold risk hysteresis for updated humidity-capable rooms."""
+
+    if not coordinator.last_update_success:
+        reset_mold_risk_hysteresis(coordinator)
+        return
+
+    target_keys = frozenset(room_keys) if room_keys is not None else None
+    configured_keys = {room.key for room in coordinator.rooms}
+    try:
+        existing_trackers = _MOLD_RISK_TRACKERS.get(coordinator)
+    except TypeError:
+        existing_trackers = None
+    if existing_trackers is not None:
+        for stale_key in [key for key in existing_trackers if key not in configured_keys]:
+            existing_trackers.pop(stale_key, None)
+
+    for room in coordinator.rooms:
+        if room.profile not in HUMIDITY_PROFILES:
+            continue
+        if target_keys is not None:
+            if room.key not in target_keys:
+                continue
+        elif not coordinator.room_updated(room.key):
+            continue
+        if not (
+            coordinator.room_available(room.key)
+            and coordinator.read_group_available(room.key, "air_quality")
+            and coordinator.read_group_available(room.key, "temperature")
+        ):
+            reset_mold_risk_hysteresis(coordinator, room.key)
+            continue
+        room_mold_risk(coordinator, room.key)
 
 
 def ventilation_concept_config(
@@ -196,6 +354,7 @@ def observe_under_ventilation(coordinator: MeltemDataUpdateCoordinator) -> None:
         current_airflow_m3h=current_airflow,
         totals_complete=totals_complete,
     )
+    observe_mold_risk(coordinator)
 
 
 def ventilation_concept_evaluation(
@@ -292,6 +451,7 @@ def refresh_building_physics_options(coordinator: MeltemDataUpdateCoordinator) -
                 return
             entity_id = event.data["entity_id"]
             if entity_id in frozen_rooms_by_entity:
+                observe_mold_risk(coordinator, room_keys=frozen_rooms_by_entity[entity_id])
                 coordinator._notify_building_physics_listeners()
             if outdoor_entity is not None and entity_id == outdoor_entity:
                 async_notify_frontend_update(

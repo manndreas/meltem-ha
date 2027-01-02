@@ -10,6 +10,7 @@ from unittest.mock import patch
 import pytest
 from freezegun.api import FrozenDateTimeFactory
 from homeassistant.auth.const import GROUP_ID_ADMIN, GROUP_ID_USER
+from homeassistant.components.button import ButtonDeviceClass
 from homeassistant.const import STATE_UNAVAILABLE, EntityCategory
 from homeassistant.core import Context, HomeAssistant, State
 from homeassistant.exceptions import Unauthorized
@@ -68,6 +69,7 @@ async def test_setup_adds_disabled_diagnostic_reset_button_on_gateway_device() -
     assert isinstance(reboot_button, MeltemGatewaySoftRebootButton)
     assert reboot_button.coordinator is coordinator
     assert reboot_button.entity_description is GATEWAY_SOFT_REBOOT_DESCRIPTION
+    assert reboot_button.device_class is ButtonDeviceClass.RESTART
     assert reboot_button.entity_category is EntityCategory.CONFIG
     assert reboot_button.entity_registry_enabled_default is False
     assert reboot_button.unique_id == f"{DOMAIN}_{TEST_ENTRY_ID}_gateway_soft_reboot"
@@ -214,12 +216,14 @@ async def test_restores_last_pressed_timestamp_on_reload(
         await button.async_internal_will_remove_from_hass()
 
 
-async def test_unauthorized_press_hides_pre_auth_timestamp_until_authorized_press(
+async def test_unauthorized_press_defers_state_writes_until_authorized_press(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
 ) -> None:
     admin_user = await hass.auth.async_create_user("Admin", group_ids=[GROUP_ID_ADMIN])
     regular_user = await hass.auth.async_create_user("Viewer", group_ids=[GROUP_ID_USER])
+    inactive_admin = await hass.auth.async_create_user("OldAdmin", group_ids=[GROUP_ID_ADMIN])
+    await hass.auth.async_update_user(inactive_admin, is_active=False)
 
     coordinator = mock_coordinator()
     button = MeltemGatewayResetDiagnosticsButton(coordinator, TEST_ENTRY_ID)
@@ -230,7 +234,7 @@ async def test_unauthorized_press_hides_pre_auth_timestamp_until_authorized_pres
     await button.async_internal_added_to_hass()
     try:
         with patch.object(Entity, "_async_write_ha_state") as super_write:
-            # 1. Authorized admin press records timestamp T1.
+            # 1. Authorized admin press records timestamp T1 and writes state once.
             freezer.move_to("2026-11-02T12:00:00+00:00")
             button.async_set_context(Context(user_id=admin_user.id))
             await button._async_press_action()
@@ -238,39 +242,24 @@ async def test_unauthorized_press_hides_pre_auth_timestamp_until_authorized_pres
             assert super_write.call_count == 1
             button.async_set_context(Context())
 
-            # 2. Unauthorized user press at T2: while in flight and after rejection,
-            # both ``state`` and unrelated state writes keep exposing T1 instead of T2.
+            # 2. Unauthorized user press and inactive admin press at T2 do not write state,
+            # and subsequent unrelated state-write triggers do not flush the rejected timestamp.
             freezer.move_to("2026-11-02T12:05:00+00:00")
-            unauth_ctx = Context(user_id=regular_user.id)
-            button.async_set_context(unauth_ctx)
-            assert button.state == "2026-11-02T12:00:00+00:00"
-            in_flight_states: list[str | None] = []
-            orig_get_user = hass.auth.async_get_user
+            for blocked_user in (regular_user, inactive_admin):
+                button.async_set_context(Context(user_id=blocked_user.id))
+                with pytest.raises(Unauthorized):
+                    await button._async_press_action()
+                assert super_write.call_count == 1
+                button.async_set_context(Context())
 
-            async def _spy_get_user(user_id: str) -> object:
-                in_flight_states.append(button.state)
-                return await orig_get_user(user_id)
-
-            with (
-                patch.object(hass.auth, "async_get_user", side_effect=_spy_get_user),
-                pytest.raises(Unauthorized),
-            ):
-                await button._async_press_action()
-            assert in_flight_states == ["2026-11-02T12:00:00+00:00"]
-            assert super_write.call_count == 1
-            button.async_set_context(Context())
-
-            assert button._raw_button_state() == "2026-11-02T12:05:00+00:00"
-            assert button.state == "2026-11-02T12:00:00+00:00"
             button.async_write_ha_state()
-            assert super_write.call_count == 2
-            assert button.state == "2026-11-02T12:00:00+00:00"
+            assert super_write.call_count == 1
 
             # 3. Automation press at the same frozen timestamp T2 clears the rejected marker
-            # and exposes T2 cleanly.
+            # and writes state cleanly once.
             await button._async_press_action()
             assert button.state == "2026-11-02T12:05:00+00:00"
-            assert super_write.call_count == 4
+            assert super_write.call_count == 2
 
             # 4. Subsequent unauthorized press at T3 followed by authorized admin press at
             # the same frozen timestamp T3 clears the rejected marker and updates state.
@@ -278,14 +267,13 @@ async def test_unauthorized_press_hides_pre_auth_timestamp_until_authorized_pres
             button.async_set_context(Context(user_id=regular_user.id))
             with pytest.raises(Unauthorized):
                 await button._async_press_action()
-            assert button.state == "2026-11-02T12:05:00+00:00"
-            assert super_write.call_count == 4
+            assert super_write.call_count == 2
 
             button.async_set_context(Context(user_id=admin_user.id))
             await button._async_press_action()
             button.async_set_context(Context())
             assert button.state == "2026-11-02T12:10:00+00:00"
-            assert super_write.call_count == 5
+            assert super_write.call_count == 3
     finally:
         await button.async_internal_will_remove_from_hass()
 
@@ -301,23 +289,25 @@ async def test_soft_reboot_button_press_and_auth_guard(
     coordinator.last_update_success = False
     button = MeltemGatewaySoftRebootButton(coordinator, TEST_ENTRY_ID)
     assert button.available is True
+    assert button.device_class is ButtonDeviceClass.RESTART
     button.hass = hass
     button.entity_id = "button.meltem_gateway_m_wrg_gw_soft_reboot_gateway"
     button.platform = cast(EntityPlatform, SimpleNamespace(platform_name=DOMAIN, config_entry=None))
 
     await button.async_internal_added_to_hass()
     try:
-        with patch.object(Entity, "_async_write_ha_state"):
+        with patch.object(Entity, "_async_write_ha_state") as super_write:
             freezer.move_to("2026-11-02T12:00:00+00:00")
             button.async_set_context(Context(user_id=regular_user.id))
             with pytest.raises(Unauthorized):
                 await button._async_press_action()
-            assert button.state is None
+            assert super_write.call_count == 0
             coordinator.async_soft_reboot_gateway.assert_not_awaited()
 
             button.async_set_context(Context(user_id=admin_user.id))
             await button._async_press_action()
             assert button.state == "2026-11-02T12:00:00+00:00"
+            assert super_write.call_count == 1
             coordinator.async_soft_reboot_gateway.assert_awaited_once_with()
     finally:
         await button.async_internal_will_remove_from_hass()

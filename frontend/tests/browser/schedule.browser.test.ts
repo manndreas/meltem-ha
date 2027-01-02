@@ -216,9 +216,16 @@ describe("MeltemScheduleCard browser behavior, a11y, layout & RTL", () => {
         expected_minute: 30,
       });
 
-      // Delete switchpoint.
+      // Delete switchpoint via 2-step inline confirmation bar.
       wsCalls.length = 0;
       root.querySelector<HTMLButtonElement>(".sc-point-del")!.click();
+      await mounted.card.updateComplete;
+      expect(wsCalls.some((c) => c.type === WS_COMMANDS.deleteSchedulePoint)).toBe(false);
+      const deleteConfirmBtn = root.querySelector<HTMLButtonElement>(
+        ".sc-point-delete-confirm button[data-delete-confirm]",
+      )!;
+      expect(deleteConfirmBtn).not.toBeNull();
+      deleteConfirmBtn.click();
       await vi.waitFor(() => {
         expect(wsCalls.some((c) => c.type === WS_COMMANDS.deleteSchedulePoint)).toBe(true);
       });

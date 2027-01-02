@@ -65,6 +65,7 @@ from .const import MAINTENANCE_VIEW_PATH
 from .schemas import (
     AlertItemPayload,
     AlertSeverity,
+    CrossVentFavoritePayload,
     CrossVentilationPayload,
     CrossVentilationUnitPayload,
     HouseOverviewPayload,
@@ -353,6 +354,27 @@ def _din_under_ventilation_alert(lang: str, gw_entities: Mapping[str, str]) -> A
     }
 
 
+def _serialized_cross_vent_favorites(
+    coordinator: MeltemDataUpdateCoordinator,
+) -> list[CrossVentFavoritePayload]:
+    """Serialize persisted cross-ventilation favorites from ``coordinator``."""
+
+    getter = getattr(coordinator, "cross_vent_favorites", None)
+    if not callable(getter):
+        return []
+    return [
+        {
+            "id": fav.id,
+            "name": fav.name,
+            "supply_rooms": list(fav.supply_rooms),
+            "extract_rooms": list(fav.extract_rooms),
+            "flow": fav.flow,
+            "created_at": fav.created_at,
+        }
+        for fav in getter()
+    ]
+
+
 def _empty_house_overview(lang: str, now_iso: str) -> HouseOverviewPayload:
     """Return an empty house-overview payload when no loaded gateway is available."""
 
@@ -382,6 +404,7 @@ def _empty_house_overview(lang: str, now_iso: str) -> HouseOverviewPayload:
         "heat_loss_energy_kwh": None,
         "ventilation_concept": None,
         "active_cross_ventilation": empty_cross_ventilation(),
+        "saved_favorites": [],
         "gateway_entities": {},
         "alerts": [],
         "units": [],
@@ -515,6 +538,7 @@ def _empty_cross_ventilation_payload(lang: str, now_iso: str) -> CrossVentilatio
         "max_common_airflow": 100,
         "outdoor_air_temperature": None,
         "active_cross_ventilation": empty_cross_ventilation(),
+        "saved_favorites": [],
         "gateway_entities": {},
         "units": [],
     }
@@ -736,6 +760,7 @@ def build_house_overview_response(
         "active_cross_ventilation": detect_active_cross_ventilation(
             (unit["name"], unit["supply_air_flow"], unit["extract_air_flow"]) for unit in units
         ),
+        "saved_favorites": _serialized_cross_vent_favorites(coordinator),
         "gateway_entities": _select_entities(gw_entities, _HOUSE_GATEWAY_ENTITY_KEYS),
         "alerts": alerts,
         "units": units,
@@ -935,7 +960,9 @@ def build_room_overview_response(
     room = (
         None
         if coordinator is None
-        else resolve_room(hass, coordinator, unit=unit, entity_id=entity_id)
+        else resolve_room(
+            hass, coordinator, unit=unit, entity_id=entity_id, allow_first_fallback=True
+        )
     )
     if coordinator is None or room is None:
         return _empty_room_overview(
@@ -1038,6 +1065,7 @@ def build_cross_ventilation_response(
         "active_cross_ventilation": detect_active_cross_ventilation(
             (unit["name"], unit["supply_air_flow"], unit["extract_air_flow"]) for unit in units
         ),
+        "saved_favorites": _serialized_cross_vent_favorites(coordinator),
         "gateway_entities": cv_gw_entities,
         "units": units,
     }

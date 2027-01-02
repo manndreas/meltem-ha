@@ -11,7 +11,7 @@ from datetime import timedelta
 from functools import partial
 from types import SimpleNamespace
 from typing import Final
-from unittest.mock import patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from homeassistant.core import CoreState, HomeAssistant
@@ -28,7 +28,7 @@ from modbus_connection import (
     ModbusTimeoutError,
 )
 from modbus_connection.mock import MockModbusUnit, WriteEvent
-from pytest_homeassistant.common import async_fire_time_changed
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from custom_components.meltem_ventilation.binary_sensor import (
     BINARY_SENSOR_DESCRIPTIONS,
@@ -1609,7 +1609,7 @@ class TestListenerScope:
 
             assert [
                 (call.kwargs["room_key"], call.kwargs["topic"]) for call in notify_fe.call_args_list
-            ] == [("unit_1", "room"), ("unit_2", "room")]
+            ] == [("unit_1", "flow"), ("unit_2", "settings")]
         finally:
             await coordinator.async_shutdown()
 
@@ -1978,7 +1978,7 @@ class TestStartupInitializingState:
                 assert notify_fe.call_args.kwargs == {
                     "entry_id": coordinator.entry_id,
                     "room_key": "unit_2",
-                    "topic": "room",
+                    "topic": "flow",
                 }
                 notify_fe.reset_mock()
 
@@ -2243,5 +2243,115 @@ class TestStartupInitializingState:
                     "entry_id": coordinator.entry_id,
                     "topic": "diagnostics",
                 } in gw_calls
+        finally:
+            await coordinator.async_shutdown()
+
+
+class TestLargeGatewayDynamicScaling:
+    async def test_sixteen_units_at_low_rate_keep_airflow_fresh_integrate_thermal_energy_and_run_trickle(
+        self, hass: HomeAssistant, clock: SimpleNamespace
+    ) -> None:
+        from custom_components.meltem_ventilation.coordinator.device_config import (
+            DEVICE_CONFIG_TRICKLE_GAP_SECONDS,
+        )
+        from custom_components.meltem_ventilation.device_config_store import DeviceConfigStore
+        from custom_components.meltem_ventilation.device_settings import (
+            device_settings_for_profile,
+        )
+        from custom_components.meltem_ventilation.thermal_energy import (
+            MeltemHeatRecoveryEnergySensor,
+        )
+
+        from .common import FakeCoordinatorClient
+
+        rooms = [
+            RoomConfig(key=f"unit_{idx}", name=f"Unit {idx}", profile="ii_fc", slave=idx + 1)
+            for idx in range(1, 16)
+        ]
+        entry = MockConfigEntry(domain=DOMAIN, title="Meltem 15", version=2, source="user")
+        entry.add_to_hass(hass)
+        client = FakeCoordinatorClient(allow_optional_reads=True)
+        for room in rooms:
+            for spec in device_settings_for_profile(room.profile):
+                client.device_setting_values[(room.key, spec.tag_id)] = spec.default
+        raw_store = MagicMock()
+        raw_store.async_save = AsyncMock()
+        raw_store.async_delay_save = MagicMock()
+        dev_store = DeviceConfigStore(raw_store, None)
+        coordinator = MeltemDataUpdateCoordinator(
+            hass,
+            config_entry=entry,
+            client=client,
+            rooms=rooms,
+            max_requests_per_second=1.0,
+            device_config_store=dev_store,
+        )
+        coordinator.set_optional_gateway_read_enabled("unit_list", "new_unit_issue", False)
+        try:
+            # 1. Optional gateway reads are deferred while multi-unit airflow startup runs.
+            coordinator.set_optional_gateway_read_enabled("uptime", "gateway_uptime", True)
+            await coordinator.async_refresh()
+            assert client.uptime_calls == 0
+
+            # 2. Warmup window scales past rigid 120 s (15 * 20 / 1.0 = 300 s).
+            clock.now += 150.0
+            assert coordinator.startup_in_progress is True
+            assert coordinator.room_initializing("unit_15") is True
+
+            # 3. 45 s old airflow reading stays fresh & available (dynamic stale limit = 135 s),
+            #    allowing thermal_energy integration to advance instead of resetting to 0.0000 kWh.
+            now_utc = dt_util.utcnow()
+            flow_45s = ReadHealth(
+                last_attempt=now_utc - timedelta(seconds=45),
+                last_successful_read=now_utc - timedelta(seconds=45),
+                last_success_monotonic=clock.now - 45.0,
+            )
+            temp_ok = ReadHealth(
+                last_attempt=now_utc,
+                last_successful_read=now_utc,
+                last_success_monotonic=clock.now,
+            )
+            room_state = (
+                RoomState(
+                    supply_air_flow=60,
+                    extract_air_flow=60,
+                    outdoor_air_temperature=0.0,
+                    supply_air_temperature=18.0,
+                    extract_air_temperature=21.0,
+                    exhaust_temperature=3.0,
+                )
+                .with_read_health("flow", flow_45s)
+                .with_read_health("temperature", temp_ok)
+            )
+            coordinator.data = {room.key: room_state for room in rooms}
+            coordinator.last_update_success = True
+            assert coordinator.read_group_available("unit_1", "flow") is True
+            assert coordinator.read_group_fresh("unit_1", "flow") is True
+
+            sensor = MeltemHeatRecoveryEnergySensor(coordinator, rooms[0])
+            sensor._sample_power()
+            clock.now += 45.0
+            # Even 90 s since last flow sample is still within the 135 s dynamic limit.
+            sensor._sample_power()
+            assert sensor.native_value > 0.0
+
+            # 4. Fairness preemption does not starve device-config trickle when flow is
+            #    structurally overdue by 25 s (< dynamic 37 s overdue floor at 15 units @ 1 req/s).
+            skip_startup(coordinator)
+            coordinator.set_optional_gateway_read_enabled("uptime", "gateway_uptime", False)
+            for _ in range(4):
+                coordinator._device_config.note_regular_job_run(clock.now)
+                clock.now += 1.0
+            clock.now += DEVICE_CONFIG_TRICKLE_GAP_SECONDS + 2.0
+            for job in coordinator.poll_jobs:
+                if job.key == "flow":
+                    job.next_due = clock.now - 25.0
+            allow_next_read(coordinator)
+            assert (
+                coordinator._device_config.should_preempt_for_fairness(
+                    clock.now, tick_seconds=coordinator._scheduler.tick_seconds
+                )
+                is True
+            )
         finally:
             await coordinator.async_shutdown()

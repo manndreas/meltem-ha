@@ -688,3 +688,53 @@ def test_data_health_attributes_filters_supported_groups_and_redacts_errors() ->
     }
     assert unredacted["status"]["last_error"] == "failed on /dev/ttyACM0"
     assert unredacted["writes"] == {}
+
+
+def test_dynamic_stale_after_overrides_prevent_large_gateway_flapping(
+    clock: SimpleNamespace,
+) -> None:
+    """Dynamic per-group overrides extend freshness bounds without altering defaults."""
+
+    overrides = {"flow": 72.0, "temperature": 192.0}
+    assert read_health.stale_after_for_group("flow") == float(AIRFLOW_STALE_AFTER_SECONDS)
+    assert read_health.stale_after_for_group("flow", overrides) == 72.0
+    assert read_health.stale_after_for_group("status", overrides) == float(
+        READ_GROUP_INTERVAL_SECONDS["status"] * 3
+    )
+
+    aged_flow = _ok_health(_NOW - timedelta(seconds=45), monotonic=clock.now - 45.0)
+    state = RoomState(supply_air_flow=40, extract_air_flow=40).with_read_health("flow", aged_flow)
+
+    # Under default 30 s limit, 45 s old flow is stale/unavailable.
+    assert read_health.read_too_old("flow", aged_flow) is True
+    assert read_health.group_fresh(state, "flow") is False
+    assert read_health.group_available(state, "flow") is False
+    assert read_health.group_stale(state, "flow") is True
+    assert read_health.any_group_stale(state) is True
+    assert read_health.data_health_stale(state, writes_unhealthy=False, has_writes=False) is True
+
+    # Under 16-unit dynamic override (72 s), 45 s old flow remains fresh and available.
+    assert read_health.read_too_old("flow", aged_flow, stale_after_overrides=overrides) is False
+    assert read_health.group_fresh(state, "flow", stale_after_overrides=overrides) is True
+    assert read_health.group_available(state, "flow", stale_after_overrides=overrides) is True
+    assert read_health.group_stale(state, "flow", stale_after_overrides=overrides) is False
+    assert read_health.any_group_stale(state, stale_after_overrides=overrides) is False
+    assert (
+        read_health.data_health_stale(
+            state, writes_unhealthy=False, has_writes=False, stale_after_overrides=overrides
+        )
+        is False
+    )
+    assert (
+        read_health.read_since(state, "flow", ReadHealth(), stale_after_overrides=overrides) is True
+    )
+    attrs = read_health.data_health_attributes(_ROOM, state, {}, stale_after_overrides=overrides)
+    assert attrs["flow"]["stale"] is False
+
+    # Beyond the 72 s override, it still flips stale reliably.
+    expired_flow = _ok_health(_NOW - timedelta(seconds=73), monotonic=clock.now - 73.0)
+    expired_state = RoomState().with_read_health("flow", expired_flow)
+    assert (
+        read_health.group_available(expired_state, "flow", stale_after_overrides=overrides) is False
+    )
+    assert read_health.group_stale(expired_state, "flow", stale_after_overrides=overrides) is True

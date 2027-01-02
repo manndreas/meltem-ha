@@ -2,6 +2,20 @@
 
 For installation and the initial setup steps, see the [README](../README.md).
 
+## Hardware and connection
+
+- **Direct USB (recommended):** Connect the `M-WRG-GW` gateway directly to your
+  Home Assistant host with a **data-capable micro-USB-B cable**. The gateway has
+  a built-in USB serial bridge that powers the device and exposes Modbus RTU
+  over USB — no external RS-485 converter is needed, and the integration
+  configures `19200 8E1` automatically.
+- **Local RTU-over-TCP bridge:** If the gateway is placed away from your Home
+  Assistant host, attach it to a small network bridge on the same trusted LAN —
+  for example a Raspberry Pi running `ser2net` forwarding the gateway's USB
+  serial port at `19200 8E1` to TCP port `5020`, or a local ESP32 / ESPHome
+  serial stream server. See [Network bridges and protocols](#network-bridges-and-protocols)
+  below for bridge timeouts and security notes.
+
 ## Identifying units
 
 During setup, the profile list shows each unit's App setup code when available
@@ -22,10 +36,10 @@ warning. Existing units with a known ID show the product identifier in their
 device details.
 
 Units are listed by their Modbus address. New devices are initially named
-after the selected model family and, when available, their setup code, for
-example `Meltem M-WRG-II (R000001)`. Home Assistant shows this editable name
-when assigning devices to areas. If a code cannot be read, the name contains
-only the model family; duplicate initial names receive a numeric suffix.
+after the selected model family, for example `Meltem M-WRG-II` (with numeric
+suffixes `(2)`, `(3)`, and so on for additional units of the same family;
+setup codes are never embedded in default device names). Home Assistant shows
+this editable name when assigning devices to areas.
 
 Each unit appears as its own entry under the gateway on the integration page.
 Use **Add unit** on the integration page to either **Pair new ventilation unit**

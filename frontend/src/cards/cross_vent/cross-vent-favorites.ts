@@ -7,10 +7,17 @@
 import type { ReactiveController, ReactiveControllerHost } from "lit";
 
 import { ConfirmActionController } from "../../controllers/confirm_action.ts";
+import { extractHaErrorMessage } from "../../errors.ts";
 import { CROSS_VENT_CARD_I18N } from "../../generated/i18n/cross_vent.ts";
-import type { CrossVentilationPayload } from "../../generated/ws_types.ts";
+import type {
+  CrossVentFavoritePayload,
+  CrossVentilationPayload,
+} from "../../generated/ws_types.ts";
+import { WS_COMMANDS } from "../../shared/ws_commands.ts";
 import { showToast } from "../../toast.ts";
+import type { HassWebSocketMessage, HomeAssistant } from "../../types.ts";
 import { focusShadowElement, tCard } from "../shared.ts";
+import { convertBackendCrossVentFavorites } from "./cross-vent-favorites-codec.ts";
 import {
   buildDefaultFavoriteName,
   type CrossVentLocalFavorite,
@@ -28,11 +35,29 @@ export type CrossVentFavoritesHost = ReactiveControllerHost & HTMLElement;
 
 export interface CrossVentFavoritesCallbacks {
   readonly getEntryId: () => string | null | undefined;
+  readonly getHass?: () => HomeAssistant | null | undefined;
   readonly getLang: () => string;
   readonly isBusy?: () => boolean;
   readonly onSyncFavorites: (favorites: readonly CrossVentLocalFavorite[]) => void;
   readonly onSaved: (favoriteId: string) => void;
   readonly onDeleted: (favoriteId: string) => void;
+}
+
+interface BackendSaveFavoriteResponse {
+  readonly favorite?: CrossVentFavoritePayload;
+  readonly saved_favorites?: readonly CrossVentFavoritePayload[];
+}
+
+interface BackendDeleteFavoriteResponse {
+  readonly deleted?: boolean;
+  readonly id?: string;
+  readonly saved_favorites?: readonly CrossVentFavoritePayload[];
+}
+
+function _isBackendStoreFallbackError(err: unknown): boolean {
+  if (typeof err !== "object" || err === null) return false;
+  const code = (err as { readonly code?: unknown }).code;
+  return code === "unknown_command" || code === "store_unavailable" || code === "not_found";
 }
 
 type FavoriteOverlayAction =
@@ -85,12 +110,18 @@ export class CrossVentFavoritesController implements ReactiveController {
   private _loadedStorageKey: string | null = null;
   private _loadedEntryId: string | null = null;
   private _favorites: readonly CrossVentLocalFavorite[] = [];
+  private _fromBackend = false;
+  private _wsOpGen = 0;
   private _saveName = "";
   private _focusGen = 0;
   private _needsReconnectUpdate = false;
 
   get favorites(): readonly CrossVentLocalFavorite[] {
     return this._favorites;
+  }
+
+  get fromBackend(): boolean {
+    return this._fromBackend;
   }
 
   get saveOpen(): boolean {
@@ -113,7 +144,7 @@ export class CrossVentFavoritesController implements ReactiveController {
   }
 
   private readonly _onStorage = (ev: StorageEvent): void => {
-    if (!this._loadedStorageKey) return;
+    if (this._fromBackend || !this._loadedStorageKey) return;
     const storage = this._resolveStorage();
     if (ev.storageArea !== null && storage !== null && ev.storageArea !== storage) return;
     if (ev.key !== null && ev.key !== this._loadedStorageKey) return;
@@ -179,6 +210,7 @@ export class CrossVentFavoritesController implements ReactiveController {
 
   hostDisconnected(): void {
     this._detachStorageListener();
+    this._wsOpGen += 1;
     this._loadedStorageKey = null;
     this._loadedEntryId = null;
     if (this._overlay.isOpen) {
@@ -186,6 +218,44 @@ export class CrossVentFavoritesController implements ReactiveController {
     }
     this._overlay.reset();
     this._saveName = "";
+  }
+
+  public syncFromPayload(data: CrossVentilationPayload): void {
+    if (!Array.isArray(data.saved_favorites)) {
+      this._fromBackend = false;
+      this.syncForEntry(data.entry_id);
+      return;
+    }
+    const prevEntryId = this._loadedEntryId;
+    const nextEntryId = data.entry_id ?? null;
+    const entryChanged = prevEntryId !== null && prevEntryId !== nextEntryId;
+    this._fromBackend = true;
+    this._loadedEntryId = nextEntryId;
+    this._loadedStorageKey = localFavoritesStorageKey(nextEntryId);
+    const fresh = convertBackendCrossVentFavorites(data.saved_favorites);
+    const restoreSaveFocus =
+      (entryChanged || fresh.length >= MAX_LOCAL_FAVORITES) &&
+      this.saveOpen &&
+      this._isFocusInSaveBar();
+    const pendingDeleteId = this.pendingDeleteId;
+    const staleDelete =
+      pendingDeleteId !== null && (entryChanged || !fresh.some((f) => f.id === pendingDeleteId));
+    const restoreDeleteFocus = staleDelete && this._isFocusInDeleteConfirm();
+    if (entryChanged || (this.saveOpen && fresh.length >= MAX_LOCAL_FAVORITES) || staleDelete) {
+      this._overlay.close(false);
+    }
+    this._favorites = fresh;
+    this._cb.onSyncFavorites(fresh);
+    this._host.requestUpdate();
+    if (restoreSaveFocus) {
+      this._focusFavoriteOr(
+        fresh.length >= MAX_LOCAL_FAVORITES
+          ? _LIMIT_REACHED_FALLBACK_SELECTORS
+          : _SAVE_TRIGGER_FALLBACK_SELECTORS,
+      );
+    } else if (restoreDeleteFocus) {
+      this._focusFavoriteOr(_DELETE_FALLBACK_SELECTORS, fresh[0]?.id ?? null);
+    }
   }
 
   public syncForEntry(entryId: string | null | undefined): void {
@@ -263,7 +333,9 @@ export class CrossVentFavoritesController implements ReactiveController {
     data: CrossVentilationPayload,
     roles: Readonly<Record<string, CrossVentRole>>,
   ): boolean {
-    const latest = this._readAndSyncScope(data.entry_id);
+    const latest = Array.isArray(data.saved_favorites)
+      ? [...this._favorites]
+      : this._readAndSyncScope(data.entry_id);
     this._favorites = latest;
     this._cb.onSyncFavorites(latest);
     if (latest.length >= MAX_LOCAL_FAVORITES) {
@@ -327,7 +399,8 @@ export class CrossVentFavoritesController implements ReactiveController {
     balanceAirflow: boolean,
   ): boolean {
     if (!this.saveOpen) return false;
-    const latest = this._readAndSyncScope(data.entry_id);
+    const useBackend = this._fromBackend || Array.isArray(data.saved_favorites);
+    const latest = useBackend ? [...this._favorites] : this._readAndSyncScope(data.entry_id);
     const created = createLocalFavorite(
       this._saveName,
       data.units,
@@ -352,40 +425,130 @@ export class CrossVentFavoritesController implements ReactiveController {
       }
       return false;
     }
+
+    const hass = this._cb.getHass?.() ?? null;
+    if (useBackend && hass?.callWS) {
+      void this._persistBackendSave(
+        hass,
+        data,
+        created.favorite,
+        created.overwritten,
+        created.next,
+        latest,
+      );
+      return true;
+    }
+
     if (!saveLocalFavorites(data.entry_id, created.next, this._resolveStorage())) {
       this._handleStorageWriteError(latest);
       return false;
     }
-    this._favorites = created.next;
+    this._finishSaveSuccess(created.favorite, created.next);
+    return true;
+  }
+
+  private _finishSaveSuccess(
+    favorite: CrossVentLocalFavorite,
+    next: readonly CrossVentLocalFavorite[],
+  ): void {
+    this._favorites = next;
     this._overlay.close(false);
-    this._cb.onSaved(created.favorite.id);
+    this._cb.onSaved(favorite.id);
     this._host.requestUpdate();
     const lang = this._cb.getLang();
     showToast(
       tCard(CROSS_VENT_CARD_I18N, lang, "toast_favorite_saved", {
-        name: created.favorite.name,
+        name: favorite.name,
       }),
       { host: this._host, kind: "info", lang },
     );
-    if (created.next.length < MAX_LOCAL_FAVORITES) {
+    if (next.length < MAX_LOCAL_FAVORITES) {
       this._focusFavoriteOr(_SAVE_TRIGGER_FALLBACK_SELECTORS);
     } else {
-      this._focusFavoriteOr(_LIMIT_REACHED_FALLBACK_SELECTORS, created.favorite.id);
+      this._focusFavoriteOr(_LIMIT_REACHED_FALLBACK_SELECTORS, favorite.id);
     }
-    return true;
+  }
+
+  private async _persistBackendSave(
+    hass: HomeAssistant,
+    data: CrossVentilationPayload,
+    favorite: CrossVentLocalFavorite,
+    overwritten: boolean,
+    optimisticNext: readonly CrossVentLocalFavorite[],
+    previous: readonly CrossVentLocalFavorite[],
+  ): Promise<void> {
+    const gen = ++this._wsOpGen;
+    try {
+      const payload: HassWebSocketMessage = {
+        type: WS_COMMANDS.saveCrossVentFavorite,
+        name: favorite.name,
+        supply_rooms: [...favorite.supply_units],
+        extract_rooms: [...favorite.extract_units],
+        flow: favorite.airflow,
+      };
+      if (data.entry_id) payload.entry_id = data.entry_id;
+      if (overwritten) payload.favorite_id = favorite.id;
+      const res = await hass.callWS<BackendSaveFavoriteResponse>(payload);
+      if (gen !== this._wsOpGen || !this._host.isConnected) return;
+      const next = Array.isArray(res?.saved_favorites)
+        ? convertBackendCrossVentFavorites(res.saved_favorites)
+        : optimisticNext;
+      const savedId =
+        typeof res?.favorite?.id === "string" && res.favorite.id.trim()
+          ? res.favorite.id.trim()
+          : favorite.id;
+      const savedRecord = next.find((item) => item.id === savedId) ?? { ...favorite, id: savedId };
+      this._fromBackend = true;
+      this._finishSaveSuccess(savedRecord, next);
+    } catch (err: unknown) {
+      if (gen !== this._wsOpGen || !this._host.isConnected) return;
+      if (_isBackendStoreFallbackError(err)) {
+        if (saveLocalFavorites(data.entry_id, optimisticNext, this._resolveStorage())) {
+          this._fromBackend = false;
+          this._finishSaveSuccess(favorite, optimisticNext);
+          return;
+        }
+      }
+      this._favorites = previous;
+      this._cb.onSyncFavorites(previous);
+      this._host.requestUpdate();
+      const lang = this._cb.getLang();
+      showToast(extractHaErrorMessage(err, undefined, lang), {
+        host: this._host,
+        kind: "error",
+        lang,
+      });
+    }
   }
 
   public deleteFavorite(data: CrossVentilationPayload, favorite: CrossVentLocalFavorite): boolean {
     if (this.pendingDeleteId === favorite.id) {
       this._overlay.close(false);
     }
-    const latest = this._readAndSyncScope(data.entry_id);
+    const useBackend = this._fromBackend || Array.isArray(data.saved_favorites);
+    const latest = useBackend ? [...this._favorites] : this._readAndSyncScope(data.entry_id);
     const deletedIdx = latest.findIndex((f) => f.id === favorite.id);
     const next = removeLocalFavorite(latest, favorite.id);
+
+    const hass = this._cb.getHass?.() ?? null;
+    if (useBackend && hass?.callWS) {
+      void this._persistBackendDelete(hass, data, favorite, deletedIdx, next, latest);
+      return true;
+    }
+
     if (deletedIdx !== -1 && !saveLocalFavorites(data.entry_id, next, this._resolveStorage())) {
       this._handleStorageWriteError(latest);
       return false;
     }
+    this._finishDeleteSuccess(favorite, deletedIdx, next);
+    return true;
+  }
+
+  private _finishDeleteSuccess(
+    favorite: CrossVentLocalFavorite,
+    deletedIdx: number,
+    next: readonly CrossVentLocalFavorite[],
+  ): void {
     this._favorites = next;
     this._cb.onSyncFavorites(next);
     this._cb.onDeleted(favorite.id);
@@ -400,7 +563,49 @@ export class CrossVentFavoritesController implements ReactiveController {
     const adjacentId =
       next.length > 0 ? next[Math.min(Math.max(0, deletedIdx), next.length - 1)].id : null;
     this._focusFavoriteOr(_DELETE_FALLBACK_SELECTORS, adjacentId);
-    return true;
+  }
+
+  private async _persistBackendDelete(
+    hass: HomeAssistant,
+    data: CrossVentilationPayload,
+    favorite: CrossVentLocalFavorite,
+    deletedIdx: number,
+    optimisticNext: readonly CrossVentLocalFavorite[],
+    previous: readonly CrossVentLocalFavorite[],
+  ): Promise<void> {
+    const gen = ++this._wsOpGen;
+    try {
+      const payload: HassWebSocketMessage = {
+        type: WS_COMMANDS.deleteCrossVentFavorite,
+        favorite_id: favorite.id,
+      };
+      if (data.entry_id) payload.entry_id = data.entry_id;
+      const res = await hass.callWS<BackendDeleteFavoriteResponse>(payload);
+      if (gen !== this._wsOpGen || !this._host.isConnected) return;
+      const next = Array.isArray(res?.saved_favorites)
+        ? convertBackendCrossVentFavorites(res.saved_favorites)
+        : optimisticNext;
+      this._fromBackend = true;
+      this._finishDeleteSuccess(favorite, deletedIdx, next);
+    } catch (err: unknown) {
+      if (gen !== this._wsOpGen || !this._host.isConnected) return;
+      if (_isBackendStoreFallbackError(err)) {
+        if (saveLocalFavorites(data.entry_id, optimisticNext, this._resolveStorage())) {
+          this._fromBackend = false;
+          this._finishDeleteSuccess(favorite, deletedIdx, optimisticNext);
+          return;
+        }
+      }
+      this._favorites = previous;
+      this._cb.onSyncFavorites(previous);
+      this._host.requestUpdate();
+      const lang = this._cb.getLang();
+      showToast(extractHaErrorMessage(err, undefined, lang), {
+        host: this._host,
+        kind: "error",
+        lang,
+      });
+    }
   }
 
   private _handleStorageWriteError(latest: readonly CrossVentLocalFavorite[]): void {

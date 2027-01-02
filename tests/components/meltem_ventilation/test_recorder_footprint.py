@@ -158,16 +158,16 @@ _DEVICE_SWITCH_ROOM = RoomConfig(key="unit_1", name="Unit 1", profile="ii_fc_voc
 # Exact default-enabled and default-disabled entity counts per profile.
 # Updating these budgets requires an intentional review of recorder impact.
 _EXPECTED_PROFILE_COUNTS: dict[str, tuple[int, int]] = {
-    "s_plain": (15, 39),
-    "s_f": (21, 54),
-    "s_fc": (22, 57),
-    "ii_plain": (15, 44),
-    "ii_f": (21, 59),
-    "ii_fc": (22, 62),
-    "ii_fc_voc": (23, 68),
+    "s_plain": (16, 38),
+    "s_f": (22, 53),
+    "s_fc": (23, 56),
+    "ii_plain": (16, 43),
+    "ii_f": (22, 58),
+    "ii_fc": (23, 61),
+    "ii_fc_voc": (24, 67),
 }
-_EXPECTED_GATEWAY_COUNTS_PLAIN: tuple[int, int] = (4, 19)
-_EXPECTED_GATEWAY_COUNTS_WITH_HUMIDITY: tuple[int, int] = (4, 23)
+_EXPECTED_GATEWAY_COUNTS_PLAIN: tuple[int, int] = (4, 20)
+_EXPECTED_GATEWAY_COUNTS_WITH_HUMIDITY: tuple[int, int] = (4, 24)
 
 # 6-unit reference installation: 2x ii_plain, 2x ii_f, 2x ii_fc + gateway.
 _REFERENCE_SIX_UNIT_PROFILES: tuple[tuple[str, str, str, int], ...] = (
@@ -178,8 +178,8 @@ _REFERENCE_SIX_UNIT_PROFILES: tuple[tuple[str, str, str, int], ...] = (
     ("unit_5", "Living Room", "ii_fc", 6),
     ("unit_6", "Bedroom", "ii_fc", 7),
 )
-_REFERENCE_SIX_UNIT_ENABLED_TOTAL = 120
-_REFERENCE_SIX_UNIT_DISABLED_TOTAL = 353
+_REFERENCE_SIX_UNIT_ENABLED_TOTAL = 126
+_REFERENCE_SIX_UNIT_DISABLED_TOTAL = 348
 _ACTIVE_24H_STATE_WRITE_BUDGET = 6_500
 
 # High-churn, secondary config, derived, or optional entities that stay disabled by default.
@@ -205,7 +205,6 @@ _MUST_BE_DISABLED_BY_DEFAULT: frozenset[str] = frozenset(
         "rf_signal_strength",
         "last_successful_update",
         "last_filter_change",
-        "filter_check_recommended",
         "modbus_slave_id",
         "app_setup_code",
         "rf_comm_status",
@@ -221,6 +220,7 @@ _MUST_BE_DISABLED_BY_DEFAULT: frozenset[str] = frozenset(
         "gateway_connected_devices",
         "gateway_uptime",
         "gateway_utc_clock",
+        "gateway_clock_status",
         "gateway_rf_messages_current_hour",
         "gateway_rf_messages_previous_hour",
         "gateway_rf_load_current_hour",
@@ -536,15 +536,15 @@ class TestUnrecordedAttributesGuards:
         coordinator = mock_coordinator()
         coordinator.ventilation_concept_evaluation.return_value = VentilationConceptEvaluation(
             targets=DinVentilationTargets(
-                moisture_protection_m3h=31.8,
-                reduced_m3h=74.2,
+                moisture_protection_m3h=32.0,
+                reduced_m3h=74.0,
                 nominal_m3h=106.0,
-                intensive_m3h=137.8,
+                intensive_m3h=138.0,
                 source="din_formula",
                 area_outside_standard_range=False,
             ),
             current_airflow_m3h=80,
-            moisture_protection_coverage_pct=251.6,
+            moisture_protection_coverage_pct=250.0,
             nominal_coverage_pct=75.5,
             level_reached="reduced",
             covers_moisture_protection=True,
@@ -656,6 +656,7 @@ class TestSensorStateClassInvariants:
             "last_successful_update",
             "last_filter_change",
             "gateway_utc_clock",
+            "gateway_clock_status",
             "gateway_last_answer",
             "modbus_slave_id",
             "app_setup_code",

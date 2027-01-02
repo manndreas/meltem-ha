@@ -440,7 +440,7 @@ async def test_away_mode_supports_zone_person_and_input_boolean(
         },
     )
 
-    # Unknown/unavailable states must never trigger away or home writes.
+    # Unknown/unavailable states and recovering back to home must never trigger writes.
     hass.states.async_set(entity_id, STATE_UNAVAILABLE)
     await hass.async_block_till_done()
     freezer.tick(timedelta(minutes=10))
@@ -451,9 +451,14 @@ async def test_away_mode_supports_zone_person_and_input_boolean(
     freezer.tick(timedelta(minutes=10))
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
+    hass.states.async_set(entity_id, initial_state)
+    await hass.async_block_till_done()
+    freezer.tick(timedelta(minutes=10))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
     assert airflow_calls == []
 
-    # Entering away state sets away_airflow after away_delay.
+    # Entering away state from a known home state sets away_airflow after away_delay.
     hass.states.async_set(entity_id, away_state)
     await hass.async_block_till_done()
     assert airflow_calls == []
@@ -724,3 +729,444 @@ async def test_maintenance_notifications_can_disable_persistent_notification(
     assert pn_calls == []
     assert len(custom_notify_calls) == 1
     assert "Bathroom" in custom_notify_calls[0].data["msg"]
+
+
+@pytest.mark.parametrize(
+    ("entity_id", "startup_state"),
+    [
+        ("zone.home", "2"),
+        ("zone.home", "0"),
+        ("person.andreas", "home"),
+        ("person.andreas", "not_home"),
+        ("input_boolean.vacation_mode", STATE_OFF),
+        ("input_boolean.vacation_mode", STATE_ON),
+    ],
+)
+async def test_away_mode_does_not_overwrite_units_after_ha_startup(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    tmp_path: Path,
+    entity_id: str,
+    startup_state: str,
+) -> None:
+    """Initial entity population during HA startup must never trigger away or home writes."""
+    airflow_calls = _record_service(hass, DOMAIN, "set_airflow")
+
+    # Automation loads before presence entity populates (mirrors real HA startup).
+    await _setup_blueprint_automation(
+        hass,
+        tmp_path,
+        "away_mode.yaml",
+        {
+            "presence_entity": entity_id,
+            "target_units": {"entity_id": "fan.meltem_living_supply_air"},
+            "away_delay": {"minutes": 15},
+            "return_delay": {"minutes": 1},
+            "away_airflow": 15,
+            "home_airflow": 30,
+        },
+    )
+
+    hass.states.async_set(entity_id, startup_state)
+    await hass.async_block_till_done()
+    freezer.tick(timedelta(minutes=20))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert airflow_calls == []
+
+
+async def test_window_open_pause_survives_restart_and_ignores_unavailable(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    tmp_path: Path,
+) -> None:
+    """Window pause restores after restart and ignores unavailable or startup-closed transitions."""
+    airflow_calls = _record_service(hass, DOMAIN, "set_airflow")
+
+    # 1. Startup with window closed (None -> off) and off -> unavailable -> off send zero writes.
+    await _setup_blueprint_automation(
+        hass,
+        tmp_path,
+        "window_open_pause.yaml",
+        {
+            "window_sensors": ["binary_sensor.bedroom_window"],
+            "target_units": {"entity_id": "fan.meltem_bedroom_supply_air"},
+            "open_delay": {"seconds": 30},
+            "close_delay": {"seconds": 20},
+            "open_airflow": 0,
+            "restore_airflow": 35,
+        },
+    )
+    hass.states.async_set("binary_sensor.bedroom_window", STATE_OFF)
+    await hass.async_block_till_done()
+    freezer.tick(timedelta(seconds=30))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    hass.states.async_set("binary_sensor.bedroom_window", STATE_UNAVAILABLE)
+    await hass.async_block_till_done()
+    hass.states.async_set("binary_sensor.bedroom_window", STATE_OFF)
+    await hass.async_block_till_done()
+    freezer.tick(timedelta(seconds=30))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert airflow_calls == []
+
+    # 2. Opening pauses ventilation; dropping to unavailable while open must NOT restore.
+    hass.states.async_set("binary_sensor.bedroom_window", STATE_ON)
+    await hass.async_block_till_done()
+    freezer.tick(timedelta(seconds=31))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert len(airflow_calls) == 1
+    assert airflow_calls[0].data["supply_airflow"] == 0
+
+    hass.states.async_set("binary_sensor.bedroom_window", STATE_UNAVAILABLE)
+    await hass.async_block_till_done()
+    freezer.tick(timedelta(minutes=5))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert len(airflow_calls) == 1
+
+    # 3. Sensor recovers open, then closes -> restores cleanly.
+    hass.states.async_set("binary_sensor.bedroom_window", STATE_ON)
+    await hass.async_block_till_done()
+    freezer.tick(timedelta(seconds=35))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    hass.states.async_set("binary_sensor.bedroom_window", STATE_OFF)
+    await hass.async_block_till_done()
+    freezer.tick(timedelta(seconds=21))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert airflow_calls[-1].data["supply_airflow"] == 35
+
+
+async def test_window_open_pause_restores_when_window_was_already_open_across_restart(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    tmp_path: Path,
+) -> None:
+    """Closing a window that was already open across an HA restart restores ventilation."""
+    airflow_calls = _record_service(hass, DOMAIN, "set_airflow")
+    hass.states.async_set("binary_sensor.study_window", STATE_ON)
+    # Time advances before the automation finishes loading during HA startup.
+    freezer.tick(timedelta(seconds=2))
+
+    await _setup_blueprint_automation(
+        hass,
+        tmp_path,
+        "window_open_pause.yaml",
+        {
+            "window_sensors": ["binary_sensor.study_window"],
+            "target_units": {"entity_id": "fan.meltem_study_supply_air"},
+            "open_delay": {"seconds": 30},
+            "close_delay": {"seconds": 15},
+            "open_airflow": 0,
+            "restore_airflow": 30,
+        },
+    )
+
+    # Window closes even shortly after HA startup (< open_delay) -> ventilation still restores.
+    freezer.tick(timedelta(seconds=10))
+    hass.states.async_set("binary_sensor.study_window", STATE_OFF)
+    await hass.async_block_till_done()
+    freezer.tick(timedelta(seconds=16))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert len(airflow_calls) == 1
+    assert airflow_calls[0].data == {
+        "entity_id": ["fan.meltem_study_supply_air"],
+        "supply_airflow": 30,
+        "extract_airflow": 30,
+    }
+
+
+async def test_window_open_pause_restores_after_staggered_two_window_overlap(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    tmp_path: Path,
+) -> None:
+    """Restores even when the second overlapping window closes in less than open_delay."""
+    airflow_calls = _record_service(hass, DOMAIN, "set_airflow")
+    hass.states.async_set("binary_sensor.bedroom_window_left", STATE_OFF)
+    hass.states.async_set("binary_sensor.bedroom_window_right", STATE_OFF)
+
+    await _setup_blueprint_automation(
+        hass,
+        tmp_path,
+        "window_open_pause.yaml",
+        {
+            "window_sensors": [
+                "binary_sensor.bedroom_window_left",
+                "binary_sensor.bedroom_window_right",
+            ],
+            "target_units": {"entity_id": "fan.meltem_bedroom_supply_air"},
+            "open_delay": {"seconds": 30},
+            "close_delay": {"seconds": 10},
+            "open_airflow": 0,
+            "restore_airflow": 35,
+        },
+    )
+
+    # First window opens past open_delay -> pauses ventilation.
+    hass.states.async_set("binary_sensor.bedroom_window_left", STATE_ON)
+    await hass.async_block_till_done()
+    freezer.tick(timedelta(seconds=31))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert len(airflow_calls) == 1
+    assert airflow_calls[0].data["supply_airflow"] == 0
+
+    # Second window opens briefly while first closes, then second closes after only 10 s (< 30 s).
+    freezer.tick(timedelta(seconds=5))
+    hass.states.async_set("binary_sensor.bedroom_window_right", STATE_ON)
+    await hass.async_block_till_done()
+    freezer.tick(timedelta(seconds=5))
+    hass.states.async_set("binary_sensor.bedroom_window_left", STATE_OFF)
+    await hass.async_block_till_done()
+    freezer.tick(timedelta(seconds=5))
+    hass.states.async_set("binary_sensor.bedroom_window_right", STATE_OFF)
+    await hass.async_block_till_done()
+    freezer.tick(timedelta(seconds=11))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert len(airflow_calls) == 2
+    assert airflow_calls[1].data["supply_airflow"] == 35
+
+
+async def test_bathroom_humidity_boost_survives_restart_and_handles_unavailable(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    tmp_path: Path,
+) -> None:
+    """Humidity boost ignores startup/unavailable idle transitions and recovers after restart."""
+    airflow_calls = _record_service(hass, DOMAIN, "set_airflow")
+
+    # 1. Startup at low humidity and unavailable blip while idle must not send writes.
+    await _setup_blueprint_automation(
+        hass,
+        tmp_path,
+        "bathroom_humidity_boost.yaml",
+        {
+            "humidity_sensor": "sensor.bathroom_humidity",
+            "target_units": {"entity_id": "fan.meltem_bathroom_supply_air"},
+            "humidity_high_threshold": 65,
+            "humidity_low_threshold": 55,
+            "above_duration": {"seconds": 30},
+            "below_duration": {"seconds": 60},
+            "max_boost_duration": {"minutes": 10},
+            "boost_airflow": 80,
+            "restore_airflow": 25,
+        },
+    )
+    hass.states.async_set("sensor.bathroom_humidity", "48")
+    await hass.async_block_till_done()
+    freezer.tick(timedelta(minutes=2))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    hass.states.async_set("sensor.bathroom_humidity", STATE_UNAVAILABLE)
+    await hass.async_block_till_done()
+    hass.states.async_set("sensor.bathroom_humidity", "48")
+    await hass.async_block_till_done()
+    freezer.tick(timedelta(minutes=2))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert airflow_calls == []
+
+    # 2. Sensor drops unavailable mid-boost and returns low -> boost ends and restores.
+    hass.states.async_set("sensor.bathroom_humidity", "74")
+    await hass.async_block_till_done()
+    freezer.tick(timedelta(seconds=31))
+    async_fire_time_changed(hass)
+    await _flush_loop()
+    assert len(airflow_calls) == 1
+    assert airflow_calls[0].data["supply_airflow"] == 80
+
+    hass.states.async_set("sensor.bathroom_humidity", STATE_UNAVAILABLE)
+    await _flush_loop()
+    hass.states.async_set("sensor.bathroom_humidity", "50")
+    await _flush_loop()
+    freezer.tick(timedelta(seconds=61))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert len(airflow_calls) == 2
+    assert airflow_calls[1].data["supply_airflow"] == 25
+
+
+async def test_bathroom_humidity_boost_restores_when_humidity_was_high_across_restart(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    tmp_path: Path,
+) -> None:
+    """When humidity drops after an HA restart during boost, ventilation still restores."""
+    airflow_calls = _record_service(hass, DOMAIN, "set_airflow")
+    hass.states.async_set("sensor.bathroom_humidity", "74")
+
+    await _setup_blueprint_automation(
+        hass,
+        tmp_path,
+        "bathroom_humidity_boost.yaml",
+        {
+            "humidity_sensor": "sensor.bathroom_humidity",
+            "target_units": {"entity_id": "fan.meltem_bathroom_supply_air"},
+            "humidity_high_threshold": 65,
+            "humidity_low_threshold": 55,
+            "above_duration": {"seconds": 30},
+            "below_duration": {"seconds": 60},
+            "max_boost_duration": {"minutes": 10},
+            "boost_airflow": 80,
+            "restore_airflow": 25,
+        },
+    )
+
+    hass.states.async_set("sensor.bathroom_humidity", "52")
+    await hass.async_block_till_done()
+    freezer.tick(timedelta(seconds=61))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert len(airflow_calls) == 1
+    assert airflow_calls[0].data["supply_airflow"] == 25
+
+
+async def test_bathroom_humidity_boost_skips_redundant_intensive_turn_off(
+    hass: HomeAssistant,
+    tmp_path: Path,
+) -> None:
+    """When the unit already ended intensive mode internally, skip switch.turn_off."""
+    turn_on_calls = _record_service(hass, "switch", "turn_on")
+    turn_off_calls = _record_service(hass, "switch", "turn_off")
+    hass.states.async_set("sensor.bathroom_humidity", "50")
+    hass.states.async_set("switch.meltem_bathroom_intensive_ventilation", STATE_OFF)
+
+    await _setup_blueprint_automation(
+        hass,
+        tmp_path,
+        "bathroom_humidity_boost.yaml",
+        {
+            "humidity_sensor": "sensor.bathroom_humidity",
+            "target_units": {"entity_id": "fan.meltem_bathroom_supply_air"},
+            "above_duration": {"seconds": 0},
+            "below_duration": {"seconds": 0},
+            "intensive_switch": "switch.meltem_bathroom_intensive_ventilation",
+        },
+    )
+
+    hass.states.async_set("sensor.bathroom_humidity", "70")
+    await _flush_loop()
+    assert len(turn_on_calls) == 1
+
+    # Switch is already off (built-in 15 min timer expired) before humidity drops.
+    hass.states.async_set("switch.meltem_bathroom_intensive_ventilation", STATE_OFF)
+    hass.states.async_set("sensor.bathroom_humidity", "50")
+    await hass.async_block_till_done()
+    assert turn_off_calls == []
+
+
+async def test_maintenance_notifications_ignores_startup_and_unavailable_transitions(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    tmp_path: Path,
+) -> None:
+    """Startup or unavailable->on/off transitions must not fire duplicate maintenance alerts."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Meltem",
+        source="user",
+        version=2,
+        subentries_data=[
+            unit_subentry_data(
+                {
+                    CONF_UNIT_KEY: "unit_1",
+                    "name": "Living Room",
+                    "slave": 2,
+                    "profile": "ii_plain",
+                }
+            )
+        ],
+    )
+    entry.add_to_hass(hass)
+    subentry_id = next(iter(entry.subentries))
+    dev_reg = dr.async_get(hass)
+    device = dev_reg.async_get_or_create(
+        config_entry_id=entry.entry_id,
+        config_subentry_id=subentry_id,
+        identifiers={room_identifier("unit_1")},
+        name="Living Room",
+    )
+    ent_reg = er.async_get(hass)
+    filter_entity = ent_reg.async_get_or_create(
+        BINARY_SENSOR_DOMAIN,
+        DOMAIN,
+        room_entity_unique_id(entry.entry_id, "unit_1", "filter_change_due"),
+        config_entry=entry,
+        config_subentry_id=subentry_id,
+        device_id=device.id,
+        original_device_class=BinarySensorDeviceClass.PROBLEM,
+    )
+    error_entity = ent_reg.async_get_or_create(
+        BINARY_SENSOR_DOMAIN,
+        DOMAIN,
+        room_entity_unique_id(entry.entry_id, "unit_1", "error_status"),
+        config_entry=entry,
+        config_subentry_id=subentry_id,
+        device_id=device.id,
+        original_device_class=BinarySensorDeviceClass.PROBLEM,
+    )
+    connectivity_entity = ent_reg.async_get_or_create(
+        BINARY_SENSOR_DOMAIN,
+        DOMAIN,
+        room_entity_unique_id(entry.entry_id, "unit_1", "connectivity"),
+        config_entry=entry,
+        config_subentry_id=subentry_id,
+        device_id=device.id,
+        original_device_class=BinarySensorDeviceClass.CONNECTIVITY,
+    )
+    filter_check_entity = ent_reg.async_get_or_create(
+        BINARY_SENSOR_DOMAIN,
+        DOMAIN,
+        room_entity_unique_id(entry.entry_id, "unit_1", "filter_check_recommended"),
+        config_entry=entry,
+        config_subentry_id=subentry_id,
+        device_id=device.id,
+    )
+
+    pn_calls = _record_service(hass, PERSISTENT_NOTIFICATION_DOMAIN, "create")
+
+    await _setup_blueprint_automation(
+        hass,
+        tmp_path,
+        "maintenance_and_fault_notifications.yaml",
+        {
+            "filter_due_target": {"device_id": device.id},
+            "problem_sensors": [error_entity.entity_id],
+            "connectivity_sensors": [connectivity_entity.entity_id],
+            "filter_check_sensors": [filter_check_entity.entity_id],
+            "problem_delay": {"minutes": 1},
+            "offline_delay": {"minutes": 1},
+            "enable_persistent_notification": True,
+        },
+    )
+
+    # Initial creation (None -> on/off) and unknown/unavailable -> on/off do not alert.
+    hass.states.async_set(filter_entity.entity_id, STATE_OFF)
+    hass.states.async_set(filter_check_entity.entity_id, STATE_ON)
+    hass.states.async_set(error_entity.entity_id, STATE_ON)
+    hass.states.async_set(connectivity_entity.entity_id, STATE_OFF)
+    await hass.async_block_till_done()
+    freezer.tick(timedelta(minutes=5))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert pn_calls == []
+
+    hass.states.async_set(filter_check_entity.entity_id, STATE_UNAVAILABLE)
+    hass.states.async_set(error_entity.entity_id, STATE_UNKNOWN)
+    hass.states.async_set(connectivity_entity.entity_id, STATE_UNAVAILABLE)
+    await hass.async_block_till_done()
+    hass.states.async_set(filter_check_entity.entity_id, STATE_ON)
+    hass.states.async_set(error_entity.entity_id, STATE_ON)
+    hass.states.async_set(connectivity_entity.entity_id, STATE_OFF)
+    await hass.async_block_till_done()
+    freezer.tick(timedelta(minutes=5))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert pn_calls == []

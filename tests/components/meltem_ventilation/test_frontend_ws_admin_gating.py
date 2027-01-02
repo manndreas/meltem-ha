@@ -925,4 +925,22 @@ class TestWsAdminGatingAndZeroModbus:
             entry_id=None,
         )
         assert conn.errors[-1] == (302, "store_unavailable", "Custom failure detail")
+
+        # start_self_test maps non-self-test exclusive errors to action_failed (not already_running).
+        start_handler, start_schema = handlers[WS_TYPE_START_SELF_TEST]
+        monkeypatch.setattr(
+            coordinator.self_test,
+            "start_background",
+            lambda *_a, **_kw: (_ for _ in ()).throw(
+                HomeAssistantError(
+                    translation_domain=DOMAIN, translation_key="pairing_already_running"
+                )
+            ),
+        )
+        start_handler(
+            hass,
+            conn,
+            start_schema({"id": 303, "type": WS_TYPE_START_SELF_TEST, "language": "en"}),
+        )
+        assert conn.errors[-1][:2] == (303, "action_failed")
         await hass.config_entries.async_unload(entry.entry_id)

@@ -512,7 +512,13 @@ def build_climate_history_meta_response(
             unit_options=unit_options,
         )
 
-    room = resolve_room(hass, coordinator, unit=cleaned_unit, entity_id=cleaned_entity_id)
+    room = resolve_room(
+        hass,
+        coordinator,
+        unit=cleaned_unit,
+        entity_id=cleaned_entity_id,
+        allow_first_fallback=True,
+    )
     if room is None:
         return _empty_climate_history_meta(
             lang=lang,

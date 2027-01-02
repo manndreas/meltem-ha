@@ -23,8 +23,11 @@ from custom_components.meltem_ventilation.ventilation_concept import (
     DIN_INSULATION_LEVELS,
     DIN_INTENSIVE_FACTOR,
     DIN_REDUCED_FACTOR,
+    DIN_STAGE_HEADROOM_FACTOR,
     DIN_STANDARD_AREA_MAX_M2,
     DIN_STANDARD_AREA_MIN_M2,
+    M_WRG_II_MIN_OPERATING_AIRFLOW_M3H,
+    M_WRG_S_MIN_OPERATING_AIRFLOW_M3H,
     MAX_LIVING_AREA_M2,
     MAX_PLANNER_AIRFLOW_M3H,
     MAX_ROOM_VOLUME_M3,
@@ -34,11 +37,15 @@ from custom_components.meltem_ventilation.ventilation_concept import (
     UNDER_VENTILATION_ALERT_HOURS,
     UNDER_VENTILATION_OUTAGE_GRACE_SECONDS,
     DinInsulationLevel,
+    DinStageAirflowPlan,
     UnderVentilationTracker,
     VentilationConceptConfig,
     VentilationLevelReached,
     din_1946_6_base_nominal,
     evaluate_ventilation_concept,
+    min_operating_airflow_for_profile,
+    min_operating_airflow_for_profiles,
+    plan_din_stage_airflow,
     resolve_ventilation_targets,
     validate_planner_levels,
     validate_ventilation_concept_config,
@@ -53,6 +60,9 @@ def test_exported_constants() -> None:
     assert isinstance(DIN_INSULATION_FACTORS, MappingProxyType)
     assert DIN_REDUCED_FACTOR == 0.70
     assert DIN_INTENSIVE_FACTOR == 1.30
+    assert DIN_STAGE_HEADROOM_FACTOR == 1.05
+    assert M_WRG_II_MIN_OPERATING_AIRFLOW_M3H == 10
+    assert M_WRG_S_MIN_OPERATING_AIRFLOW_M3H == 15
     assert DIN_STANDARD_AREA_MIN_M2 == 30.0
     assert DIN_STANDARD_AREA_MAX_M2 == 210.0
     assert MIN_LIVING_AREA_M2 == 10.0
@@ -291,12 +301,14 @@ def test_from_options_ignores_malformed_values_and_invalid_entities() -> None:
         "outside_range",
     ),
     [
-        pytest.param(100.0, "high", 31.8, 74.2, 106.0, 137.8, False, id="100m2-high"),
-        pytest.param(100.0, "low", 42.4, 74.2, 106.0, 137.8, False, id="100m2-low"),
-        pytest.param(30.0, "high", 13.1, 30.6, 43.7, 56.8, False, id="30m2-min-standard"),
-        pytest.param(210.0, "high", 49.3, 115.0, 164.3, 213.6, False, id="210m2-max-standard"),
-        pytest.param(25.0, "high", 11.5, 26.9, 38.5, 50.1, True, id="25m2-below-standard"),
-        pytest.param(250.0, "high", 53.0, 123.7, 176.7, 229.7, True, id="250m2-above-standard"),
+        pytest.param(100.0, "high", 32.0, 74.0, 106.0, 138.0, False, id="100m2-high"),
+        pytest.param(100.0, "low", 42.0, 74.0, 106.0, 138.0, False, id="100m2-low"),
+        pytest.param(120.0, "high", 36.0, 84.0, 120.0, 156.0, False, id="120m2-high"),
+        pytest.param(50.0, "high", 19.0, 44.0, 64.0, 83.0, False, id="50m2-half-up"),
+        pytest.param(30.0, "high", 13.0, 31.0, 44.0, 57.0, False, id="30m2-min-standard"),
+        pytest.param(210.0, "high", 49.0, 115.0, 164.0, 214.0, False, id="210m2-max-standard"),
+        pytest.param(25.0, "high", 12.0, 27.0, 39.0, 50.0, True, id="25m2-below-standard"),
+        pytest.param(250.0, "high", 53.0, 124.0, 177.0, 230.0, True, id="250m2-above-standard"),
     ],
 )
 def test_resolve_ventilation_targets_din_formula(
@@ -365,9 +377,9 @@ def test_resolve_ventilation_targets_unconfigured_planner_and_mixed() -> None:
     )
     assert mixed is not None
     assert mixed.moisture_protection_m3h == 35.0
-    assert mixed.reduced_m3h == 74.2
+    assert mixed.reduced_m3h == 74.0
     assert mixed.nominal_m3h == 120.0
-    assert mixed.intensive_m3h == 137.8
+    assert mixed.intensive_m3h == 138.0
     assert mixed.source == "mixed"
     assert mixed.area_outside_standard_range is False
 
@@ -381,7 +393,7 @@ def test_resolve_ventilation_targets_unconfigured_planner_and_mixed() -> None:
     assert mixed_other_pair is not None
     assert mixed_other_pair.moisture_protection_m3h == 53.0
     assert mixed_other_pair.reduced_m3h == 130.0
-    assert mixed_other_pair.nominal_m3h == 176.7
+    assert mixed_other_pair.nominal_m3h == 177.0
     assert mixed_other_pair.intensive_m3h == 240.0
     assert mixed_other_pair.source == "mixed"
     assert mixed_other_pair.area_outside_standard_range is True
@@ -555,7 +567,7 @@ def test_evaluate_ventilation_concept_levels_and_coverage(
     covers_fl: bool,
     covers_nl: bool,
 ) -> None:
-    # 100 m² high: FL=31.8, RL=74.2, NL=106.0, IL=137.8
+    # 100 m² high: FL=32, RL=74, NL=106, IL=138
     config = VentilationConceptConfig(living_area_m2=100.0)
     result = evaluate_ventilation_concept(
         config,
@@ -568,11 +580,129 @@ def test_evaluate_ventilation_concept_levels_and_coverage(
     assert result.level_reached == expected_level
     assert result.covers_moisture_protection is covers_fl
     assert result.covers_nominal is covers_nl
-    assert result.moisture_protection_coverage_pct == round(expected_current / 31.8 * 100.0, 1)
+    assert result.moisture_protection_coverage_pct == round(expected_current / 32.0 * 100.0, 1)
     assert result.nominal_coverage_pct == round(expected_current / 106.0 * 100.0, 1)
     if expected_current == 0:
         assert math.copysign(1.0, result.moisture_protection_coverage_pct) == 1.0
         assert math.copysign(1.0, result.nominal_coverage_pct) == 1.0
+
+
+def test_integer_targets_eliminate_rounding_contradictions_across_standard_range() -> None:
+    """Matching any rounded whole-m³/h target attains that stage at exactly 100% coverage."""
+
+    # Concrete 120 m² example: raw polynomial is 120.2 m³/h -> rounded target 120 m³/h.
+    eval_120 = evaluate_ventilation_concept(
+        VentilationConceptConfig(living_area_m2=120.0, insulation_level="high"),
+        total_supply_air_flow=120,
+        total_extract_air_flow=120,
+        totals_complete=True,
+    )
+    assert eval_120 is not None
+    assert eval_120.targets.nominal_m3h == 120.0
+    assert eval_120.level_reached == "nominal"
+    assert eval_120.covers_nominal is True
+    assert eval_120.nominal_coverage_pct == 100.0
+
+    stage_order: tuple[tuple[VentilationLevelReached, str], ...] = (
+        ("moisture_protection", "moisture_protection_m3h"),
+        ("reduced", "reduced_m3h"),
+        ("nominal", "nominal_m3h"),
+        ("intensive", "intensive_m3h"),
+    )
+    for area in range(int(DIN_STANDARD_AREA_MIN_M2), int(DIN_STANDARD_AREA_MAX_M2) + 1):
+        for insulation in DIN_INSULATION_LEVELS:
+            cfg = VentilationConceptConfig(living_area_m2=float(area), insulation_level=insulation)
+            targets = resolve_ventilation_targets(cfg)
+            assert targets is not None
+            for expected_level, attr in stage_order:
+                raw_target = getattr(targets, attr)
+                assert isinstance(raw_target, float)
+                assert raw_target.is_integer()
+                exact_flow = int(raw_target)
+                at_target = evaluate_ventilation_concept(
+                    cfg,
+                    total_supply_air_flow=exact_flow,
+                    total_extract_air_flow=exact_flow,
+                    totals_complete=True,
+                )
+                assert at_target is not None
+                assert at_target.level_reached == expected_level
+                if expected_level == "nominal":
+                    assert at_target.covers_nominal is True
+                    assert at_target.nominal_coverage_pct == 100.0
+                if expected_level == "moisture_protection":
+                    assert at_target.covers_moisture_protection is True
+                    assert at_target.moisture_protection_coverage_pct == 100.0
+
+                just_below = evaluate_ventilation_concept(
+                    cfg,
+                    total_supply_air_flow=exact_flow - 1,
+                    total_extract_air_flow=exact_flow - 1,
+                    totals_complete=True,
+                )
+                assert just_below is not None
+                assert just_below.level_reached != expected_level
+
+
+def test_plan_din_stage_airflow_respects_series_minimums_and_caps() -> None:
+    """Planning a DIN stage honors the 15 m³/h M-WRG-S floor and 10 m³/h M-WRG-II floor."""
+
+    assert min_operating_airflow_for_profile("s_plain") == 15
+    assert min_operating_airflow_for_profile("s_fc") == 15
+    assert min_operating_airflow_for_profile("ii_plain") == 10
+    assert min_operating_airflow_for_profile("ii_fc_voc") == 10
+    assert min_operating_airflow_for_profiles(()) == 10
+    assert min_operating_airflow_for_profiles(["ii_plain", "ii_f"]) == 10
+    assert min_operating_airflow_for_profiles(["ii_plain", "s_plain"]) == 15
+
+    # 60 m² FL (22 m³/h) across 4 M-WRG-S units floors at 15 m³/h per unit (not 10 m³/h).
+    s_plan = plan_din_stage_airflow(22.0, ["s_plain", "s_f", "s_fc", "s_plain"])
+    assert s_plan == DinStageAirflowPlan(
+        per_unit_m3h=15,
+        total_m3h=60,
+        target_unit_count=4,
+        configured_unit_count=4,
+        min_operating_airflow_m3h=15,
+        max_operating_airflow_m3h=97,
+        partial=False,
+        reaches_target=True,
+        capped=False,
+    )
+
+    # Same target across 4 M-WRG-II units floors at 10 m³/h per unit.
+    ii_plan = plan_din_stage_airflow(22.0, ["ii_plain", "ii_f", "ii_fc", "ii_fc_voc"])
+    assert ii_plan == DinStageAirflowPlan(
+        per_unit_m3h=10,
+        total_m3h=40,
+        target_unit_count=4,
+        configured_unit_count=4,
+        min_operating_airflow_m3h=10,
+        max_operating_airflow_m3h=100,
+        partial=False,
+        reaches_target=True,
+        capped=False,
+    )
+
+    # Mixed M-WRG-S + M-WRG-II respects both the 15 m³/h minimum and 97 m³/h maximum.
+    mixed_high = plan_din_stage_airflow(250.0, ["ii_fc", "s_f"], configured_unit_count=3)
+    assert mixed_high == DinStageAirflowPlan(
+        per_unit_m3h=97,
+        total_m3h=194,
+        target_unit_count=2,
+        configured_unit_count=3,
+        min_operating_airflow_m3h=15,
+        max_operating_airflow_m3h=97,
+        partial=True,
+        reaches_target=False,
+        capped=True,
+    )
+
+    # Invalid inputs return None safely.
+    assert plan_din_stage_airflow(100.0, []) is None
+    assert plan_din_stage_airflow(0.0, ["ii_plain"]) is None
+    assert plan_din_stage_airflow(-10.0, ["ii_plain"]) is None
+    assert plan_din_stage_airflow(math.nan, ["ii_plain"]) is None
+    assert plan_din_stage_airflow(100.0, ["ii_plain"], headroom_factor=0.9) is None
 
 
 def test_evaluate_ventilation_concept_partial_planner_targets() -> None:

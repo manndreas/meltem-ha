@@ -13,6 +13,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
 
+from tools._gh_actions import emit_github_outputs as _emit_github_outputs
+from tools._gh_actions import resolve_env_path
+
 REPO_ROOT: Final = Path(__file__).resolve().parent.parent
 DEFAULT_PYPROJECT_PATH: Final = REPO_ROOT / "pyproject.toml"
 DEFAULT_LOCKFILE_PATH: Final = REPO_ROOT / "package-lock.json"
@@ -58,28 +61,12 @@ class GateEvaluation:
 
 
 def _resolve_github_output(explicit: str | None) -> Path | None:
-    raw = os.environ.get("GITHUB_OUTPUT", "") if explicit is None else explicit
-    cleaned = raw.strip()
-    return Path(cleaned) if cleaned else None
+    return resolve_env_path(explicit)
 
 
 def emit_github_outputs(entries: Mapping[str, str], github_output: Path | None) -> None:
     """Write ``key=value`` lines to ``GITHUB_OUTPUT`` when configured and echo to stdout."""
-    lines: list[str] = []
-    for key, value in entries.items():
-        if "\n" in key or "\r" in key or "\n" in value or "\r" in value:
-            raise CIHelperError(f"Invalid newline in GitHub output entry {key!r}.")
-        lines.append(f"{key}={value}")
-
-    if github_output is not None:
-        try:
-            with github_output.open("a", encoding="utf-8") as handle:
-                handle.write("\n".join(lines) + "\n")
-        except OSError as exc:
-            raise CIHelperError(f"Failed to write GITHUB_OUTPUT ({github_output}): {exc}") from exc
-
-    for line in lines:
-        print(line)
+    _emit_github_outputs(entries, github_output, error_type=CIHelperError)
 
 
 def resolve_ruff_spec(pyproject_path: Path = DEFAULT_PYPROJECT_PATH) -> str:

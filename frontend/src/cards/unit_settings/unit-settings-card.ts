@@ -8,20 +8,25 @@
  *   1. Keypad & Intensive, 2. App Programs (Interval / Temperature / Night),
  *   3. Cross-ventilation Defaults, 4. Standby & Acoustics,
  *   5. Humidity / CO₂ Curves & 2-Sensor VOC, 6. External 230 V Input.
- * - `<mv-airflow-slider>` draft binding (`@airflow-preview` / `@airflow-commit`
- *   / `@airflow-cancel`) with fine `−`/`+` nudges for every airflow control.
- * - Unified Batched Save / Discard bar validating only dirty fields and
- *   submitting one ordered `meltem_ventilation/set_unit_settings` WS call.
- * - Admin Refresh (`sync_device_settings`) and sequential per-target Copy
- *   (`copy_device_settings`) with live progress and Cancel.
- * - Optional `sync_selected_unit` listener for `DEVICE_CONFIG_SELECT_UNIT_EVENT`
- *   with cancelable dirty-draft protection (`ev.preventDefault()`).
+ * - Delegated state controllers: `UnitSettingsDraftController` (blur-gated
+ *   validation + draft snapshots), `OptimisticWriteTrackerController` (20 s
+ *   optimistic overlays + flicker-free 4 s confirmation badges), and shared
+ *   `BulkCopyController` (sequential per-target copy with typed result inspection).
+ * - Public `DirtyGuard` hooks (`hasUnsavedChanges`, `getDirtySections`,
+ *   `discardUnsavedChanges`) plus `mv-embedded-dirty-change` events for the
+ *   Settings Workspace.
  */
 
 import { html, nothing, type PropertyValues, type TemplateResult } from "lit";
 
 import "../../components/airflow_slider.ts";
 import "../../components/tooltip.ts";
+import {
+  BulkCopyController,
+  formatBulkCopyError,
+  inspectCopyDeviceSettingsResponse,
+  resolveBulkCopyToast,
+} from "../../controllers/bulk_copy.ts";
 import { CardWidthController } from "../../controllers/card_width.ts";
 import { DeviceConfigUnitSyncController } from "../../controllers/device_config_unit_sync.ts";
 import { EscapeController } from "../../controllers/escape.ts";
@@ -39,8 +44,8 @@ import {
   isGermanLang,
   ownGet,
   ownSet,
+  resolveTemperatureUnit,
 } from "../../shared/format.ts";
-import { unrefTimer } from "../../shared/timer.ts";
 import { WS_COMMANDS } from "../../shared/ws_commands.ts";
 import { MV_SWITCH_STYLES } from "../../styles/card_patterns.ts";
 import {
@@ -86,13 +91,13 @@ import {
   tCard,
 } from "../shared.ts";
 import { renderUnitSettingsCopyPanel } from "./unit-settings-copy.ts";
+import { UnitSettingsDraftController } from "./unit-settings-draft.ts";
 import {
   allSettingFields,
   allSwitchFields,
   availableCopyGroupOptions,
-  buildOrderedSettingWrites,
   buildSettingsBatchPayload,
-  computeDirtyKeys,
+  collectSettingWrites,
   type DeviceSettingGroupName,
   effectiveSettingValue,
   effectiveSwitchValue,
@@ -105,19 +110,14 @@ import {
   isSettingFieldWritable,
   isSwitchFieldWritable,
   NIGHT_PROGRAM_KEYS,
-  normalizeSettingInput,
-  parseLocalizedNumber,
   parseUnitSettingsSection,
   type SettingDraftValue,
   type SettingValidationIssue,
-  stepSettingValue,
   TEMPERATURE_MAX_KEY,
   TEMPERATURE_MIN_KEY,
   TEMPERATURE_PROGRAM_KEYS,
   type UnitSettingsCardConfig,
   type UnitSettingsSectionId,
-  VOC_NUMBER_KEYS,
-  validateSettingDrafts,
   visibleSectionIds,
 } from "./unit-settings-logic.ts";
 import {
@@ -127,17 +127,9 @@ import {
   type UnitSettingsSectionsView,
 } from "./unit-settings-sections.ts";
 import { UNIT_SETTINGS_STYLES } from "./unit-settings-styles.ts";
-
-const _APPLIED_EXPIRY_MS = 20_000;
-const _CONFIRMED_DISPLAY_MS = 4_000;
+import { OptimisticWriteTrackerController } from "./unit-settings-write-tracker.ts";
 
 let _cardInstanceCounter = 0;
-
-interface AppliedSettingEntry {
-  value: SettingDraftValue;
-  preValue: SettingDraftValue | null;
-  at: number;
-}
 
 const _FIELD_LABEL_MAP: Readonly<Record<string, UnitSettingsCardI18nKey>> = {
   humidity_starting_point: "field_starting_point",
@@ -206,11 +198,6 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
   ];
 
   static override properties = {
-    _drafts: { state: true },
-    _editingRaw: { state: true },
-    _invalidRawKeys: { state: true },
-    _appliedState: { state: true },
-    _visibleConfirmedKeys: { state: true },
     _expandedSections: { state: true },
     _saving: { state: true },
     _refreshing: { state: true },
@@ -218,14 +205,14 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
     _copyOpen: { state: true },
     _copyTargets: { state: true },
     _copyGroupIds: { state: true },
-    _copying: { state: true },
-    _copyDone: { state: true },
-    _copyTotal: { state: true },
     _actionError: { state: true },
     _cardWidth: { state: true },
   };
 
   private readonly _uid = `us${++_cardInstanceCounter}`;
+  private readonly _draft = new UnitSettingsDraftController(this);
+  private readonly _writeTracker = new OptimisticWriteTrackerController(this);
+  private readonly _bulkCopy = new BulkCopyController(this);
   private readonly _escape: EscapeController;
   private readonly _outsidePointer: OutsidePointerController;
   private readonly _popoutPosition: PopoutPositionController;
@@ -233,22 +220,10 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
   private _sectionsUserToggled = false;
   private _lastDefaultExpandCurves: boolean | undefined;
   private _lastUnitKey: string | null = null;
-  private _appliedExpiryTimer: ReturnType<typeof setTimeout> | null = null;
-  private readonly _confirmedSignatures = new Map<string, string>();
-  private readonly _confirmedEpoch = new Map<string, number>();
-  private readonly _confirmedTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  private _lastNotifiedDirtySig = "";
   private _saveGen = 0;
   private _refreshGen = 0;
-  private _copyGen = 0;
-  private _copyCancelled = false;
-  private readonly _editingPreDraft = new Map<string, SettingDraftValue | undefined>();
-  private readonly _sliderPreDrag = new Map<string, SettingDraftValue | undefined>();
 
-  declare private _drafts: Record<string, SettingDraftValue>;
-  declare private _editingRaw: Record<string, string>;
-  declare private _invalidRawKeys: ReadonlySet<string>;
-  declare private _appliedState: Record<string, AppliedSettingEntry>;
-  declare private _visibleConfirmedKeys: ReadonlySet<string>;
   declare private _expandedSections: ReadonlySet<UnitSettingsSectionId>;
   declare private _saving: boolean;
   declare private _refreshing: boolean;
@@ -256,9 +231,6 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
   declare private _copyOpen: boolean;
   declare private _copyTargets: ReadonlySet<string>;
   declare private _copyGroupIds: ReadonlySet<string>;
-  declare private _copying: boolean;
-  declare private _copyDone: number;
-  declare private _copyTotal: number;
   declare private _actionError: string | null;
   declare private _cardWidth: number;
 
@@ -268,11 +240,6 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
       fallbackType: WS_COMMANDS.unitSettings,
       initialConfig: {},
     });
-    this._drafts = {};
-    this._editingRaw = {};
-    this._invalidRawKeys = new Set();
-    this._appliedState = {};
-    this._visibleConfirmedKeys = new Set();
     this._expandedSections = new Set();
     this._saving = false;
     this._refreshing = false;
@@ -280,9 +247,6 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
     this._copyOpen = false;
     this._copyTargets = new Set();
     this._copyGroupIds = new Set();
-    this._copying = false;
-    this._copyDone = 0;
-    this._copyTotal = 0;
     this._actionError = null;
     this._cardWidth = 0;
     new CardWidthController(this, (width) => {
@@ -301,7 +265,7 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
       getDataEntryId: () => this._widget.data?.entry_id,
       getDataUnitKey: () => this._widget.data?.unit_key,
       getDataUnitName: () => this._widget.data?.name,
-      isBlocked: () => this._hasUnsavedDrafts() || this._copying || this._saving,
+      isBlocked: () => this.hasUnsavedChanges(),
       onUnitChanged: () => {
         this._cancelTransientState(true);
         this._widget.resetForConfig(true);
@@ -309,20 +273,42 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
     });
   }
 
-  private _hasIncompleteRawEdit(): boolean {
-    for (const raw of Object.values(this._editingRaw)) {
-      const trimmed = raw.trim();
-      if (trimmed === "." || trimmed === ",") return true;
-    }
-    return false;
+  /** Return true when local unsaved edits, an active save, or a bulk copy is in flight. */
+  public hasUnsavedChanges(): boolean {
+    return (
+      this._draft.hasUnsavedChanges(this._widget.data, this._writeTracker.appliedValues()) ||
+      this._bulkCopy.running ||
+      this._saving
+    );
   }
 
-  private _hasUnsavedDrafts(): boolean {
-    if (this._invalidRawKeys.size > 0 || this._hasIncompleteRawEdit()) return true;
+  /** Return section IDs currently holding unsaved edits. */
+  public getDirtySections(): readonly UnitSettingsSectionId[] {
     const data = this._widget.data;
-    return data?.found
-      ? computeDirtyKeys(data, this._drafts, this._appliedValues()).length > 0
-      : false;
+    if (!data?.found) return [];
+    return this._draft.dirtySections(data, this._writeTracker.appliedValues());
+  }
+
+  /** Discard all local unsaved edits (invoked by Settings Workspace DirtyGuard). */
+  public discardUnsavedChanges(): void {
+    this._draft.discardAll();
+    this._actionError = null;
+    this._notifyDirtyStateIfChanged();
+  }
+
+  private _notifyDirtyStateIfChanged(): void {
+    const dirty = this.hasUnsavedChanges();
+    const dirtySections = this.getDirtySections();
+    const sig = `${dirty ? "1" : "0"}:${dirtySections.join(",")}`;
+    if (sig === this._lastNotifiedDirtySig) return;
+    this._lastNotifiedDirtySig = sig;
+    this.dispatchEvent(
+      new CustomEvent("mv-embedded-dirty-change", {
+        detail: { dirty, dirtySections, unitKey: this._widget.data?.unit_key ?? null },
+        bubbles: true,
+        composed: true,
+      }),
+    );
   }
 
   protected override _onPayload(payload: UnitSettingsPayload): void {
@@ -340,24 +326,15 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
     if (!payload.can_manage) {
       // Abort any in-flight sequential copy or stale admin error banner on live
       // permission revocation so no further admin WS mutations are dispatched.
-      this._copyGen += 1;
-      this._copyCancelled = true;
-      this._copying = false;
-      this._copyDone = 0;
-      this._copyTotal = 0;
-      this._drafts = {};
-      this._editingRaw = {};
-      this._invalidRawKeys = new Set();
-      this._editingPreDraft.clear();
-      this._sliderPreDrag.clear();
+      this._bulkCopy.reset();
+      this._draft.discardAll();
       this._copyOpen = false;
       this._actionError = null;
     }
-    this._pruneAppliedFromPayload(payload);
-    this._syncConfirmedVisibility(payload);
+    this._writeTracker.syncFromPayload(payload);
 
     // Auto-close copy panel when no copy targets remain (unless a copy run is in progress).
-    if (payload.copy_targets.length === 0 && !this._copying && this._copyOpen) {
+    if (payload.copy_targets.length === 0 && !this._bulkCopy.running && this._copyOpen) {
       this._copyOpen = false;
     }
 
@@ -379,174 +356,6 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
     return data.available && data.gateway_connected !== false;
   }
 
-  private _pruneAppliedFromPayload(payload: UnitSettingsPayload): void {
-    const appliedEntries = Object.entries(this._appliedState);
-    if (appliedEntries.length === 0) return;
-
-    const now = Date.now();
-    const toDelete: string[] = [];
-    for (const [key, entry] of appliedEntries) {
-      const numField = findField(payload, key);
-      const swField = numField ? undefined : findSwitchField(payload, key);
-      const field = numField ?? swField;
-      if (
-        !this._isEffectiveAvailable(payload) ||
-        !field?.enabled ||
-        field.value === entry.value ||
-        field.value !== entry.preValue ||
-        isTerminalWriteIssue(field.write_status) ||
-        now - entry.at >= _APPLIED_EXPIRY_MS
-      ) {
-        toDelete.push(key);
-      }
-    }
-    if (toDelete.length > 0) {
-      this._deleteAppliedKeys(toDelete);
-    }
-    this._syncAppliedExpiryTimer();
-  }
-
-  private _appliedValues(): Record<string, SettingDraftValue> {
-    const out: Record<string, SettingDraftValue> = {};
-    for (const [key, entry] of Object.entries(this._appliedState)) {
-      ownSet(out, key, entry.value);
-    }
-    return out;
-  }
-
-  private _setApplied(
-    key: string,
-    value: SettingDraftValue,
-    preValue: SettingDraftValue | null,
-    at: number,
-  ): void {
-    const next = { ...this._appliedState };
-    ownSet(next, key, { value, preValue, at });
-    this._appliedState = next;
-  }
-
-  private _deleteAppliedKeys(keys: Iterable<string>): void {
-    const next = { ...this._appliedState };
-    let changed = false;
-    for (const key of keys) {
-      if (Object.hasOwn(next, key)) {
-        delete next[key];
-        changed = true;
-      }
-    }
-    if (changed) {
-      this._appliedState = next;
-    }
-  }
-
-  private _clearAppliedExpiryTimer(): void {
-    if (this._appliedExpiryTimer !== null) {
-      clearTimeout(this._appliedExpiryTimer);
-      this._appliedExpiryTimer = null;
-    }
-  }
-
-  private _clearConfirmedTimers(): void {
-    for (const timer of this._confirmedTimers.values()) {
-      clearTimeout(timer);
-    }
-    this._confirmedTimers.clear();
-  }
-
-  private _syncConfirmedVisibility(payload: UnitSettingsPayload): void {
-    const activeConfirmed = new Map<string, string>();
-    for (const field of allSettingFields(payload)) {
-      if (field.write_status === "confirmed") {
-        const epoch = this._confirmedEpoch.get(field.key) ?? 0;
-        activeConfirmed.set(
-          field.key,
-          `${epoch}|${String(field.value)}|${field.write_status_detail ?? ""}`,
-        );
-      }
-    }
-    for (const field of allSwitchFields(payload)) {
-      if (field.write_status === "confirmed") {
-        const epoch = this._confirmedEpoch.get(field.key) ?? 0;
-        activeConfirmed.set(
-          field.key,
-          `${epoch}|${String(field.value)}|${field.write_status_detail ?? ""}`,
-        );
-      }
-    }
-
-    let nextVisible: Set<string> | null = null;
-    const ensureNext = (): Set<string> => {
-      if (!nextVisible) nextVisible = new Set(this._visibleConfirmedKeys);
-      return nextVisible;
-    };
-
-    for (const key of [...this._confirmedSignatures.keys()]) {
-      if (!activeConfirmed.has(key)) {
-        this._confirmedSignatures.delete(key);
-        const timer = this._confirmedTimers.get(key);
-        if (timer !== undefined) {
-          clearTimeout(timer);
-          this._confirmedTimers.delete(key);
-        }
-        if (this._visibleConfirmedKeys.has(key)) {
-          ensureNext().delete(key);
-        }
-      }
-    }
-
-    for (const [key, sig] of activeConfirmed) {
-      if (this._confirmedSignatures.get(key) === sig) continue;
-      this._confirmedSignatures.set(key, sig);
-      ensureNext().add(key);
-      const prevTimer = this._confirmedTimers.get(key);
-      if (prevTimer !== undefined) {
-        clearTimeout(prevTimer);
-      }
-      const timer = setTimeout(() => {
-        this._confirmedTimers.delete(key);
-        const updated = new Set(this._visibleConfirmedKeys);
-        updated.delete(key);
-        this._visibleConfirmedKeys = updated;
-      }, _CONFIRMED_DISPLAY_MS);
-      unrefTimer(timer);
-      this._confirmedTimers.set(key, timer);
-    }
-
-    if (nextVisible) {
-      this._visibleConfirmedKeys = nextVisible;
-    }
-  }
-
-  private _syncAppliedExpiryTimer(): void {
-    this._clearAppliedExpiryTimer();
-    const entries = Object.values(this._appliedState);
-    if (entries.length === 0 || !this.isConnected) return;
-    const now = Date.now();
-    let minRemaining = _APPLIED_EXPIRY_MS;
-    for (const entry of entries) {
-      const elapsed = now - entry.at;
-      minRemaining = Math.min(minRemaining, Math.max(0, _APPLIED_EXPIRY_MS - elapsed));
-    }
-    this._appliedExpiryTimer = setTimeout(() => {
-      this._appliedExpiryTimer = null;
-      this._pruneExpiredApplied();
-    }, minRemaining + 25);
-    unrefTimer(this._appliedExpiryTimer);
-  }
-
-  private _pruneExpiredApplied(): void {
-    const entries = Object.entries(this._appliedState);
-    if (entries.length === 0) return;
-    const now = Date.now();
-    const expired = entries
-      .filter(([, entry]) => now - entry.at >= _APPLIED_EXPIRY_MS)
-      .map(([key]) => key);
-    if (expired.length > 0) {
-      this._deleteAppliedKeys(expired);
-    }
-    this._syncAppliedExpiryTimer();
-  }
-
   private _defaultExpandedSections(expandCurves: boolean): ReadonlySet<UnitSettingsSectionId> {
     return expandCurves ? new Set<UnitSettingsSectionId>(["sensors"]) : new Set();
   }
@@ -554,26 +363,13 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
   private _cancelTransientState(clearDrafts: boolean): void {
     this._saveGen += 1;
     this._refreshGen += 1;
-    this._copyGen += 1;
-    this._copyCancelled = true;
+    this._bulkCopy.reset();
     this._saving = false;
     this._refreshing = false;
     this._startingProgram = null;
-    this._copying = false;
-    this._copyDone = 0;
-    this._copyTotal = 0;
-    this._editingRaw = {};
-    this._invalidRawKeys = new Set();
-    this._editingPreDraft.clear();
-    this._sliderPreDrag.clear();
-    this._clearAppliedExpiryTimer();
-    this._clearConfirmedTimers();
-    this._visibleConfirmedKeys = new Set();
+    this._writeTracker.clearTimers(clearDrafts);
     if (clearDrafts) {
-      this._confirmedSignatures.clear();
-      this._confirmedEpoch.clear();
-      this._drafts = {};
-      this._appliedState = {};
+      this._draft.discardAll();
       this._actionError = null;
       this._copyOpen = false;
       this._copyTargets = new Set();
@@ -583,11 +379,13 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
         Boolean(this._config.default_expand_curves),
       );
       this._lastUnitKey = null;
+    } else {
+      this._draft.clearTransientEditing();
     }
   }
 
   private _syncCopyEscape(): void {
-    const canEsc = this._copyOpen && !this._copying;
+    const canEsc = this._copyOpen && !this._bulkCopy.running;
     if (!canEsc) {
       this._escape.stop();
       return;
@@ -602,7 +400,9 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
     if (!this._copyOpen) return;
     this._copyOpen = false;
     this._syncCopyEscape();
-    if (restoreFocus) {
+    if (this._config.hide_toolbar_actions === true) {
+      this.dispatchEvent(new CustomEvent("mv-copy-close", { bubbles: true, composed: true }));
+    } else if (restoreFocus) {
       const btn = this.shadowRoot?.querySelector<HTMLButtonElement>('button[data-action="copy"]');
       btn?.focus();
     }
@@ -611,7 +411,7 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
   protected override updated(changed: PropertyValues): void {
     super.updated(changed);
     this._outsidePointer.sync(
-      this._copyOpen && !this._copying,
+      this._copyOpen && !this._bulkCopy.running,
       () => this._closeCopyPanel(false),
       (path) => {
         const anchor = this.shadowRoot?.querySelector('.us-copy-anchor[data-menu="copy"]');
@@ -625,11 +425,7 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
       },
     ]);
     this._syncCopyEscape();
-  }
-
-  override connectedCallback(): void {
-    super.connectedCallback();
-    this._pruneExpiredApplied();
+    this._notifyDirtyStateIfChanged();
   }
 
   override disconnectedCallback(): void {
@@ -769,119 +565,6 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
     return buildEntityWatchKey(this._widget.hass?.states, ids);
   }
 
-  private _clearEditingKey(key: string): void {
-    this._editingPreDraft.delete(key);
-    if (this._invalidRawKeys.has(key)) {
-      const nextInvalid = new Set(this._invalidRawKeys);
-      nextInvalid.delete(key);
-      this._invalidRawKeys = nextInvalid;
-    }
-    if (!Object.hasOwn(this._editingRaw, key)) return;
-    const next = { ...this._editingRaw };
-    delete next[key];
-    this._editingRaw = next;
-  }
-
-  private _setInvalidRawKey(key: string, invalid: boolean): void {
-    if (this._invalidRawKeys.has(key) === invalid) return;
-    const next = new Set(this._invalidRawKeys);
-    if (invalid) next.add(key);
-    else next.delete(key);
-    this._invalidRawKeys = next;
-  }
-
-  private _restorePreEditDraft(key: string): void {
-    if (!this._editingPreDraft.has(key)) return;
-    const prev = this._editingPreDraft.get(key);
-    const nextDrafts = { ...this._drafts };
-    if (prev === undefined) {
-      delete nextDrafts[key];
-    } else {
-      ownSet(nextDrafts, key, prev);
-    }
-    this._drafts = nextDrafts;
-  }
-
-  private _setDraftValue(
-    key: string,
-    liveValue: SettingDraftValue | null,
-    nextValue: SettingDraftValue,
-  ): void {
-    this._actionError = null;
-    const nextDrafts = { ...this._drafts };
-    const appliedEntry = ownGet(this._appliedState, key);
-    const baseline = appliedEntry ? appliedEntry.value : liveValue;
-    if (nextValue === baseline) {
-      delete nextDrafts[key];
-    } else {
-      ownSet(nextDrafts, key, nextValue);
-    }
-    this._drafts = nextDrafts;
-  }
-
-  private _onStep(field: SettingFieldPayload, direction: -1 | 1): void {
-    this._clearEditingKey(field.key);
-    const current = effectiveSettingValue(field, this._drafts, this._appliedValues());
-    const next = stepSettingValue(field, current, direction);
-    this._setDraftValue(field.key, field.value, next);
-  }
-
-  private _onQuickChip(field: SettingFieldPayload, value: number): void {
-    this._clearEditingKey(field.key);
-    this._setDraftValue(field.key, field.value, normalizeSettingInput(field, value));
-  }
-
-  private _onSliderPreview(field: SettingFieldPayload, ev: CustomEvent<{ value: number }>): void {
-    if (!this._sliderPreDrag.has(field.key)) {
-      this._sliderPreDrag.set(
-        field.key,
-        Object.hasOwn(this._drafts, field.key) ? ownGet(this._drafts, field.key) : undefined,
-      );
-    }
-    const next = normalizeSettingInput(field, ev.detail.value);
-    this._setDraftValue(field.key, field.value, next);
-  }
-
-  private _onSliderCommit(field: SettingFieldPayload, ev: CustomEvent<{ value: number }>): void {
-    this._sliderPreDrag.delete(field.key);
-    const next = normalizeSettingInput(field, ev.detail.value);
-    this._setDraftValue(field.key, field.value, next);
-  }
-
-  private _onSliderCancel(field: SettingFieldPayload): void {
-    if (!this._sliderPreDrag.has(field.key)) return;
-    const prev = this._sliderPreDrag.get(field.key);
-    this._sliderPreDrag.delete(field.key);
-    const nextDrafts = { ...this._drafts };
-    if (prev === undefined) {
-      delete nextDrafts[field.key];
-    } else {
-      ownSet(nextDrafts, field.key, prev);
-    }
-    this._drafts = nextDrafts;
-  }
-
-  private _onSwitchToggle(field: SwitchSettingFieldPayload): void {
-    const current = effectiveSwitchValue(field, this._drafts, this._appliedValues());
-    const nextValue = !(current ?? false);
-    this._setDraftValue(field.key, field.value, nextValue);
-    if (field.key === "two_sensor_voc_enabled" && !nextValue) {
-      const nextDrafts = { ...this._drafts };
-      let draftsChanged = false;
-      for (const vocKey of VOC_NUMBER_KEYS) {
-        this._clearEditingKey(vocKey);
-        this._sliderPreDrag.delete(vocKey);
-        if (Object.hasOwn(nextDrafts, vocKey)) {
-          delete nextDrafts[vocKey];
-          draftsChanged = true;
-        }
-      }
-      if (draftsChanged) {
-        this._drafts = nextDrafts;
-      }
-    }
-  }
-
   private _formatInputValue(field: SettingFieldPayload, value: number | null): string {
     if (value === null) return "";
     if (isDecimalSettingField(field)) {
@@ -890,47 +573,39 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
     return String(value);
   }
 
+  private _onStep(field: SettingFieldPayload, direction: -1 | 1): void {
+    this._actionError = null;
+    this._draft.step(field, direction, this._writeTracker.appliedValues());
+  }
+
+  private _onQuickChip(field: SettingFieldPayload, value: number): void {
+    this._actionError = null;
+    this._draft.applyQuickChip(field, value, this._writeTracker.appliedValues());
+  }
+
+  private _onSliderPreview(field: SettingFieldPayload, ev: CustomEvent<{ value: number }>): void {
+    this._actionError = null;
+    this._draft.sliderPreview(field, ev.detail.value, this._writeTracker.appliedValues());
+  }
+
+  private _onSliderCommit(field: SettingFieldPayload, ev: CustomEvent<{ value: number }>): void {
+    this._actionError = null;
+    this._draft.sliderCommit(field, ev.detail.value, this._writeTracker.appliedValues());
+  }
+
+  private _onSliderCancel(field: SettingFieldPayload): void {
+    this._draft.sliderCancel(field);
+  }
+
+  private _onSwitchToggle(field: SwitchSettingFieldPayload): void {
+    this._actionError = null;
+    this._draft.toggleSwitch(field, this._writeTracker.appliedValues());
+  }
+
   private _onNumberTyping(field: SettingFieldPayload, ev: Event): void {
     if (this._saving || !(ev.currentTarget instanceof HTMLInputElement)) return;
-    const inputEl = ev.currentTarget;
-    if (!Object.hasOwn(this._editingRaw, field.key)) {
-      this._editingPreDraft.set(
-        field.key,
-        Object.hasOwn(this._drafts, field.key) ? ownGet(this._drafts, field.key) : undefined,
-      );
-    }
-    const raw = inputEl.value;
-    const nextRaw = { ...this._editingRaw };
-    ownSet(nextRaw, field.key, raw);
-    this._editingRaw = nextRaw;
-
-    const trimmed = raw.trim();
-    const isBadInput = Boolean(inputEl.validity?.badInput);
-    if (isBadInput) {
-      this._setInvalidRawKey(field.key, true);
-      return;
-    }
-    if (trimmed === "") {
-      this._setInvalidRawKey(field.key, false);
-      this._restorePreEditDraft(field.key);
-      return;
-    }
-    if (isDecimalSettingField(field) && (trimmed === "." || trimmed === ",")) {
-      this._setInvalidRawKey(field.key, false);
-      this._restorePreEditDraft(field.key);
-      return;
-    }
-    const parsed = parseLocalizedNumber(trimmed);
-    if (parsed === null) {
-      this._setInvalidRawKey(field.key, true);
-      return;
-    }
-    this._setInvalidRawKey(field.key, false);
-    const nextVal =
-      parsed < field.min_value || parsed > field.max_value
-        ? parsed
-        : normalizeSettingInput(field, parsed);
-    this._setDraftValue(field.key, field.value, nextVal);
+    this._actionError = null;
+    this._draft.handleNumberTyping(field, ev.currentTarget, this._writeTracker.appliedValues());
   }
 
   private _onNumberKeyDown(field: SettingFieldPayload, ev: KeyboardEvent): void {
@@ -946,72 +621,49 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
       return;
     }
     if (ev.key === "Enter") {
-      this._commitNumberInput(field, ev.currentTarget);
+      this._draft.commitNumberInput(
+        field,
+        ev.currentTarget,
+        this._writeTracker.appliedValues(),
+        (f, v) => this._formatInputValue(f, v),
+      );
       return;
     }
-    if (ev.key === "Escape" && Object.hasOwn(this._editingRaw, field.key)) {
+    if (
+      ev.key === "Escape" &&
+      this._draft.revertNumberEscape(
+        field,
+        ev.currentTarget,
+        this._writeTracker.appliedValues(),
+        (f, v) => this._formatInputValue(f, v),
+      )
+    ) {
       ev.preventDefault();
       ev.stopPropagation();
-      this._restorePreEditDraft(field.key);
-      this._clearEditingKey(field.key);
-      const current = effectiveSettingValue(field, this._drafts, this._appliedValues());
-      ev.currentTarget.value = this._formatInputValue(field, current);
     }
   }
 
   private _onNumberBlur(field: SettingFieldPayload, ev: Event): void {
-    if (!Object.hasOwn(this._editingRaw, field.key)) return;
-    this._commitNumberInput(field, ev.currentTarget as HTMLInputElement);
+    if (!Object.hasOwn(this._draft.editingRaw, field.key)) return;
+    this._draft.commitNumberInput(
+      field,
+      ev.currentTarget as HTMLInputElement,
+      this._writeTracker.appliedValues(),
+      (f, v) => this._formatInputValue(f, v),
+    );
   }
 
   private _onNumberInput(field: SettingFieldPayload, ev: Event): void {
-    this._commitNumberInput(field, ev.currentTarget as HTMLInputElement);
-  }
-
-  private _commitNumberInput(field: SettingFieldPayload, inputEl: HTMLInputElement): void {
-    const raw = inputEl.value;
-    const isBadInput = Boolean(inputEl.validity?.badInput);
-    const parsed = isBadInput ? null : parseLocalizedNumber(raw);
-    if (parsed === null) {
-      this._restorePreEditDraft(field.key);
-      this._clearEditingKey(field.key);
-      const current = effectiveSettingValue(field, this._drafts, this._appliedValues());
-      inputEl.value = this._formatInputValue(field, current);
-      return;
-    }
-    this._clearEditingKey(field.key);
-    const normalized = normalizeSettingInput(field, parsed);
-    this._setDraftValue(field.key, field.value, normalized);
-    const formatted = this._formatInputValue(field, normalized);
-    if (inputEl.value !== formatted) {
-      inputEl.value = formatted;
-    }
-  }
-
-  private _flushPendingEditingRaw(data: UnitSettingsPayload): void {
-    const entries = Object.entries(this._editingRaw);
-    if (entries.length === 0) return;
-    const hadInvalid = new Set(this._invalidRawKeys);
-    this._editingRaw = {};
-    this._invalidRawKeys = new Set();
-    this._editingPreDraft.clear();
-    for (const [key, raw] of entries) {
-      if (hadInvalid.has(key)) continue;
-      const field = findField(data, key);
-      if (!field?.enabled) continue;
-      const parsed = parseLocalizedNumber(raw);
-      if (parsed !== null) {
-        this._setDraftValue(field.key, field.value, normalizeSettingInput(field, parsed));
-      }
-    }
+    this._draft.commitNumberInput(
+      field,
+      ev.currentTarget as HTMLInputElement,
+      this._writeTracker.appliedValues(),
+      (f, v) => this._formatInputValue(f, v),
+    );
   }
 
   private _discardChanges(): void {
-    this._drafts = {};
-    this._editingRaw = {};
-    this._invalidRawKeys = new Set();
-    this._editingPreDraft.clear();
-    this._sliderPreDrag.clear();
+    this._draft.discardAll();
     this._actionError = null;
     focusShadowElement(this, ['.us-disclosure-btn[aria-expanded="true"]', ".us-disclosure-btn"]);
   }
@@ -1072,7 +724,7 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
     const lang = this._lang();
     const numVal = (key: string): number | null => {
       const f = findField(data, key);
-      return f ? effectiveSettingValue(f, this._drafts, applied) : null;
+      return f ? effectiveSettingValue(f, this._draft.drafts, applied) : null;
     };
     const fmtInt = (v: number | null): string => (v === null ? "—" : formatInteger(v, lang));
 
@@ -1086,7 +738,7 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
           duration: fmtInt(numVal("intensive_duration")),
         });
         const keypadSw = findSwitchField(data, "keypad_enabled");
-        if (keypadSw && effectiveSwitchValue(keypadSw, this._drafts, applied) === false) {
+        if (keypadSw && effectiveSwitchValue(keypadSw, this._draft.drafts, applied) === false) {
           return `${base} · ${this._t("summary_keypad_locked")}`;
         }
         return base;
@@ -1096,7 +748,7 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
         if (hasAnyDeviceKey(data, INTERVAL_KEYS)) count += 1;
         if (hasAnyDeviceKey(data, TEMPERATURE_PROGRAM_KEYS)) count += 1;
         if (hasAnyDeviceKey(data, NIGHT_PROGRAM_KEYS)) count += 1;
-        return this._t("summary_programs", { count });
+        return this._t(count === 1 ? "summary_programs_one" : "summary_programs", { count });
       }
       case "cross_air":
         return this._t("summary_cross_air", {
@@ -1122,7 +774,7 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
         }
         const vocSw = findSwitchField(data, "two_sensor_voc_enabled");
         if (vocSw) {
-          const vocOn = effectiveSwitchValue(vocSw, this._drafts, applied);
+          const vocOn = effectiveSwitchValue(vocSw, this._draft.drafts, applied);
           parts.push(
             `${this._common("voc")} ${vocOn ? this._common("active") : this._common("mode_off")}`,
           );
@@ -1146,16 +798,17 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
       !data.unit_key ||
       !data.can_manage ||
       this._saving ||
-      this._invalidRawKeys.size > 0 ||
-      this._hasIncompleteRawEdit()
+      this._draft.invalidRawKeys.size > 0 ||
+      this._draft.hasIncompleteRawEdit()
     ) {
       return;
     }
 
-    this._flushPendingEditingRaw(data);
+    this._draft.markSubmitAttempted();
+    const applied = this._writeTracker.appliedValues();
+    this._draft.flushPendingRaw(data, applied);
 
-    const applied = this._appliedValues();
-    const writes = buildOrderedSettingWrites(data, this._drafts, applied);
+    const writes = collectSettingWrites(data, this._draft.drafts, applied);
     if (writes.length === 0) return;
 
     const saveGen = ++this._saveGen;
@@ -1175,43 +828,14 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
 
     this._saving = true;
     this._actionError = null;
-    for (const write of writes) {
-      this._confirmedEpoch.set(write.key, (this._confirmedEpoch.get(write.key) ?? 0) + 1);
-      this._confirmedSignatures.delete(write.key);
-    }
+    this._writeTracker.beginBatchSave(writes.map((w) => w.key));
 
     try {
       await hass.callWS(msg);
       if (saveGen !== this._saveGen || !this.isConnected) return;
 
-      const remaining = { ...this._drafts };
-      for (const write of writes) {
-        delete remaining[write.key];
-      }
-      this._drafts = remaining;
-
-      const postData = this._widget.data;
-      const now = Date.now();
-      for (const write of writes) {
-        const liveField = postData?.found
-          ? (findField(postData, write.key) ?? findSwitchField(postData, write.key))
-          : undefined;
-        const preVal = ownGet(preValues, write.key) ?? null;
-        const settled =
-          postData !== preDataRef &&
-          (!postData?.found ||
-            !this._isEffectiveAvailable(postData) ||
-            !liveField?.enabled ||
-            isTerminalWriteIssue(liveField.write_status) ||
-            liveField.value === write.value ||
-            liveField.value !== preVal);
-        if (settled) {
-          this._deleteAppliedKeys([write.key]);
-        } else {
-          this._setApplied(write.key, write.value, preVal, now);
-        }
-      }
-      this._syncAppliedExpiryTimer();
+      this._draft.removeDraftKeys(writes.map((w) => w.key));
+      this._writeTracker.recordSavedWrites(writes, preValues, preDataRef, this._widget.data);
 
       if (!this._widget.isSubscribed) {
         await this._widget.refresh();
@@ -1244,6 +868,7 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
     } finally {
       if (saveGen === this._saveGen) {
         this._saving = false;
+        this._writeTracker.finishBatchSave();
       }
     }
   }
@@ -1271,7 +896,7 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
       !data.can_manage ||
       data.copy_targets.length === 0 ||
       !this._isEffectiveAvailable(data) ||
-      this._copying
+      this._bulkCopy.running
     ) {
       return;
     }
@@ -1349,17 +974,19 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
   private _toggleCopyPanel(data: UnitSettingsPayload): void {
     const nextOpen = !this._copyOpen;
     if (nextOpen && !this._isEffectiveAvailable(data)) return;
-    this._copyOpen = nextOpen;
-    if (nextOpen) {
-      if (this._copyGroupIds.size === 0) {
-        this._copyGroupIds = new Set(availableCopyGroupOptions(data).map((opt) => opt.id));
-      }
-      focusShadowElement(this, [
-        ".us-copy-panel button[data-copy-target]:not(:disabled)",
-        ".us-copy-panel button:not(:disabled)",
-        ".us-copy-close",
-      ]);
+    if (!nextOpen) {
+      this._closeCopyPanel(true);
+      return;
     }
+    this._copyOpen = true;
+    if (this._copyGroupIds.size === 0) {
+      this._copyGroupIds = new Set(availableCopyGroupOptions(data).map((opt) => opt.id));
+    }
+    focusShadowElement(this, [
+      ".us-copy-panel button[data-copy-target]:not(:disabled)",
+      ".us-copy-panel button:not(:disabled)",
+      ".us-copy-close",
+    ]);
   }
 
   private _toggleCopyTarget(key: string): void {
@@ -1384,7 +1011,7 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
   }
 
   private _cancelCopy(): void {
-    this._copyCancelled = true;
+    this._bulkCopy.cancel();
   }
 
   private async _runSequentialCopy(): Promise<void> {
@@ -1396,14 +1023,13 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
       !this._isEffectiveAvailable(data) ||
       !data.unit_key ||
       !data.can_manage ||
-      this._copying
+      this._bulkCopy.running ||
+      this._draft.hasUnsavedChanges(data, this._writeTracker.appliedValues())
     ) {
       return;
     }
 
-    const targets = data.copy_targets
-      .filter((t) => t.available && this._copyTargets.has(t.key))
-      .map((t) => t.key);
+    const targets = data.copy_targets.filter((t) => t.available && this._copyTargets.has(t.key));
     if (targets.length === 0) return;
 
     const groupOpts = availableCopyGroupOptions(data);
@@ -1414,66 +1040,67 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
       }
     }
 
-    const gen = ++this._copyGen;
-    this._copyCancelled = false;
-    this._copying = true;
-    this._copyDone = 0;
-    this._copyTotal = targets.length;
+    const sourceUnit = data.unit_key;
+    const entryId = data.entry_id;
     this._actionError = null;
 
-    let completed = 0;
-    try {
-      for (const targetKey of targets) {
-        if (
-          !this._widget.data?.can_manage ||
-          gen !== this._copyGen ||
-          this._copyCancelled ||
-          !this.isConnected
-        ) {
-          break;
-        }
-        this._copyDone = completed + 1;
-        const activeHass = this._widget.hass;
-        if (!activeHass) break;
-        const msg: { type: string; [key: string]: unknown } = {
-          type: WS_COMMANDS.copyDeviceSettings,
-          source_unit: data.unit_key,
-          target_units: [targetKey],
-          language: this._lang(),
+    const result = await this._bulkCopy.run(targets, async (target) => {
+      if (!this._widget.data?.can_manage || !this.isConnected) {
+        return {
+          aborted: false,
+          copiedCount: 0,
+          clampedCount: 0,
+          unsupportedCount: 0,
+          skippedCount: 0,
+          warningCount: 0,
+          error: null,
+          cancelledMidStep: true,
         };
-        if (selectedBackendGroups.length > 0) {
-          msg.groups = selectedBackendGroups;
-        }
-        if (data.entry_id) msg.entry_id = data.entry_id;
-        await activeHass.callWS(msg);
-        if (gen !== this._copyGen || !this.isConnected) return;
-        completed += 1;
       }
+      const activeHass = this._widget.hass;
+      if (!activeHass) {
+        return {
+          aborted: false,
+          copiedCount: 0,
+          clampedCount: 0,
+          unsupportedCount: 0,
+          skippedCount: 0,
+          warningCount: 0,
+          error: null,
+          cancelledMidStep: true,
+        };
+      }
+      const msg: { type: string; [key: string]: unknown } = {
+        type: WS_COMMANDS.copyDeviceSettings,
+        source_unit: sourceUnit,
+        target_units: [target.key],
+        language: this._lang(),
+      };
+      if (selectedBackendGroups.length > 0) {
+        msg.groups = selectedBackendGroups;
+      }
+      if (entryId) msg.entry_id = entryId;
+      const resp = await activeHass.callWS<unknown>(msg);
+      return inspectCopyDeviceSettingsResponse(resp);
+    });
 
-      if (gen !== this._copyGen || !this.isConnected) return;
-      if (this._copyCancelled && completed < targets.length) {
-        showToast(this._t("copy_toast_cancelled", { done: completed, total: targets.length }), {
-          host: this,
-          kind: "warning",
-        });
-      } else {
-        this._copyOpen = false;
-        showToast(
-          this._t(completed === 1 ? "copy_toast_done_one" : "copy_toast_done", {
-            count: completed,
-          }),
-          { host: this, kind: "success" },
-        );
-      }
-    } catch (err) {
-      if (gen !== this._copyGen || !this.isConnected) return;
-      this._actionError = extractHaErrorMessage(err, undefined, this._lang());
-    } finally {
-      if (gen === this._copyGen) {
-        this._copying = false;
-        this._copyDone = 0;
-        this._copyTotal = 0;
-      }
+    if (result.outcome === "reset" || !this.isConnected) return;
+
+    if (result.outcome === "error") {
+      this._actionError = formatBulkCopyError(result, this._lang());
+      return;
+    }
+
+    const toast = resolveBulkCopyToast(result, this._lang(), {
+      success: (count) =>
+        this._t(count === 1 ? "copy_toast_done_one" : "copy_toast_done", { count }),
+      cancelled: (done, total) => this._t("copy_toast_cancelled", { done, total }),
+    });
+    if (result.outcome === "success" || result.outcome === "partial_warnings") {
+      this._closeCopyPanel(false);
+    }
+    if (toast) {
+      showToast(toast.message, { host: this, kind: toast.kind });
     }
   }
 
@@ -1512,8 +1139,9 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
       host: this,
       uid: this._uid,
       lang: this._lang(),
-      drafts: this._drafts,
-      editingRaw: this._editingRaw,
+      imperialTemp: resolveTemperatureUnit(this._widget.hass) === "°F",
+      drafts: this._draft.drafts,
+      editingRaw: this._draft.editingRaw,
       saving: this._saving,
       startingProgram: this._startingProgram,
       expandedSections: this._expandedSections,
@@ -1527,7 +1155,7 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
       formatValueWithUnit: (value, unit) => this._formatValueWithUnit(value, unit),
       formatInputValue: (field, value) => this._formatInputValue(field, value),
       worstSectionWriteIssue: (data, keys) => this._worstSectionWriteIssue(data, keys),
-      isConfirmedVisible: (key) => this._visibleConfirmedKeys.has(key),
+      isConfirmedVisible: (key) => this._writeTracker.isConfirmedVisible(key),
       sectionSummary: (sectionId, data, applied) => this._sectionSummary(sectionId, data, applied),
       onStep: (field, direction) => this._onStep(field, direction),
       onQuickChip: (field, value) => this._onQuickChip(field, value),
@@ -1635,6 +1263,7 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
     data: UnitSettingsPayload,
     sections: readonly UnitSettingsSectionId[],
     singleSectionMode: boolean,
+    hasUnsavedChanges: boolean,
   ): TemplateResult | typeof nothing {
     const allOpen = sections.length > 0 && sections.every((id) => this._expandedSections.has(id));
     const isUnsynced =
@@ -1665,11 +1294,13 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
       panelId: `${this._uid}-copy-panel`,
       data,
       copyOpen: this._copyOpen,
-      copying: this._copying,
+      copying: this._bulkCopy.running,
+      cancelling: this._bulkCopy.cancelling,
+      hasUnsavedChanges,
       copyTargets: this._copyTargets,
       copyGroupIds: this._copyGroupIds,
-      copyDone: this._copyDone,
-      copyTotal: this._copyTotal,
+      copyDone: this._bulkCopy.currentStep,
+      copyTotal: this._bulkCopy.total,
       effectiveAvailable,
       t: (key, vars) => this._t(key, vars),
       common: (key) => this._common(key),
@@ -1737,7 +1368,7 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
                               data-action="copy"
                               aria-expanded=${this._copyOpen ? "true" : "false"}
                               aria-controls=${this._copyOpen ? `${this._uid}-copy-panel` : nothing}
-                              ?disabled=${!effectiveAvailable || this._copying}
+                              ?disabled=${!effectiveAvailable || this._bulkCopy.running}
                               @click=${() => this._toggleCopyPanel(data)}
                             >
                               <ha-icon icon="mdi:content-copy" aria-hidden="true"></ha-icon>
@@ -1816,7 +1447,11 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
             @click=${() => void this._saveChanges()}
           >
             <ha-icon icon="mdi:content-save-outline" aria-hidden="true"></ha-icon>
-            <span>${this._t("save_changes_count", { count: dirtyCount })}</span>
+            <span>
+              ${this._t(dirtyCount === 1 ? "save_changes_count_one" : "save_changes_count", {
+                count: dirtyCount,
+              })}
+            </span>
           </button>
         </span>
       </div>
@@ -1840,32 +1475,13 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
     if (chrome) return chrome;
     const resolvedData = data as UnitSettingsPayload;
 
-    const applied = this._appliedValues();
-    const dirtyKeys = computeDirtyKeys(resolvedData, this._drafts, applied);
+    const applied = this._writeTracker.appliedValues();
+    const dirtyKeys = this._draft.dirtyKeys(resolvedData, applied);
     const dirtyKeySet = new Set(dirtyKeys);
-    const baseIssues = validateSettingDrafts(resolvedData, this._drafts, applied);
-    const issues: SettingValidationIssue[] = [...baseIssues];
-    const seenOutOfRange = new Set<string>();
-    for (const issue of baseIssues) {
-      if (issue.kind === "out_of_range") seenOutOfRange.add(issue.fieldKey);
-    }
-    if (resolvedData.can_manage) {
-      for (const key of this._invalidRawKeys) {
-        if (seenOutOfRange.has(key)) continue;
-        const field = findField(resolvedData, key);
-        if (!field?.enabled) continue;
-        issues.push({
-          kind: "out_of_range",
-          fieldKey: field.key,
-          min: field.min_value,
-          max: field.max_value,
-          unit: field.unit,
-        });
-      }
-    }
+    const { strictIssues, visibleIssues } = this._draft.computeValidation(resolvedData, applied);
 
     const invalidKeys = new Set<string>();
-    for (const issue of issues) {
+    for (const issue of visibleIssues) {
       if (issue.kind === "out_of_range") {
         invalidKeys.add(issue.fieldKey);
       } else if (issue.curve === "temperature") {
@@ -1882,11 +1498,11 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
       effectiveAvailable &&
       resolvedData.can_manage &&
       dirtyKeys.length > 0 &&
-      issues.length === 0 &&
-      !this._hasIncompleteRawEdit() &&
+      strictIssues.length === 0 &&
+      !this._draft.hasIncompleteRawEdit() &&
       dirtyKeys.every((key) => {
         const nf = findField(resolvedData, key);
-        if (nf) return isSettingFieldWritable(resolvedData, nf, this._drafts, applied);
+        if (nf) return isSettingFieldWritable(resolvedData, nf, this._draft.drafts, applied);
         const sf = findSwitchField(resolvedData, key);
         return Boolean(sf && isSwitchFieldWritable(resolvedData, sf, applied));
       });
@@ -1966,13 +1582,15 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
       alertId,
     };
 
+    const hasUnsaved = this._draft.hasUnsavedChanges(resolvedData, applied);
+
     return html`
       <ha-card>
         ${this._renderHeader(resolvedData)}
 
         <div class="mv-stack">
           ${renderPostLoadErrorBanner(err, this._common("retry"), this._widget.retry)}
-          ${this._renderToolbar(resolvedData, sections, activeSection !== null)}
+          ${this._renderToolbar(resolvedData, sections, activeSection !== null, hasUnsaved)}
           ${renderLiveRegion({
             role: "status",
             politeness: "polite",
@@ -1994,12 +1612,12 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
 
           <div
             id=${alertId}
-            class="mv-live-region mv-alert-stack${issues.length > 0 ? "" : " is-empty"}"
+            class="mv-live-region mv-alert-stack${visibleIssues.length > 0 ? "" : " is-empty"}"
             role="alert"
             aria-live="assertive"
             aria-atomic="true"
           >
-            ${issues.map((issue) =>
+            ${visibleIssues.map((issue) =>
               renderAlertRow({
                 severity: "error",
                 title: this._formatIssue(issue),
@@ -2041,7 +1659,7 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
             role: "status",
             politeness: "polite",
             atomic: false,
-            content: this._renderSaveBar(dirtyKeys.length, issues.length > 0, canSave),
+            content: this._renderSaveBar(dirtyKeys.length, visibleIssues.length > 0, canSave),
           })}
         </div>
       </ha-card>

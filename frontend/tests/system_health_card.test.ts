@@ -222,14 +222,25 @@ describe("MeltemSystemHealthCard rendering & diagnostics", () => {
     expect(metaClick.defaultPrevented).toBe(false);
 
     const footerLinks = queryAll<HTMLAnchorElement>(card, ".sh-links-footer a");
-    expect(footerLinks).toHaveLength(3);
+    expect(footerLinks).toHaveLength(2);
     footerLinks[0].click();
     expect(window.location.pathname).toBe("/config/repairs");
     footerLinks[1].click();
     expect(window.location.pathname).toBe("/config/devices/device/dev_gw");
-    expect(footerLinks[2].classList.contains("sh-report-issue-link")).toBe(true);
-    expect(footerLinks[2].getAttribute("aria-label")).toBe("Problem melden (öffnet in neuem Tab)");
     expect(nav.events).toHaveLength(4);
+
+    // Issue report link is revealed on demand inside #sh-issue-report-panel when clicking the trigger.
+    expect(query(card, ".sh-report-issue-link")).toBeNull();
+    const issueTrigger = mustQuery<HTMLButtonElement>(card, ".sh-report-issue-trigger");
+    expect(issueTrigger.getAttribute("aria-expanded")).toBe("false");
+    issueTrigger.click();
+    await card.updateComplete;
+    expect(issueTrigger.getAttribute("aria-expanded")).toBe("true");
+    const issueLink = mustQuery<HTMLAnchorElement>(card, ".sh-report-issue-link");
+    expect(issueLink.getAttribute("aria-label")).toBe("Auf GitHub öffnen (öffnet in neuem Tab)");
+    issueTrigger.click();
+    await card.updateComplete;
+    expect(query(card, "#sh-issue-report-panel")).toBeNull();
 
     unitSummaries[0].click();
     await card.updateComplete;
@@ -1148,14 +1159,18 @@ describe("MeltemSystemHealthCard rendering & diagnostics", () => {
     await adminCard.updateComplete;
     expect(query(adminCard, "#sh-tech-detail-gateway")).toBeNull();
 
-    // Unit row is calm/muted during gateway outage (no red dot / no red Offline chip).
-    const unitSummary = mustQuery(adminCard, ".sh-unit-summary");
+    // Unit row is calm/muted during gateway outage (no red dot / no red Offline chip) and stays collapsed.
+    const unitSummary = mustQuery<HTMLButtonElement>(adminCard, ".sh-unit-summary");
     expect(query(unitSummary, ".sh-dot.muted")).not.toBeNull();
     const statusChip = mustQuery(unitSummary, ".sh-unit-right .mv-chip");
     expect(statusChip.textContent?.trim()).toBe("Offline");
     expect(statusChip.classList.contains("is-error")).toBe(false);
+    expect(unitSummary.getAttribute("aria-expanded")).toBe("false");
+    expect(query(adminCard, "#sh-unit-panel-slave_2")).toBeNull();
 
-    // Expanded unit suppresses duplicate gateway error callout, redundant Getrennt & Daten veraltet chips.
+    // Manually expanding the unit suppresses duplicate gateway error callout, redundant Getrennt & Daten veraltet chips.
+    unitSummary.click();
+    await adminCard.updateComplete;
     const unitPanel = mustQuery(adminCard, "#sh-unit-panel-slave_2");
     expect(query(unitPanel, ".sh-callout")).toBeNull();
     const telemetryTexts = queryAll(unitPanel, ".sh-chip-row .mv-chip").map((el) =>
@@ -1284,8 +1299,11 @@ describe("MeltemSystemHealthCard rendering & diagnostics", () => {
       }),
     );
     await vi.waitFor(() => {
-      expect(query(singleGroupOfflineCard, "#sh-unit-panel-slave_2")).not.toBeNull();
+      expect(query(singleGroupOfflineCard, ".sh-unit-summary")).not.toBeNull();
     });
+    expect(query(singleGroupOfflineCard, "#sh-unit-panel-slave_2")).toBeNull();
+    mustQuery<HTMLButtonElement>(singleGroupOfflineCard, ".sh-unit-summary").click();
+    await singleGroupOfflineCard.updateComplete;
     expect(
       mustQuery(singleGroupOfflineCard, ".sh-groups-head-right .mv-chip").textContent?.trim(),
     ).toBe("1 Lesegruppe veraltet (Gateway getrennt)");
@@ -1554,9 +1572,11 @@ describe("MeltemSystemHealthCard rendering & diagnostics", () => {
       }),
     );
     await vi.waitFor(() => {
-      expect(query(gwMixedCard, "#sh-unit-panel-slave_2")).not.toBeNull();
+      expect(queryAll(gwMixedCard, ".sh-unit-summary")).toHaveLength(3);
     });
-    // Expand slave_4 manually (still available=true in split-brain payload).
+    // Gateway outage keeps all offline unit drawers collapsed by default (no avalanche).
+    expect(queryAll(gwMixedCard, ".sh-unit-details")).toHaveLength(0);
+    // Expand all three drawers manually to inspect read-group summaries.
     const gwSummaries = queryAll<HTMLButtonElement>(gwMixedCard, ".sh-unit-summary");
     for (const btn of gwSummaries) {
       if (btn.getAttribute("aria-expanded") !== "true") btn.click();
@@ -1930,6 +1950,8 @@ describe("MeltemSystemHealthCard rendering & diagnostics", () => {
       mustQuery<HTMLButtonElement>(card2, ".sh-selftest-toggle").click();
       await card2.updateComplete;
       mustQuery<HTMLButtonElement>(card2, ".sh-selftest-start").click();
+      await card2.updateComplete;
+      mustQuery<HTMLButtonElement>(card2, ".sh-selftest-confirm-submit").click();
       await Promise.resolve();
       await Promise.resolve();
       await card2.updateComplete;
@@ -1939,6 +1961,8 @@ describe("MeltemSystemHealthCard rendering & diagnostics", () => {
 
       // Non-subscribed start + cancel succeed and trigger fallback refresh.
       mustQuery<HTMLButtonElement>(card2, ".sh-selftest-start").click();
+      await card2.updateComplete;
+      mustQuery<HTMLButtonElement>(card2, ".sh-selftest-confirm-submit").click();
       await Promise.resolve();
       await Promise.resolve();
       await vi.advanceTimersByTimeAsync(0);
@@ -1968,6 +1992,8 @@ describe("MeltemSystemHealthCard rendering & diagnostics", () => {
       mustQuery<HTMLButtonElement>(card3, ".sh-selftest-toggle").click();
       await card3.updateComplete;
       mustQuery<HTMLButtonElement>(card3, ".sh-selftest-start").click();
+      await card3.updateComplete;
+      mustQuery<HTMLButtonElement>(card3, ".sh-selftest-confirm-submit").click();
       card3.remove();
       startGate.reject(new Error("late start"));
 

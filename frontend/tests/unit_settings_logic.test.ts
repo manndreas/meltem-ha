@@ -6,8 +6,8 @@ import {
   allSwitchFields,
   availableCopyGroupOptions,
   buildControlCurveGeometry,
-  buildOrderedSettingWrites,
   buildSettingsBatchPayload,
+  collectSettingWrites,
   computeDirtyKeys,
   effectiveSettingValue,
   effectiveSwitchValue,
@@ -389,7 +389,7 @@ describe("unit settings pure logic", () => {
     expect(visibleSectionIds(emptyPayload)).toEqual([]);
     expect(availableCopyGroupOptions(emptyPayload)).toEqual([]);
 
-    // Unsynced switch in buildOrderedSettingWrites & missing partner in validateSettingDrafts.
+    // Unsynced switch in collectSettingWrites & missing partner in validateSettingDrafts.
     const unsyncedSwitchPayload = makeFullVocPayload();
     unsyncedSwitchPayload.device_switches.standby_close_flaps = makeSwitchSettingField({
       key: "standby_close_flaps",
@@ -397,9 +397,7 @@ describe("unit settings pure logic", () => {
       synced: false,
       value: null,
     });
-    expect(
-      buildOrderedSettingWrites(unsyncedSwitchPayload, { standby_close_flaps: false }),
-    ).toEqual([]);
+    expect(collectSettingWrites(unsyncedSwitchPayload, { standby_close_flaps: false })).toEqual([]);
     const missingPartner = sampleSettings({
       humidity_settings: [sampleSettings().humidity_settings[1]],
     });
@@ -594,7 +592,7 @@ describe("unit settings pure logic", () => {
     }
     expect(computeDirtyKeys(nonAdminPayload, nonAdminDrafts)).toEqual([]);
     expect(validateSettingDrafts(nonAdminPayload, nonAdminDrafts)).toEqual([]);
-    expect(buildOrderedSettingWrites(nonAdminPayload, nonAdminDrafts)).toEqual([]);
+    expect(collectSettingWrites(nonAdminPayload, nonAdminDrafts)).toEqual([]);
 
     // Admin with disabled HA entities (entity_id: null, enabled: true) remains fully editable & savable.
     const adminNoEntityBase = makeFullVocPayload();
@@ -655,10 +653,7 @@ describe("unit settings pure logic", () => {
       "keypad_low_airflow",
       "standby_close_flaps",
     ]);
-    const adminNoEntityWrites = buildOrderedSettingWrites(
-      adminNoEntityPayload,
-      adminNoEntityDrafts,
-    );
+    const adminNoEntityWrites = collectSettingWrites(adminNoEntityPayload, adminNoEntityDrafts);
     expect(adminNoEntityWrites).toEqual([
       { key: "humidity_starting_point", entity_id: null, value: 66 },
       { key: "keypad_low_airflow", entity_id: null, value: 15 },
@@ -671,12 +666,10 @@ describe("unit settings pure logic", () => {
     });
   });
 
-  it("orders VOC enable, temperature/humidity/CO2 pairs, and remaining writes safely into a WS batch payload", () => {
+  it("collects validated dirty writes into a canonical WS batch payload and refuses invalid drafts", () => {
     const payload = makeFullVocPayload();
 
-    // Enabling 2-sensor VOC writes two_sensor_voc_enabled = true BEFORE VOC sub-parameters.
-    // Raising both humidity min/max and temperature min/max writes max BEFORE min.
-    const vocAndPairs = buildOrderedSettingWrites(payload, {
+    const collected = collectSettingWrites(payload, {
       two_sensor_voc_threshold: 1200,
       two_sensor_voc_min_supply_airflow: 15,
       two_sensor_voc_enabled: true,
@@ -687,70 +680,47 @@ describe("unit settings pure logic", () => {
       standby_close_flaps: false,
       keypad_low_airflow: 15,
     });
-    const keys = vocAndPairs.map((w) => w.key);
-    expect(keys.indexOf("two_sensor_voc_enabled")).toBeLessThan(
-      keys.indexOf("two_sensor_voc_threshold"),
-    );
-    expect(keys.indexOf("two_sensor_voc_enabled")).toBeLessThan(
-      keys.indexOf("two_sensor_voc_min_supply_airflow"),
-    );
-    expect(keys.indexOf("humidity_max_level")).toBeLessThan(keys.indexOf("humidity_min_level"));
-    expect(keys.indexOf(TEMPERATURE_MAX_KEY)).toBeLessThan(keys.indexOf(TEMPERATURE_MIN_KEY));
+    const keys = collected.map((w) => w.key);
+    expect(keys).toContain("two_sensor_voc_enabled");
+    expect(keys).toContain("two_sensor_voc_threshold");
+    expect(keys).toContain("two_sensor_voc_min_supply_airflow");
+    expect(keys).toContain("humidity_min_level");
+    expect(keys).toContain("humidity_max_level");
+    expect(keys).toContain(TEMPERATURE_MIN_KEY);
+    expect(keys).toContain(TEMPERATURE_MAX_KEY);
     expect(keys).toContain("standby_close_flaps");
     expect(keys).toContain("keypad_low_airflow");
 
-    const batch = buildSettingsBatchPayload(vocAndPairs);
+    const batch = buildSettingsBatchPayload(collected);
     expect(Object.keys(batch)).toEqual(keys);
     expect(batch.two_sensor_voc_enabled).toBe(true);
     expect(batch[TEMPERATURE_MIN_KEY]).toBe(32);
     expect(batch.standby_close_flaps).toBe(false);
 
-    // Lowering both CO2 min/max writes min BEFORE max.
-    const lowerWrites = buildOrderedSettingWrites(payload, {
+    const lowerWrites = collectSettingWrites(payload, {
       co2_min_level: 10,
       co2_max_level: 20,
     });
-    expect(lowerWrites.map((w) => w.key)).toEqual(["co2_min_level", "co2_max_level"]);
-    expect(buildOrderedSettingWrites(payload, {})).toEqual([]);
+    expect(lowerWrites.map((w) => w.key).sort()).toEqual(["co2_max_level", "co2_min_level"]);
+    expect(collectSettingWrites(payload, {})).toEqual([]);
 
     // Offline, non-admin, null partner, or invalid drafts refuse writes cleanly.
     expect(
-      buildOrderedSettingWrites(sampleSettings({ available: false }), {
+      collectSettingWrites(sampleSettings({ available: false }), {
         humidity_starting_point: 55,
       }),
     ).toEqual([]);
     const nullPartner = sampleSettings();
     nullPartner.humidity_settings[2] = { ...nullPartner.humidity_settings[2], value: null };
-    expect(buildOrderedSettingWrites(nullPartner, { humidity_min_level: 70 })).toEqual([]);
-    expect(buildOrderedSettingWrites(payload, { humidity_starting_point: 95 })).toEqual([]);
-    expect(buildOrderedSettingWrites(payload, { humidity_starting_point: Number.NaN })).toEqual([]);
-    expect(buildOrderedSettingWrites(payload, { humidity_min_level: 70 })).toEqual([]);
+    expect(collectSettingWrites(nullPartner, { humidity_min_level: 70 })).toEqual([]);
+    expect(collectSettingWrites(payload, { humidity_starting_point: 95 })).toEqual([]);
+    expect(collectSettingWrites(payload, { humidity_starting_point: Number.NaN })).toEqual([]);
+    expect(collectSettingWrites(payload, { humidity_min_level: 70 })).toEqual([]);
 
     // Normalized -0 writes emit +0.
-    const zeroWrite = buildOrderedSettingWrites(payload, { humidity_min_level: -0 });
+    const zeroWrite = collectSettingWrites(payload, { humidity_min_level: -0 });
     expect(zeroWrite).toHaveLength(1);
     expect(Object.is(zeroWrite[0]?.value, 0)).toBe(true);
-
-    // Unknown live max with both drafted writes min BEFORE max; unknown live min writes max BEFORE min.
-    const unknownMax = sampleSettings();
-    unknownMax.humidity_settings[1] = { ...unknownMax.humidity_settings[1], value: 50 };
-    unknownMax.humidity_settings[2] = { ...unknownMax.humidity_settings[2], value: null };
-    expect(
-      buildOrderedSettingWrites(unknownMax, {
-        humidity_min_level: 20,
-        humidity_max_level: 30,
-      }).map((w) => w.key),
-    ).toEqual(["humidity_min_level", "humidity_max_level"]);
-
-    const unknownMin = sampleSettings();
-    unknownMin.humidity_settings[1] = { ...unknownMin.humidity_settings[1], value: null };
-    unknownMin.humidity_settings[2] = { ...unknownMin.humidity_settings[2], value: 50 };
-    expect(
-      buildOrderedSettingWrites(unknownMin, {
-        humidity_min_level: 40,
-        humidity_max_level: 80,
-      }).map((w) => w.key),
-    ).toEqual(["humidity_max_level", "humidity_min_level"]);
   });
 
   it("computes SVG curve geometry for humidity and CO2 with live markers and boundary/NaN guards", () => {
@@ -877,7 +847,7 @@ describe("unit settings pure logic", () => {
       }),
     ).toEqual([]);
 
-    const writes = buildOrderedSettingWrites(iiPayload, {
+    const writes = collectSettingWrites(iiPayload, {
       keypad_enabled: false,
       mode_led_on_time: 30,
       status_led_on_time: 180,

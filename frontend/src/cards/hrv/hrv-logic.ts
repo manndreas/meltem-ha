@@ -12,6 +12,7 @@ import {
   formatPercent,
   formatSignedTemperatureDelta,
   formatTemperature,
+  isGermanLang,
 } from "../../shared/format.ts";
 import type { IconBadgeTone } from "../chrome.ts";
 import { type CardTone, type ChipTone, interpolateTemplate } from "../shared.ts";
@@ -290,6 +291,43 @@ export function hrvExplanationText(
     default:
       return labels.status_missing;
   }
+}
+
+/**
+ * Contextual tooltip text when HRV efficiency IS available (`eff !== null`) but
+ * special operating conditions affect its interpretation (summer cold recovery,
+ * unbalanced supply/extract airflow, or active frost protection).
+ */
+export function hrvContextualTooltip(
+  data: Readonly<RoomOverviewPayload>,
+  flowMode: HrvFlowMode,
+  lang: string,
+): string {
+  const de = isGermanLang(lang);
+  const notes: string[] = [];
+  const tempGain = computeTempGain(data);
+  if (tempGain !== null && tempGain < 0) {
+    notes.push(
+      de
+        ? "Kälterückgewinnung im Sommer: Außenluft ist wärmer als die Raumluft, der Wärmetauscher kühlt die Zuluft vor."
+        : "Summer cold recovery: outdoor air is warmer than indoor air, so the exchanger pre-cools incoming supply air.",
+    );
+  }
+  if (flowMode === "unbalanced") {
+    notes.push(
+      de
+        ? "Unbalancierter Luftstrom: Bei ungleicher Zu- und Abluft ist der Temperatur-Wirkungsgrad nur eingeschränkt aussagekräftig."
+        : "Unbalanced airflow: when supply and extract flows differ, sensible temperature efficiency is only an approximation.",
+    );
+  }
+  if (data.frost_protection_active === true) {
+    notes.push(
+      de
+        ? "Frostschutz aktiv: Die Zuluft wird moduliert, um Vereisung am Wärmetauscher zu verhindern."
+        : "Frost protection active: supply flow is modulated to prevent heat-exchanger icing.",
+    );
+  }
+  return notes.join(" ");
 }
 
 /** Short inline sub-label when HRV is unavailable despite running fans (mild-weather `< 2 °C` spread). */

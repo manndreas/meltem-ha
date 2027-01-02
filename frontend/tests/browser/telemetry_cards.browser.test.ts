@@ -77,7 +77,7 @@ function expectContrastAtLeast(
 }
 
 function extractCssColor(raw: string, label: string): string {
-  const match = /(?:rgba?|color)\([^)]+\)/.exec(raw);
+  const match = /(?:rgba?|color|oklab|oklch|lab|lch)\([^)]+\)/.exec(raw);
   if (!match) {
     throw new Error(`Expected CSS color inside "${raw}" (${label})`);
   }
@@ -826,15 +826,34 @@ describe("Meltem telemetry & analytics cards in real Chromium", () => {
       // Touch tap pins readout across pointerleave and dismisses on Escape, outside focusin, and outside tap
       const scrubSelector = isNarrowPlot ? ".mc-scrub-dock" : ".mc-tooltip";
       const pinTouchReadout = async (): Promise<void> => {
+        const tapX = plotRect.left + plotRect.width * 0.4;
+        const tapY = plotRect.top + plotRect.height * 0.5;
         plotWrap.dispatchEvent(
           new PointerEvent("pointerdown", {
-            clientX: plotRect.left + plotRect.width * 0.4,
+            clientX: tapX,
+            clientY: tapY,
             pointerType: "touch",
+            pointerId: 1,
+            button: 0,
             bubbles: true,
           }),
         );
         plotWrap.dispatchEvent(
-          new PointerEvent("pointerleave", { pointerType: "touch", bubbles: true }),
+          new PointerEvent("pointerup", {
+            clientX: tapX,
+            clientY: tapY,
+            pointerType: "touch",
+            pointerId: 1,
+            button: 0,
+            bubbles: true,
+          }),
+        );
+        plotWrap.dispatchEvent(
+          new PointerEvent("pointerleave", {
+            pointerType: "touch",
+            pointerId: 1,
+            bubbles: true,
+          }),
         );
         await card.updateComplete;
       };
@@ -1505,7 +1524,7 @@ describe("Meltem telemetry & analytics cards in real Chromium", () => {
               ],
               "binary_sensor.living_frost": [
                 { s: "off", lu: t0 / 1000 },
-                { s: "on", lu: t1 / 1000 },
+                { s: "on", lu: t2 / 1000 },
               ],
             };
           }
@@ -1781,13 +1800,13 @@ describe("Meltem telemetry & analytics cards in real Chromium", () => {
   it("meltem-climate-matrix-card enforces zero overflow across 7-col/8-col breakpoint boundaries, RTL mirroring, and >= 24px non-overlapping targets", async () => {
     const matrixPayload = makeBrowserMatrixPayload();
 
-    // Desktop, tablet, mobile, Dark, and RTL checks (8-col compact <= 639px container, grid >= 640px)
+    // Desktop, tablet, mobile, Dark, and RTL checks (8-col compact <= 46.25rem/740px container, grid > 740px)
     for (const [width, dark, rtl] of [
       [360, false, false],
       [360, true, false],
       [360, false, true],
-      [680, false, false],
-      [700, false, false],
+      [760, false, false],
+      [800, false, false],
       [1280, true, false],
       [1280, false, true],
     ] as const) {
@@ -1804,8 +1823,8 @@ describe("Meltem telemetry & analytics cards in real Chromium", () => {
       const root = requireShadowRoot(card, `matrix@${width}`);
       assertNoOverflow(haCard, `matrix@${width}`);
       const headStyle = getComputedStyle(requireEl(root, ".cm-head"));
-      // 8-column table switches to desktop grid once ha-card content box >= 640px (viewport >= 700px).
-      expect(headStyle.display).toBe(haCard.clientWidth - 32 >= 640 ? "grid" : "none");
+      // 8-column table switches to desktop grid once ha-card content box > 46.25rem (740px at 16px root).
+      expect(headStyle.display).toBe(haCard.clientWidth - 32 > 740 ? "grid" : "none");
 
       const rows = Array.from(root.querySelectorAll<HTMLElement>(".cm-row"));
       expect(rows.length, `matrix@${width} rows`).toBeGreaterThan(0);
@@ -1815,7 +1834,7 @@ describe("Meltem telemetry & analytics cards in real Chromium", () => {
         assertNonOverlappingTargets(targets, `matrix@${width} row ${idx}`);
       }
 
-      if (rtl && width >= 700) {
+      if (rtl && width >= 800) {
         const firstRow = requireEl(root, ".cm-row");
         const roomRect = requireEl(firstRow, ".cm-room-cell").getBoundingClientRect();
         const flowRect = requireEl(firstRow, ".cm-cell-airflow").getBoundingClientRect();
@@ -1885,7 +1904,7 @@ describe("Meltem telemetry & analytics cards in real Chromium", () => {
       }
     }
 
-    // Exact @container boundary transitions (8-col: 639/640, 7-col: 599/600, 6-col: 559/560),
+    // Exact @container rem boundary transitions (8-col: 46.25rem=740px, 7-col: 41.75rem=668px, 6-col: 37.25rem=596px),
     // long unlinked static room wrapping, rounded offline row corners, and non-overlapping cell targets.
     const unitWorst = makeClimateMatrixUnit({
       key: "slave_2",
@@ -1949,12 +1968,12 @@ describe("Meltem telemetry & analytics cards in real Chromium", () => {
       unitLongStaticOffline,
     ];
     const boundaryCases = [
-      { label: "8col@639", hostWidth: 671, expectCols: 8, expectGrid: false, units: units8 },
-      { label: "8col@640", hostWidth: 672, expectCols: 8, expectGrid: true, units: units8 },
-      { label: "7col@599", hostWidth: 631, expectCols: 7, expectGrid: false, units: units7 },
-      { label: "7col@600", hostWidth: 632, expectCols: 7, expectGrid: true, units: units7 },
-      { label: "6col@559", hostWidth: 591, expectCols: 6, expectGrid: false, units: units6 },
-      { label: "6col@560", hostWidth: 592, expectCols: 6, expectGrid: true, units: units6 },
+      { label: "8col@740", hostWidth: 772, expectCols: 8, expectGrid: false, units: units8 },
+      { label: "8col@741", hostWidth: 773, expectCols: 8, expectGrid: true, units: units8 },
+      { label: "7col@668", hostWidth: 700, expectCols: 7, expectGrid: false, units: units7 },
+      { label: "7col@669", hostWidth: 701, expectCols: 7, expectGrid: true, units: units7 },
+      { label: "6col@596", hostWidth: 628, expectCols: 6, expectGrid: false, units: units6 },
+      { label: "6col@597", hostWidth: 629, expectCols: 6, expectGrid: true, units: units6 },
     ];
     for (const bc of boundaryCases) {
       const { card, haCard, cleanup } = await mountCard<MeltemClimateMatrixCard>({

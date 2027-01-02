@@ -1013,13 +1013,13 @@ async def test_gateway_answer_timestamp_survives_outage_without_reads(
 @pytest.mark.parametrize(
     ("profile", "expected_room_enabled"),
     [
-        ("s_plain", 15),
-        ("s_f", 21),
-        ("s_fc", 22),
-        ("ii_plain", 15),
-        ("ii_f", 21),
-        ("ii_fc", 22),
-        ("ii_fc_voc", 23),
+        ("s_plain", 16),
+        ("s_f", 22),
+        ("s_fc", 23),
+        ("ii_plain", 16),
+        ("ii_f", 22),
+        ("ii_fc", 23),
+        ("ii_fc_voc", 24),
     ],
 )
 async def test_profile_default_enabled_entity_counts_in_registry(

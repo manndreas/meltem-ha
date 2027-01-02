@@ -105,23 +105,24 @@ is shared by two or more cards, promote it into
 | `--mv-*-accent` (`supply`, `extract`, `outdoor`, `exhaust`, `recovery`, `co2`, `voc`) | `MV_TOKENS` | WCAG 2.2 AA graphical/icon/stroke mixes (`>= 3.0:1` on both Light & Dark card and tonal surfaces) |
 | `--mv-slider-fill-*` (`balanced`, `supply`, `extract`, `intensive`) | `MV_TOKENS` | Saturated M3 airflow slider fills meeting `>= 3.0:1` vs `--mv-surface-recessed` and `>= 3.0:1` vs the white inside-track indicator |
 | `--mv-dur-fast` / `-normal` / `-slow` / `-enter` & `--mv-ease-standard` / `-out` | `MV_TOKENS` | Shared motion timing (`120ms`, `160–180ms`, `220–260ms`, `180ms`) and easing curves for consistent transitions and panel reveals |
-| `MV_CARD_CHROME_STYLES` | `tokens.ts` | Standard `<ha-card>` shell, `.mv-card-header` (with `.mv-icon-badge`, `<h2>`, `.mv-title-btn` inline chevron, and kept hairline divider), utilities (`.mv-stack`, `.mv-drill-icon`, `.mv-live-region.is-empty`), pulsing skeleton, pending write pulse (`.mv-pending-pulse` + `.is-paused`), confirmed write enter animation (`.mv-confirm-enter`), empty states, and retryable/dismissible error boxes (`.mv-error-box`; `.mv-sr-only` lives in `MV_TOKENS`) |
-| `MV_FAN_ICON_STYLES` / `FlowAnimationController` | `tokens.ts` / `controllers/` | WAAPI phase-preserving fan and airstream motion (`updatePlaybackRate()`, `1.2s` ease-out ramp, `< 2.5 Hz` cap, live `prefers-reduced-motion` listener, `AnimationVisibilityController` pause/play) |
-| `MV_BUTTON_STYLES` | `tokens.ts` | Borderless tonal & HA-native pill buttons: `.mv-btn-primary` (single CTA), `.mv-btn-tonal`, `.mv-btn-secondary` (incl. `a.mv-btn-secondary`), circular `.mv-icon-btn` |
-| `MV_MENU_STYLES` | `tokens.ts` | Shared accessible dropdown menu primitive (Room mode menu, House preset menu, House cross-ventilation menu) — zero private `<ha-*>` elements, `--mv-shadow-popover`, keyboard navigation, `>= 36px` (`44px` coarse) items |
-| `MV_SEGMENTED_STYLES` | `tokens.ts` | Recessed tonal segmented track (`.mv-segmented` / `.mv-seg-btn`) on `--mv-surface-recessed` for metric, range, and role switchers |
-| `MV_SELECT_STYLES` | `tokens.ts` | Touch-friendly `40px` `<select>` dropdowns (`.mv-select`, re-exported from `climate-chart-styles.ts`) retaining `--mv-control-border`, themed `<option>` colors, RTL chevron mirroring, and Forced Colors native-select fallback |
-| `MV_DIVIDER_LIST_STYLES` | `tokens.ts` | Flat divider-separated rows (`.mv-divider-list` / `.mv-divider-item` with `padding: 10px 0`, `.is-warn`/`.is-error`, own `prefers-reduced-motion` and Forced Colors rules) — no box-in-box border soup |
-| `MV_BORDERED_LIST_STYLES` | `tokens.ts` | Rounded tonal/hairline list container and rows (`.mv-bordered-list` / `.mv-bordered-row`) |
-| `MV_DISCLOSURE_STYLES` | `tokens.ts` | Collapsible accordion/disclosure container on tonal surface, trigger button, rotating chevron (`.mv-disclosure-chevron` + `.is-open`), and animated reveal body (`.mv-disclosure-body` via `mv-panel-in`) |
-| `MV_ALERT_STYLES` | `tokens.ts` | Persistent alert-row stacks (`.mv-alert-stack`, `.mv-alert-stack.is-empty`) and polymorphic Tier-1 alert rows (`.mv-alert-row`, `button.mv-alert-row`, `.sev-error`/`.sev-warning`/`.sev-info`) retaining `3px` `border-inline-start` |
-| `MV_CONFIRM_BAR_STYLES` | `tokens.ts` | Shared inline confirmation bar (`.mv-confirm-bar` with `mv-panel-in` reveal + `.is-warn` / `.is-danger`, `.mv-confirm-actions`) for single-question in-card confirmations |
-| `<mv-pairing-dialog>` | `components/pairing_dialog.ts` | Lazy-loaded code-split native Shadow-DOM `<dialog>` 4-step offline RF pairing wizard (`showModal()`, `dialog[open]`, `320px`-safe stepper, `dir="ltr"` code input) |
-| `MV_CHIP_STYLES` | `tokens.ts` | Shared borderless tonal status/metadata pills (`.mv-chip`, `.mv-chip.is-compact`, `.mv-chip.is-muted`, `.mv-chip-truncate`, interactive `button.mv-chip`, semantic `.is-ok`/`.is-warn`/`.is-error`/`.is-info`/`.is-intensive`/`.is-subtle`) |
-| `MV_KPI_TILE_STYLES` | `tokens.ts` | Shared responsive KPI grid & polymorphic tonal tile primitives (`.mv-kpi-grid`, `.mv-kpi-tile` + `button.mv-kpi-tile` + `.is-warn`/`.is-error`, `.mv-kpi-val`) |
-| `MV_CROSS_BANNER_STYLES` | `tokens.ts` | Shared active cross-ventilation status banner (`.mv-cross-banner`, `.mv-cross-banner-info`, `.mv-cross-banner-text`, `.mv-cross-banner-title`, `.mv-cross-banner-flow`) |
-| `MV_EXTERNAL_LINK_STYLES` | `tokens.ts` | Shared external link primitive (`.mv-ext-link`, `.mv-ext-link-icon`) with WCAG 2.2 AA rest/hover contrast, `>= 24×24px` target floor, `:focus-visible` ring, RTL icon mirroring, and reduced-motion guard |
-| `MV_HOUSE_FLOW_STYLES` / `renderHouseFlowSvg()` | `cards/house_flow/` | Pure-geometry architectural house cross-section SVG using MV tokens (zero `<text>` nodes; crisp overlaid HTML readouts for `>= 12px` legibility, WCAG 2.2 AA contrast, and symmetric RTL mirroring), WAAPI flow motion via `FlowAnimationController`, kept outside `tokens.ts` so unrelated card chunks stay untouched |
+| `MV_CARD_CHROME_STYLES` | `styles/tokens-core.ts` (via `tokens.ts`) | Standard `<ha-card>` shell, `.mv-card-header` (with `.mv-icon-badge`, `<h2>`, `.mv-title-btn` inline chevron, and kept hairline divider), utilities (`.mv-stack`, `.mv-truncate`, `.mv-drill-icon`, `.mv-live-region.is-empty`), pulsing skeleton, pending write pulse (`.mv-pending-pulse` + `.is-paused`), confirmed write enter animation (`.mv-confirm-enter`), empty states, and retryable/dismissible error boxes (`.mv-error-box`; `.mv-sr-only` lives in `MV_TOKENS`) |
+| `FlowAnimationController` | `controllers/` | WAAPI phase-preserving fan and airstream motion (`updatePlaybackRate()`, `1.2s` ease-out ramp, `< 2.5 Hz` cap, live `prefers-reduced-motion` listener, `AnimationVisibilityController` pause/play) |
+| `MV_BUTTON_STYLES` | `styles/tokens-core.ts` | Borderless tonal & HA-native pill buttons: `.mv-btn-primary` (single CTA), `.mv-btn-tonal`, `.mv-btn-secondary` (incl. `a.mv-btn-secondary`), circular `.mv-icon-btn` |
+| `MV_MENU_STYLES` | `styles/menu.ts` | Shared accessible Top-Layer Popover dropdown menu primitive (`popover="auto"`, opaque `--mv-surface-overlay`, bounded `max-height` + scroll, zero private `<ha-*>` elements, `--mv-shadow-popover`, keyboard navigation, `>= 36px` / `44px` coarse items) |
+| `MV_SEGMENTED_STYLES` | `styles/forms.ts` | Recessed tonal segmented track (`.mv-segmented` / `.mv-seg-btn`) on `--mv-surface-recessed` for metric, range, and role switchers |
+| `MV_SELECT_STYLES` | `styles/forms.ts` | Touch-friendly `40px` `<select>` dropdowns (`.mv-select`) retaining `--mv-control-border`, themed `<option>` colors, RTL chevron mirroring, and Forced Colors native-select fallback |
+| `MV_DIVIDER_LIST_STYLES` | `styles/tokens-core.ts` | Flat divider-separated rows (`.mv-divider-list` / `.mv-divider-item` with `padding: 10px 0`, `.is-warn`/`.is-error`, own `prefers-reduced-motion` and Forced Colors rules) — no box-in-box border soup |
+| `MV_BORDERED_LIST_STYLES` | `styles/tokens-core.ts` | Rounded tonal/hairline list container and rows (`.mv-bordered-list` / `.mv-bordered-row`) |
+| `MV_DISCLOSURE_STYLES` | `styles/disclosure.ts` | Collapsible accordion/disclosure container on tonal surface, trigger button, rotating chevron (`.mv-disclosure-chevron` + `.is-open`), and animated reveal body (`.mv-disclosure-body` via `mv-panel-in`) |
+| `MV_DIALOG_STYLES` / `MV_DIALOG_SHELL_STYLES` | `styles/dialog.ts` | Shared 3-zone sticky `<dialog>` shell (sticky header, scrollable `100dvh`-bounded body, sticky footer, opaque `--mv-surface-overlay`, `overscroll-behavior: contain`) used by `<mv-pairing-dialog>`, DIN concept, filter guide, and confirmations |
+| `MV_ALERT_STYLES` | `styles/tokens-core.ts` | Persistent alert-row stacks (`.mv-alert-stack`, `.mv-alert-stack.is-empty`) and polymorphic Tier-1 alert rows (`.mv-alert-row`, `button.mv-alert-row`, `.sev-error`/`.sev-warning`/`.sev-info`) retaining `3px` `border-inline-start` |
+| `MV_CONFIRM_BAR_STYLES` | `styles/tokens-core.ts` | Shared inline confirmation bar (`.mv-confirm-bar` with `mv-panel-in` reveal + `.is-warn` / `.is-danger`, `.mv-confirm-actions`) for single-question in-card confirmations |
+| `<mv-pairing-dialog>` | `components/pairing_dialog.ts` | Lazy-loaded code-split native Shadow-DOM `<dialog>` 4-step offline RF pairing wizard (`showModal()`, `dialog[open]`, 3-zone sticky shell, `320px`-safe stepper, `dir="ltr"` code input) |
+| `MV_CHIP_STYLES` | `styles/tokens-core.ts` | Shared borderless tonal status/metadata pills (`.mv-chip`, `.mv-chip.is-compact`, `.mv-chip.is-muted`, `.mv-chip-truncate`, interactive `button.mv-chip`, semantic `.is-ok`/`.is-warn`/`.is-error`/`.is-info`/`.is-intensive`/`.is-subtle`) |
+| `MV_KPI_TILE_STYLES` | `styles/tokens-core.ts` | Shared responsive KPI grid & polymorphic tonal tile primitives (`.mv-kpi-grid`, `.mv-kpi-tile` + `button.mv-kpi-tile` + `.is-warn`/`.is-error`, `.mv-kpi-val`) |
+| `MV_CROSS_BANNER_STYLES` | `styles/tokens-core.ts` | Shared active cross-ventilation status banner (`.mv-cross-banner`, `.mv-cross-banner-info`, `.mv-cross-banner-text`, `.mv-cross-banner-title`, `.mv-cross-banner-flow`) |
+| `MV_EXTERNAL_LINK_STYLES` | `styles/tokens-core.ts` | Shared external link primitive (`.mv-ext-link`, `.mv-ext-link-icon`) with WCAG 2.2 AA rest/hover contrast, `>= 24×24px` target floor, `:focus-visible` ring, RTL icon mirroring, and reduced-motion guard |
+| `MV_HOUSE_FLOW_STYLES` / `renderHouseFlowSvg()` | `cards/house_flow/` | Pure-geometry architectural house cross-section SVG using MV tokens (zero `<text>` nodes; crisp overlaid HTML readouts for `>= 12px` legibility, WCAG 2.2 AA contrast, and symmetric RTL mirroring), WAAPI flow motion via `FlowAnimationController`, kept outside `styles/` so unrelated card chunks stay untouched |
 | `renderCardChromeState()` / `renderCardHeader()` / `renderAlertRow()` / `renderEntityChip()` / `renderExternalLink()` / `renderFanIcon()` / `renderDismissibleErrorBox()` / `renderCardSkeleton()` / `renderErrorBox()` / `renderPostLoadErrorBanner()` / `renderEmptyState()` / `chipToneClass()` / `alertSeverityIcon()` | `chrome.ts` | Shared resilient card chrome, header (with `36px` icon badge + `<h2>`), alert-row, polymorphic chip, validated external-link, and fan-icon templates and tone/icon helpers |
 
 ### `ha-card` Baseline & Elevation
@@ -312,16 +313,20 @@ non-text contrast across Light, Dark, and third-party themes:
   primitives (focus outlines, buttons, chips, segmented controls, KPI tiles,
   icon badges, dropdown menus, disclosures, divider lists, form selects, and
   coupling brackets) define centralized `@media (forced-colors: active)`
-  fallbacks in [tokens.ts](../../frontend/src/styles/tokens.ts) using CSS system
-  colors (`Canvas`, `CanvasText`, `ButtonBorder`, `ButtonFace`, `ButtonText`,
-  `Field`, `FieldText`, `Highlight`, `HighlightText`, `GrayText`, `LinkText`),
-  guarded statically by [css_parity.test.ts](../../frontend/tests/css_parity.test.ts).
+  fallbacks in [tokens-core.ts](../../frontend/src/styles/tokens-core.ts) (and
+  companion `styles/*.ts` modules re-exported via
+  [tokens.ts](../../frontend/src/styles/tokens.ts)) using CSS system colors
+  (`Canvas`, `CanvasText`, `ButtonBorder`, `ButtonFace`, `ButtonText`, `Field`,
+  `FieldText`, `Highlight`, `HighlightText`, `GrayText`, `LinkText`), guarded
+  statically by [css_parity.test.ts](../../frontend/tests/css_parity.test.ts).
   Card-local borderless surfaces, custom CSS switches, and active indicators
   relying on `box-shadow` MUST provide matching card-scoped
   `@media (forced-colors: active)` fallbacks. Never place `transition` or
-  `animation` declarations inside `@media (forced-colors: active)` blocks, and
-  reserve `forced-color-adjust: none` strictly for semantic color swatches
-  (such as filter end-disc color markers).
+  `animation` declarations inside `@media (forced-colors: active)` blocks;
+  always pair `background: Highlight; color: HighlightText;` blocks with
+  `forced-color-adjust: none` (as well as semantic color swatches such as
+  filter end-disc color markers) so Chromium does not paint a black `Canvas`
+  text backplate over `HighlightText`.
 
 ### Status Signals, Alert Stripes & Visual Halos
 
@@ -364,10 +369,10 @@ Structure cards consistently from highest to lowest urgency:
      fan rotor tinted via `--mv-fan-badge-bg` / `--mv-fan-accent` on room
      cards; semantic status tints for active overrides, warnings, or errors;
      neutral `--mv-surface-tonal` when stopped/off).
-   - **Required `<h2>` heading landmark on all 11 cards:** Every card's visible
+   - **Required `<h2>` heading landmark on all 12 cards:** Every card's visible
      header title MUST render as an `<h2>` heading (`--mv-card-title-size`,
-     `font-weight: 600`; zero non-heading title exceptions across all 11 cards,
-     enforced in `a11y_wcag.browser.test.ts`). When the title is clickable,
+     `font-weight: 600`; zero non-heading title exceptions across all 12 cards,
+     enforced in the Chromium accessibility suite). When the title is clickable,
      place `<button class="mv-title-btn">` *inside* `<h2>` — never nest `<h2>`
      or `role="heading"` inside `<button>`.
    - **Inline title chevron (`D2`):** On navigable cards (such as
@@ -849,7 +854,7 @@ Verify every new or redesigned card against this checklist before merging:
    `mdi:chevron-right`, symmetric `house-flow-svg`, `dir="ltr"` on numeric
    plots/charts).
 4. **Header anatomy, top-first urgency & status discipline:** `36px` tinted
-   icon badge + required `<h2>` heading on all 11 cards + kept hairline header
+   icon badge + required `<h2>` heading on all 12 cards + kept hairline header
    divider (`V8 = b`) + inline title chevron (`D2`); outer `3px` card edge
    stripe replaced by badge + semantic header chip (`V5 = a`); Tier-1
    `.mv-alert-row` banners retain `3px` `border-inline-start`; no metric or
@@ -869,7 +874,7 @@ Verify every new or redesigned card against this checklist before merging:
    `getCardSize()` matching `meta.ts`, display-only `setConfig()` guards,
    sequence-guarded async actions, `disconnectedCallback()` / `connectedCallback()`
    fetch & rAF cleanup/resume, post-load error banner, and Retry recovery.
-8. **Accessibility & WAAPI motion:** Valid HTML5/ARIA (required `<h2>` on all 11
+8. **Accessibility & WAAPI motion:** Valid HTML5/ARIA (required `<h2>` on all 12
    cards, no `<div>` or `role="heading"` inside `<button>`), persistent Lit
    live regions (SC 4.1.3, `.is-empty`), Label in Name (SC 2.5.3), Focus Not
    Obscured (SC 2.4.11), no empty `title=""`, full keyboard navigation & focus

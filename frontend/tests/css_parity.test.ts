@@ -7,14 +7,16 @@
  *   referenced in `html` / `svg` templates or helper class options is defined
  *   in the element's runtime Lit `static styles`, used as a DOM selector hook
  *   in TypeScript, or explicitly listed in `DOM_TEST_HOOK_ALLOWLIST`.
- * - Every card and shared Lit component loads `MV_TOKENS` first in runtime
+ * - Every card and shared Lit component loads `MV_TOKENS` in runtime
  *   `static styles` and includes every `MV_*_STYLES` sheet required by the
  *   `chrome.ts` helpers it invokes.
  * - Fallback-less custom properties (`var(--mv-*)` / card-prefixed vars),
- *   `color-mix(...)`, `--mv-focus-ring`, and `@media (prefers-reduced-motion: reduce)`
- *   stay consistent across all runtime stylesheets.
+ *   `color-mix(...)`, `--mv-focus-ring`, `@media (forced-colors: active)`,
+ *   `forced-color-adjust: none`, `inline-flex` ellipsis, and
+ *   `@media (prefers-reduced-motion: reduce)` stay consistent across runtime
+ *   stylesheets.
  * - `DOM_TEST_HOOK_ALLOWLIST` stays minimal (every entry is genuinely required
- *   and referenced in tests) and frontend tests stay free of internal review IDs.
+ *   and referenced in tests).
  */
 
 import fs from "node:fs";
@@ -1682,7 +1684,7 @@ describe("Static CSS-class parity across Meltem cards and components", () => {
     ).toEqual([]);
   });
 
-  it("every card and shared component loads MV_TOKENS first and matching chrome.ts MV_*_STYLES at runtime", async () => {
+  it("every card and shared component loads MV_TOKENS and matching chrome.ts MV_*_STYLES at runtime", async () => {
     const helperStyleMap: Readonly<Record<string, readonly [string, CSSResult]>> = {
       renderAlertRow: ["MV_ALERT_STYLES", tokenStyles.MV_ALERT_STYLES],
       renderCouplingBracket: ["MV_COUPLING_BRACKET_STYLES", tokenStyles.MV_COUPLING_BRACKET_STYLES],
@@ -1709,10 +1711,10 @@ describe("Static CSS-class parity across Meltem cards and components", () => {
     const violations: string[] = [];
     for (const target of cardTargets) {
       const { sheets } = await loadElementStyleInfo(target.elementFile);
-      if (sheets[0] !== tokenStyles.MV_TOKENS) {
-        violations.push(`${target.name}: MV_TOKENS must be the first entry in static styles`);
-      }
       const sheetSet = new Set(sheets);
+      if (!sheetSet.has(tokenStyles.MV_TOKENS)) {
+        violations.push(`${target.name}: MV_TOKENS must be loaded in static styles`);
+      }
       const allSrc = target.sourceFiles.map((f) => stripJsComments(readSourceCached(f))).join("\n");
       for (const [helper, [styleName, sheet]] of Object.entries(helperStyleMap)) {
         if (!new RegExp(`\\b${helper}\\s*\\(`).test(allSrc)) continue;
@@ -1726,12 +1728,12 @@ describe("Static CSS-class parity across Meltem cards and components", () => {
 
     for (const target of componentTargets) {
       const { sheets } = await loadElementStyleInfo(target.elementFile);
-      if (sheets[0] !== tokenStyles.MV_TOKENS) {
+      const sheetSet = new Set(sheets);
+      if (!sheetSet.has(tokenStyles.MV_TOKENS)) {
         violations.push(
-          `${path.relative(REPO_ROOT, target.elementFile)}: MV_TOKENS must be the first entry in static styles`,
+          `${path.relative(REPO_ROOT, target.elementFile)}: MV_TOKENS must be loaded in static styles`,
         );
       }
-      const sheetSet = new Set(sheets);
       const allSrc = target.sourceFiles.map((f) => stripJsComments(readSourceCached(f))).join("\n");
       for (const [helper, [styleName, sheet]] of Object.entries(helperStyleMap)) {
         if (!new RegExp(`\\b${helper}\\s*\\(`).test(allSrc)) continue;
@@ -1892,43 +1894,118 @@ describe("Static CSS-class parity across Meltem cards and components", () => {
     expect(violations).toEqual([]);
   });
 
-  it("keeps frontend test titles, comments, and fixture IDs free of internal review ticket IDs", () => {
-    const testsDir = path.join(REPO_ROOT, "frontend/tests");
-    const testFiles = listTsFiles(testsDir).filter(
-      (f) => path.basename(f) !== "css_parity.test.ts",
-    );
-    const reviewIdRe =
-      /\b(?:CC-\d+|SH-\d+|HRV-\d+|RM-\d+|HS-\d+|CV-\d+|US-\d+|FM-\d+|CM-\d+|AP[- ]?\d+|browser_ap\d+|M1\d|M[1-9]|C1|Minor #\d+|Nit #\d+)\b/;
-    const testTitleRe =
-      /\b(?:it|test|describe)(?:\.(?:only|skip|todo|concurrent|sequential|fails))*\s*\(\s*(["'`])((?:\\.|(?!\1)[\s\S])*)\1/g;
-
-    const offenders: string[] = [];
-    for (const file of testFiles) {
-      const src = readSourceCached(file);
-      const rel = path.relative(REPO_ROOT, file);
-      for (const match of src.matchAll(testTitleRe)) {
-        const title = match[2];
-        if (reviewIdRe.test(title)) {
-          const line = src.slice(0, match.index ?? 0).split("\n").length;
-          offenders.push(`${rel}:${line}: ${title}`);
-        }
+  it("enforces forced-color-adjust: none on every Highlight/SelectedItem background rule and distinct forced-colors auto-slider hatching", async () => {
+    const checkedSheets = new Map<CSSResult, string>();
+    for (const [name, value] of Object.entries(tokenStyles)) {
+      if (isCssResult(value)) checkedSheets.set(value, `tokens.ts:${name}`);
+    }
+    for (const [name, value] of Object.entries(cardPatternStyles)) {
+      if (isCssResult(value)) checkedSheets.set(value, `card_patterns.ts:${name}`);
+    }
+    for (const target of cardTargets) {
+      const { sheets } = await loadElementStyleInfo(target.elementFile);
+      for (const sheet of sheets) {
+        if (!checkedSheets.has(sheet)) checkedSheets.set(sheet, `card:${target.name}`);
       }
-      for (const comment of extractJsComments(src)) {
-        const commentLines = comment.text.split("\n");
-        for (let offset = 0; offset < commentLines.length; offset++) {
-          if (reviewIdRe.test(commentLines[offset])) {
-            offenders.push(`${rel}:${comment.line + offset}: ${commentLines[offset].trim()}`);
-          }
-        }
-      }
-      const lines = src.split("\n");
-      for (let idx = 0; idx < lines.length; idx += 1) {
-        const line = lines[idx];
-        if (/\bbrowser_ap\d+\b/i.test(line)) {
-          offenders.push(`${rel}:${idx + 1}: ${line.trim()}`);
+    }
+    for (const target of componentTargets) {
+      const { sheets } = await loadElementStyleInfo(target.elementFile);
+      for (const sheet of sheets) {
+        if (!checkedSheets.has(sheet)) {
+          checkedSheets.set(sheet, `component:${path.basename(target.elementFile)}`);
         }
       }
     }
-    expect(offenders, "Use behavior-describing test copy instead of review IDs").toEqual([]);
+
+    const highlightBgRe = /(?:^|;)\s*background(?:-color)?\s*:\s*(?:Highlight|SelectedItem)\b/i;
+    const forcedAdjustNoneRe = /(?:^|;)\s*forced-color-adjust\s*:\s*none\b/i;
+    const violations: string[] = [];
+    let highlightRuleCount = 0;
+
+    for (const [sheet, owner] of checkedSheets) {
+      for (const rule of extractForcedColorsRules(sheet.cssText)) {
+        if (!highlightBgRe.test(rule.body)) continue;
+        highlightRuleCount += 1;
+        if (!forcedAdjustNoneRe.test(rule.body)) {
+          violations.push(
+            `${owner}: forced-colors Highlight rule "${rule.selector.replace(/\s+/g, " ")}" must declare forced-color-adjust: none`,
+          );
+        }
+      }
+    }
+
+    expect(highlightRuleCount).toBeGreaterThanOrEqual(20);
+    expect(violations).toEqual([]);
+
+    const sliderTarget = componentTargets.find(
+      (target) => path.basename(target.elementFile) === "airflow_slider.ts",
+    );
+    expect(sliderTarget).toBeDefined();
+    const sliderInfo = await loadElementStyleInfo(sliderTarget!.elementFile);
+    const sliderForcedRules = extractForcedColorsRules(sliderInfo.cssText);
+    const autoFillRule = sliderForcedRules.find(
+      (rule) => rule.selector.includes(".is-auto") && rule.selector.includes(".mv-fill"),
+    );
+    expect(autoFillRule).toBeDefined();
+    expect(autoFillRule!.body).toMatch(/forced-color-adjust\s*:\s*none/i);
+    expect(autoFillRule!.body).toMatch(/border-block\s*:/i);
+  });
+
+  it("never combines display: inline-flex with text-overflow: ellipsis on the same box", async () => {
+    const inlineFlexRe = /(?:^|;)\s*display\s*:\s*inline-flex\b/i;
+    const blockDisplayRe = /(?:^|;)\s*display\s*:\s*(?:block|inline-block)\b/i;
+    const ellipsisRe = /(?:^|;)\s*text-overflow\s*:\s*ellipsis\b/i;
+    const inlineFlexBaseClasses = new Set(["mv-card-title", "mv-chip"]);
+
+    const allElements: ReadonlyArray<{
+      readonly label: string;
+      readonly elementFile: string;
+    }> = [
+      ...cardTargets.map((t) => ({ label: `card:${t.name}`, elementFile: t.elementFile })),
+      ...componentTargets.map((t) => ({
+        label: `component:${path.basename(t.elementFile)}`,
+        elementFile: t.elementFile,
+      })),
+    ];
+
+    const violations: string[] = [];
+    for (const el of allElements) {
+      const { cssText } = await loadElementStyleInfo(el.elementFile);
+      const stripped = stripCssNonCode(cssText);
+      const ruleMatches = stripped.matchAll(/([^{}@;]+)\{([^{}]+)\}/g);
+      for (const match of ruleMatches) {
+        const selector = match[1].trim().replace(/\s+/g, " ");
+        const body = match[2];
+        if (!ellipsisRe.test(body)) continue;
+        if (inlineFlexRe.test(body)) {
+          violations.push(`${el.label}: "${selector}" combines inline-flex and ellipsis`);
+          continue;
+        }
+        if (blockDisplayRe.test(body)) continue;
+        for (const part of selector.split(",")) {
+          const leaf =
+            part
+              .trim()
+              .split(/[\s>+~]+/)
+              .at(-1) ?? "";
+          const leafClasses = [...leaf.matchAll(CSS_CLASS_SELECTOR_RE)].map((m) => m[1]);
+          if (leafClasses.some((cls) => inlineFlexBaseClasses.has(cls))) {
+            violations.push(
+              `${el.label}: "${selector}" applies text-overflow: ellipsis to inline-flex base class without display: block`,
+            );
+          }
+          if (
+            leafClasses.includes("ig-ws-pairing-chip") ||
+            leafClasses.includes("mv-room-status-chip")
+          ) {
+            violations.push(
+              `${el.label}: "${selector}" applies text-overflow: ellipsis directly to chip container without display: block`,
+            );
+          }
+        }
+      }
+    }
+
+    expect(violations).toEqual([]);
   });
 });

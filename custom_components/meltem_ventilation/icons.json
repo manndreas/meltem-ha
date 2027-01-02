@@ -223,6 +223,15 @@
       "gateway_airflow_delta": {
         "default": "mdi:scale-balance"
       },
+      "gateway_clock_status": {
+        "default": "mdi:clock-outline",
+        "state": {
+          "clock_drift": "mdi:clock-alert-outline",
+          "no_ntp": "mdi:clock-remove-outline",
+          "synced": "mdi:clock-check-outline",
+          "tz_mismatch": "mdi:clock-edit-outline"
+        }
+      },
       "gateway_connected_devices": {
         "default": "mdi:counter"
       },
@@ -350,6 +359,9 @@
   "services": {
     "acknowledge_filter_check": {
       "service": "mdi:check-circle-outline"
+    },
+    "cancel_self_test": {
+      "service": "mdi:cancel"
     },
     "clear_schedule": {
       "service": "mdi:calendar-remove-outline"

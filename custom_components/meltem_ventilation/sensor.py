@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from operator import attrgetter
 from typing import Final, Literal
@@ -33,10 +33,12 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
+from homeassistant.util import dt as dt_util
 
-from .coercion import opt_int_or_none
+from .coercion import opt_int_or_none, opt_str
 from .const import GATEWAY_REQUIRED_ROOM_ENTITY
 from .coordinator import MeltemDataUpdateCoordinator
+from .coordinator import building_physics as _building_physics
 from .entity import (
     MeltemEntity,
     MeltemGatewayBaseEntity,
@@ -54,11 +56,12 @@ from .environment import (
     room_heat_recovery_efficiency,
     room_heat_recovery_efficiency_status,
     room_heat_recovery_power,
-    room_mold_risk,
 )
 from .gateway_connection import gateway_connection_from_data
+from .gateway_pairing import evaluate_gateway_clock
 from .modbus_helpers import MeltemModbusError
 from .models import (
+    GatewayClockStatus,
     GatewayRfStatistics,
     MeltemIntegrationConfigEntry,
     RoomConfig,
@@ -78,6 +81,7 @@ __all__ = [
     "APP_SETUP_CODE_DESCRIPTION",
     "CUMULATIVE_GATEWAY_SENSOR_DESCRIPTIONS",
     "GATEWAY_AGGREGATE_SENSOR_DESCRIPTIONS",
+    "GATEWAY_CLOCK_STATUS_OPTIONS",
     "GATEWAY_DIN_COVERAGE_DESCRIPTION",
     "GATEWAY_SENSOR_DESCRIPTIONS",
     "LAST_FILTER_CHANGE_DESCRIPTION",
@@ -107,6 +111,12 @@ __all__ = [
 
 _LOGGER = logging.getLogger(__name__)
 _SECONDS_PER_DAY: Final = 86_400
+GATEWAY_CLOCK_STATUS_OPTIONS: Final[list[str]] = [
+    "synced",
+    "no_ntp",
+    "tz_mismatch",
+    "clock_drift",
+]
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -174,7 +184,7 @@ LAST_FILTER_CHANGE_DESCRIPTION = SensorEntityDescription(
 class _GatewayDiagnosticState:
     """Snapshot of one gateway diagnostic sensor's value and attributes."""
 
-    value: int | float | datetime | None
+    value: int | float | str | datetime | None
     attributes: Mapping[str, object] | None = None
 
 
@@ -184,6 +194,7 @@ class MeltemGatewaySensorDescription(SensorEntityDescription):
 
     state_fn: Callable[[MeltemDataUpdateCoordinator], _GatewayDiagnosticState]
     optional_read_key: str | None = None
+    requires_gateway_available: bool = False
     entity_category: EntityCategory | None = EntityCategory.DIAGNOSTIC
     entity_registry_enabled_default: bool = False
 
@@ -230,6 +241,44 @@ def _gateway_utc_clock(coordinator: MeltemDataUpdateCoordinator) -> _GatewayDiag
     return _GatewayDiagnosticState(clock if isinstance(clock, datetime) else None)
 
 
+def _gateway_clock_status(coordinator: MeltemDataUpdateCoordinator) -> _GatewayDiagnosticState:
+    clock_status = coordinator.gateway_clock_status
+    if not isinstance(clock_status, GatewayClockStatus):
+        return _GatewayDiagnosticState(None)
+    tz_name = opt_str(getattr(coordinator.hass.config, "time_zone", None)) or "UTC"
+    sampled_at = coordinator.gateway_clock_read_at_utc
+    try:
+        evaluation = evaluate_gateway_clock(
+            clock_status,
+            tz_name=tz_name,
+            now_utc=dt_util.utcnow(),
+            sampled_at_utc=sampled_at if isinstance(sampled_at, datetime) else None,
+        )
+    except ValueError:
+        return _GatewayDiagnosticState(
+            None,
+            {
+                "drift_seconds": None,
+                "dst_type": clock_status.dst_type,
+                "tz_offset_minutes": clock_status.tz_offset_minutes,
+                "expected_dst_type": None,
+                "expected_tz_offset_minutes": None,
+                "dst_rule_supported": False,
+            },
+        )
+    return _GatewayDiagnosticState(
+        evaluation.state,
+        {
+            "drift_seconds": evaluation.drift_seconds,
+            "dst_type": clock_status.dst_type,
+            "tz_offset_minutes": clock_status.tz_offset_minutes,
+            "expected_dst_type": evaluation.expected.dst_type,
+            "expected_tz_offset_minutes": evaluation.expected.tz_offset_minutes,
+            "dst_rule_supported": evaluation.dst_rule_supported,
+        },
+    )
+
+
 def _gateway_connected_devices(
     coordinator: MeltemDataUpdateCoordinator,
 ) -> _GatewayDiagnosticState:
@@ -271,6 +320,14 @@ GATEWAY_SENSOR_DESCRIPTIONS: tuple[MeltemGatewaySensorDescription, ...] = (
         optional_read_key="utc_clock",
         device_class=SensorDeviceClass.TIMESTAMP,
         state_fn=_gateway_utc_clock,
+    ),
+    MeltemGatewaySensorDescription(
+        key="gateway_clock_status",
+        device_class=SensorDeviceClass.ENUM,
+        options=GATEWAY_CLOCK_STATUS_OPTIONS,
+        state_class=None,
+        requires_gateway_available=True,
+        state_fn=_gateway_clock_status,
     ),
     MeltemGatewaySensorDescription(
         key="gateway_connected_devices",
@@ -805,8 +862,19 @@ class MeltemGatewayDiagnosticSensor(MeltemGatewayEntity, SensorEntity):
     """Expose local diagnostics and optionally polled gateway registers."""
 
     entity_description: MeltemGatewaySensorDescription
-    # Rolling-window request sample counts change on every poll and need not be stored.
-    _unrecorded_attributes = frozenset({"sample_count", "window_seconds"})
+    # Rolling-window sample counts and clock drift metadata need not be stored in recorder.
+    _unrecorded_attributes = frozenset(
+        {
+            "sample_count",
+            "window_seconds",
+            "drift_seconds",
+            "dst_type",
+            "tz_offset_minutes",
+            "expected_dst_type",
+            "expected_tz_offset_minutes",
+            "dst_rule_supported",
+        }
+    )
 
     def __init__(
         self,
@@ -846,10 +914,12 @@ class MeltemGatewayDiagnosticSensor(MeltemGatewayEntity, SensorEntity):
     def available(self) -> bool:
         if self.entity_description.optional_read_key is not None:
             return self._state().value is not None
+        if self.entity_description.requires_gateway_available:
+            return self.coordinator.last_update_success
         return super().available
 
     @property
-    def native_value(self) -> int | float | datetime | None:
+    def native_value(self) -> int | float | str | datetime | None:
         return self._state().value
 
     @property
@@ -1033,13 +1103,7 @@ class MeltemMoldRiskSensor(MeltemEntity, SensorEntity):
         )
 
     def _compute_assessment(self) -> MoldRiskAssessment | None:
-        state = self.room_state
-        if not self.coordinator.read_group_available(self.room.key, "flow"):
-            state = replace(state, extract_air_flow=None)
-        return room_mold_risk(
-            state,
-            surface_temperature=self.coordinator.room_surface_temperature(self.room.key),
-        )
+        return _building_physics.room_mold_risk(self.coordinator, self.room.key)
 
     @callback
     def _async_refresh_if_changed(self) -> None:

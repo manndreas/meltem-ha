@@ -1599,5 +1599,26 @@ describe("MeltemHeatRecoveryCard DOM rendering & interactions", () => {
     expect(warmingChip?.textContent?.trim()).toBe("Initializing…");
     expect(warmingChip?.classList.contains("is-error")).toBe(false);
     expect(warmingChip?.querySelector("ha-icon")?.getAttribute("icon")).toBe("mdi:progress-clock");
+
+    // Contextual HRV tooltip appears even when eff !== null during summer cooling or unbalanced flow.
+    push(
+      makeHrvRoomPayload({
+        outdoor_air_temperature: 31.0,
+        supply_air_temperature: 24.0,
+        extract_air_temperature: 23.0,
+        exhaust_temperature: 29.0,
+        supply_measured: 50,
+        extract_measured: 30,
+        heat_recovery_efficiency: 82,
+        heat_recovery_status: "ok",
+      }),
+    );
+    await card.updateComplete;
+    const contextTip = card.shadowRoot?.querySelector(".mv-hrv-zone-status mv-tooltip") as {
+      text?: string;
+    } | null;
+    expect(contextTip).not.toBeNull();
+    expect(contextTip?.text).toContain("Summer cold recovery");
+    expect(contextTip?.text).toContain("Unbalanced airflow");
   });
 });

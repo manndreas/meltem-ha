@@ -51,7 +51,10 @@ from custom_components.meltem_ventilation.const import (
 )
 from custom_components.meltem_ventilation.device_settings import DEVICE_SETTING_SPECS
 from custom_components.meltem_ventilation.frontend import const as frontend_const
-from custom_components.meltem_ventilation.frontend.ws_api import WIDGET_COMMAND_SPECS
+from custom_components.meltem_ventilation.frontend.ws_api import (
+    STATIC_WS_COMMANDS,
+    WIDGET_COMMAND_SPECS,
+)
 from custom_components.meltem_ventilation.modbus_client import PROFILE_SENSORS
 from custom_components.meltem_ventilation.number import (
     CONTROL_SETTING_DESCRIPTIONS,
@@ -1035,25 +1038,7 @@ class TestReleaseAndTestHarnessMetadata:
         )
 
         registered_ws_types = {
-            frontend_const.WS_TYPE_DASHBOARD_CONFIG,
-            frontend_const.WS_TYPE_START_SELF_TEST,
-            frontend_const.WS_TYPE_CANCEL_SELF_TEST,
-            frontend_const.WS_TYPE_START_UNIT_PAIRING,
-            frontend_const.WS_TYPE_CANCEL_UNIT_PAIRING,
-            frontend_const.WS_TYPE_COMPLETE_UNIT_PAIRING,
-            frontend_const.WS_TYPE_UNBIND_UNIT,
-            frontend_const.WS_TYPE_SYNC_GATEWAY_TIME_SETTINGS,
-            frontend_const.WS_TYPE_REBOOT_GATEWAY,
-            frontend_const.WS_TYPE_ACKNOWLEDGE_FILTER_CHECK,
-            frontend_const.WS_TYPE_SET_INTEGRATION_SETTINGS,
-            frontend_const.WS_TYPE_SET_UNIT_SETTINGS,
-            frontend_const.WS_TYPE_SYNC_DEVICE_SETTINGS,
-            frontend_const.WS_TYPE_COPY_DEVICE_SETTINGS,
-            frontend_const.WS_TYPE_REFRESH_SCHEDULE,
-            frontend_const.WS_TYPE_SAVE_SCHEDULE_POINT,
-            frontend_const.WS_TYPE_DELETE_SCHEDULE_POINT,
-            frontend_const.WS_TYPE_CLEAR_SCHEDULE,
-            frontend_const.WS_TYPE_COPY_SCHEDULE,
+            *(spec.ws_type for spec in STATIC_WS_COMMANDS),
             *(cmd for spec in WIDGET_COMMAND_SPECS for cmd in (spec.ws_type, spec.subscribe_type)),
         }
         assert registered_ws_types == backend_ws_types

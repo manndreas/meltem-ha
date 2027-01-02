@@ -34,6 +34,8 @@ export interface FlowTrackOptions {
   readonly easing?: string;
   /** Optional initial phase delay in ms (negative offsets stagger multi-strand streamlines). */
   readonly delayMs?: number;
+  /** Optional upper cap for WAAPI `playbackRate` (defaults to `MAX_SAFE_SYNC_RATE`). */
+  readonly maxRate?: number;
 }
 
 export interface FlowAnimationControllerOptions {
@@ -41,11 +43,15 @@ export interface FlowAnimationControllerOptions {
   readonly rampDurationMs?: number;
 }
 
+/** Upper safe playback-rate ceiling enforced in `sync()` to stay below WCAG 2.3.1 flicker limits. */
+export const MAX_SAFE_SYNC_RATE = 4;
+
 /** Standard 360° fan-rotor track using the WCAG 2.3.1 safe base period. */
 export const FAN_SPIN_TRACK: FlowTrackOptions = {
   keyframes: [{ transform: "rotate(0deg)" }, { transform: "rotate(360deg)" }],
   durationMs: FAN_BASE_DURATION_MS,
   easing: "linear",
+  maxRate: MAX_SAFE_FAN_RATE,
 };
 
 /** Create an SVG `strokeDashoffset` flow track for a given dash cycle length. */
@@ -72,12 +78,20 @@ interface TrackEntry {
   ramping: boolean;
 }
 
+interface ReconnectTrackSnapshot {
+  readonly el: Element;
+  readonly targetRate: number;
+  readonly track: FlowTrackOptions;
+}
+
 const _DEFAULT_RAMP_DURATION_MS = 1200;
 const _RATE_EPSILON = 1e-4;
 const _REDUCED_MOTION_QUERY = "(prefers-reduced-motion: reduce)";
 
-function _sanitizeRate(rate: number): number {
-  return typeof rate === "number" && Number.isFinite(rate) && rate > 0 ? rate : 0;
+function _sanitizeRate(rate: number, maxRate: number = MAX_SAFE_SYNC_RATE): number {
+  if (typeof rate !== "number" || !Number.isFinite(rate) || rate <= 0) return 0;
+  const safeMax = Number.isFinite(maxRate) && maxRate > 0 ? maxRate : MAX_SAFE_SYNC_RATE;
+  return Math.min(safeMax, rate);
 }
 
 function _formatRateAttr(rate: number): string {
@@ -98,6 +112,8 @@ export class FlowAnimationController implements ReactiveController {
   private readonly _host: FlowAnimationHost;
   private readonly _rampDurationMs: number;
   private readonly _entries = new Map<Element, TrackEntry>();
+  private _savedOnDisconnect: ReconnectTrackSnapshot[] = [];
+  private _wasDisconnected = false;
   private _paused = false;
   private _reducedMotion = false;
   private _rafId: number | null = null;
@@ -132,6 +148,12 @@ export class FlowAnimationController implements ReactiveController {
 
   private _resolveWindow(): Window | null {
     return this._host.ownerDocument?.defaultView ?? (typeof window !== "undefined" ? window : null);
+  }
+
+  private _hasPerfNow(): boolean {
+    const win = this._resolveWindow();
+    const perf = win?.performance ?? (typeof performance !== "undefined" ? performance : null);
+    return typeof perf?.now === "function";
   }
 
   private _now(): number {
@@ -188,7 +210,7 @@ export class FlowAnimationController implements ReactiveController {
     this._rafWin = null;
     if (this._paused || this._reducedMotion) return;
 
-    const now = Number.isFinite(timestamp) ? timestamp : this._now();
+    const now = this._hasPerfNow() && Number.isFinite(timestamp) ? timestamp : this._now();
     let needsNextFrame = false;
 
     for (const [el, entry] of Array.from(this._entries.entries())) {
@@ -336,7 +358,7 @@ export class FlowAnimationController implements ReactiveController {
    */
   sync(el: Element | null | undefined, targetRate: number, track: FlowTrackOptions): void {
     if (!el) return;
-    const safeTarget = _sanitizeRate(targetRate);
+    const safeTarget = _sanitizeRate(targetRate, track.maxRate);
     el.setAttribute("data-mv-rate", _formatRateAttr(this._reducedMotion ? 0 : safeTarget));
 
     let entry = this._entries.get(el);
@@ -388,6 +410,11 @@ export class FlowAnimationController implements ReactiveController {
       return;
     }
 
+    if (this._paused && safeTarget <= 0) {
+      this._cancelEntryAnimation(entry);
+      return;
+    }
+
     if (!entry.anim) {
       // Spin up smoothly from a tiny positive rate when transitioning from stopped -> running.
       const startRate = this._rampDurationMs > 0 ? Math.min(0.05, safeTarget) : safeTarget;
@@ -413,7 +440,7 @@ export class FlowAnimationController implements ReactiveController {
 
   /** Convenience helper for 4-blade fan icons capped strictly at `MAX_SAFE_FAN_RATE`. */
   syncFan(el: Element | null | undefined, rate: number): void {
-    const capped = Math.min(MAX_SAFE_FAN_RATE, _sanitizeRate(rate));
+    const capped = _sanitizeRate(rate, MAX_SAFE_FAN_RATE);
     this.sync(el, capped, FAN_SPIN_TRACK);
   }
 
@@ -462,6 +489,9 @@ export class FlowAnimationController implements ReactiveController {
   /** Stop tracking a single element and cancel its active WAAPI animation. */
   untrack(el: Element | null | undefined): void {
     if (!el) return;
+    if (this._savedOnDisconnect.length > 0) {
+      this._savedOnDisconnect = this._savedOnDisconnect.filter((item) => item.el !== el);
+    }
     const entry = this._entries.get(el);
     if (!entry) return;
     this._cancelEntryAnimation(entry);
@@ -474,6 +504,11 @@ export class FlowAnimationController implements ReactiveController {
 
   /** Cancel and remove disconnected elements (or elements absent from `activeElements`). */
   prune(activeElements?: ReadonlySet<Element>): void {
+    if (this._savedOnDisconnect.length > 0) {
+      this._savedOnDisconnect = this._savedOnDisconnect.filter(
+        (item) => item.el.isConnected && (!activeElements || activeElements.has(item.el)),
+      );
+    }
     for (const [el, entry] of Array.from(this._entries.entries())) {
       if (!el.isConnected || (activeElements && !activeElements.has(el))) {
         this._cancelEntryAnimation(entry);
@@ -487,14 +522,33 @@ export class FlowAnimationController implements ReactiveController {
 
   hostConnected(): void {
     this._attachMediaQuery();
+    if (this._wasDisconnected) {
+      this._wasDisconnected = false;
+      const saved = this._savedOnDisconnect;
+      this._savedOnDisconnect = [];
+      for (const item of saved) {
+        if (item.el.isConnected) {
+          this.sync(item.el, item.targetRate, item.track);
+        }
+      }
+      this._host.requestUpdate();
+    }
   }
 
   hostDisconnected(): void {
     this._stopRaf();
     this._detachMediaQuery();
-    for (const entry of this._entries.values()) {
+    this._paused = false;
+    this._savedOnDisconnect = [];
+    for (const [el, entry] of this._entries.entries()) {
+      this._savedOnDisconnect.push({
+        el,
+        targetRate: entry.targetRate,
+        track: entry.track,
+      });
       this._cancelEntryAnimation(entry);
     }
     this._entries.clear();
+    this._wasDisconnected = true;
   }
 }

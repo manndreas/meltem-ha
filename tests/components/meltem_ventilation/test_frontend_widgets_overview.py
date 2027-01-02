@@ -148,7 +148,11 @@ class TestWidgetPrimitivesAndRoomResolution:
         assert dev_id is not None
         assert build_room_overview_response(hass, unit=dev_id)["unit_key"] == "slave_2"
         assert build_room_overview_response(hass, unit="nonexistent")["found"] is False
-        assert build_room_overview_response(hass)["found"] is False
+        # Omitting unit/entity falls back to the first ordered room for single-room card previews,
+        # while default resolve_room() without allow_first_fallback remains strict for mutations.
+        assert build_room_overview_response(hass)["unit_key"] == "slave_2"
+        assert resolve_room(hass, coord) is None
+        assert resolve_room(hass, coord, allow_first_fallback=True) == room_a
         assert build_room_overview_response(hass, entity_id="sensor.missing")["found"] is False
 
         # Sensitive diagnostic entity IDs never leak into house/room payloads.
@@ -542,6 +546,65 @@ class TestWidgetPrimitivesAndRoomResolution:
             )
             is False
         )
+
+    async def test_single_room_card_picker_preview_fallback_on_multi_unit_setup(
+        self, hass: HomeAssistant
+    ) -> None:
+        from custom_components.meltem_ventilation.const import CONF_ROOM_ORDER, CONF_ROOM_SORT_MODE
+        from custom_components.meltem_ventilation.frontend import (
+            build_climate_history_meta_response,
+            build_unit_schedule_response,
+            build_unit_settings_response,
+        )
+
+        living = RoomConfig(key="slave_2", name="Living Room", profile="ii_fc", slave=2)
+        office = RoomConfig(key="slave_3", name="Office", profile="ii_f", slave=3)
+        state = with_fresh_read_groups(
+            RoomState(supply_air_flow=40, extract_air_flow=40, operation_mode="manual"),
+            "flow",
+            "flow_control",
+        )
+        _entry, coord = attach_loaded_entry(
+            hass,
+            rooms=[living, office],
+            states={"slave_2": state, "slave_3": state},
+            options={
+                CONF_ROOM_SORT_MODE: "custom",
+                CONF_ROOM_ORDER: ["slave_3", "slave_2"],
+            },
+            transport_diag={"seconds_since_any_answer": 2.0},
+        )
+
+        # Card Picker previews omit unit/entity_id and fall back to the first configured room
+        # across all 5 single-room cards (room, hrv -> room_overview; climate_chart; unit_settings;
+        # schedule).
+        room_preview = build_room_overview_response(hass)
+        assert room_preview["found"] is True
+        assert room_preview["unit_key"] == "slave_3"
+
+        climate_preview = build_climate_history_meta_response(hass, scope="room")
+        assert climate_preview["found"] is True
+        assert climate_preview["scope"] == "room"
+        assert climate_preview["unit_key"] == "slave_3"
+
+        settings_preview = build_unit_settings_response(hass)
+        assert settings_preview["found"] is True
+        assert settings_preview["unit_key"] == "slave_3"
+
+        schedule_preview = build_unit_schedule_response(hass)
+        assert schedule_preview["found"] is True
+        assert schedule_preview["unit_key"] == "slave_3"
+
+        # Explicitly provided unknown unit/entity IDs still fail cleanly (no fallback masking).
+        assert build_room_overview_response(hass, unit="unknown_unit")["found"] is False
+        assert build_room_overview_response(hass, entity_id="sensor.unknown")["found"] is False
+        assert (
+            build_climate_history_meta_response(hass, scope="room", unit="unknown_unit")["found"]
+            is False
+        )
+        assert build_unit_settings_response(hass, unit="unknown_unit")["found"] is False
+        assert build_unit_schedule_response(hass, unit="unknown_unit")["found"] is False
+        assert resolve_room(hass, coord) is None
 
 
 class TestHouseAndCrossVentilationWidgets:

@@ -721,9 +721,7 @@ class TestOptionsFlow:
         assert result.get("type") == FlowResultType.CREATE_ENTRY
         (added,) = _units(entry)
         expected_profile = "ii_plain" if action == "correct" else "s_plain"
-        expected_title = (
-            "Meltem M-WRG-II (R000003)" if action == "correct" else "Meltem M-WRG-S (R000003)"
-        )
+        expected_title = "Meltem M-WRG-II" if action == "correct" else "Meltem M-WRG-S"
         assert (added.unique_id, added.title) == ("3", expected_title)
         assert dict(added.data) == {
             "key": "slave_3",
@@ -1090,7 +1088,7 @@ class TestOptionsFlow:
             by_slave[2].data["key"],
             by_slave[2].data["app_setup_code"],
             by_slave[2].data[CONF_NAME_IS_DEVICE_NAME],
-        ) == ("2", "Meltem M-WRG-II (R0000CC)", "slave_2_2", "R0000CC", True)
+        ) == ("2", "Meltem M-WRG-II", "slave_2_2", "R0000CC", True)
 
     async def test_rescan_does_not_hijack_removed_unit_subentry_on_key_collision(
         self, hass: HomeAssistant, entry: MockConfigEntry

@@ -133,7 +133,7 @@ DATA_HEALTH_DESCRIPTION = BinarySensorEntityDescription(
 FILTER_CHECK_RECOMMENDED_DESCRIPTION = BinarySensorEntityDescription(
     key="filter_check_recommended",
     entity_category=EntityCategory.DIAGNOSTIC,
-    entity_registry_enabled_default=False,
+    entity_registry_enabled_default=True,
 )
 
 
@@ -360,10 +360,26 @@ class MeltemFilterCheckRecommendedBinarySensor(MeltemEntity, BinarySensorEntity)
 
     @property
     def extra_state_attributes(self) -> Mapping[str, object]:
+        threshold_days = self.coordinator.filter_check_config().effective_threshold_days
         store = self.coordinator.filter_maintenance
-        acknowledged = store.is_check_acknowledged(self.room.key) if store is not None else False
+        current_days = (
+            self.room_state.days_until_filter_change
+            if self.coordinator.last_update_success
+            and self.coordinator.room_available(self.room.key)
+            and self.coordinator.read_group_available(self.room.key, "filter")
+            else None
+        )
+        acknowledged = (
+            store.is_check_acknowledged(
+                self.room.key,
+                threshold_days=threshold_days,
+                current_days=current_days,
+            )
+            if store is not None
+            else False
+        )
         return {
             "acknowledged": acknowledged,
-            "threshold_days": self.coordinator.filter_check_config().effective_threshold_days,
+            "threshold_days": threshold_days,
             "heating_season_hint": self.coordinator.filter_heating_season_hint(self.room.key),
         }

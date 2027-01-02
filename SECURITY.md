@@ -46,11 +46,20 @@ security issues.
   day-to-day ventilation. Static asset registration exposes only the compiled
   frontend bundle (`bundle/meltem-ventilation-strategy.js` and `bundle/chunks/`)
   and never overwrites foreign Lovelace dashboards or panels.
-- All 38 `meltem_ventilation/*` WebSocket commands (`frontend/ws_api.py`)
-  comprise **21** strictly read-only commands (1 dashboard configuration
-  command, 10 one-shot card queries, and 10 push subscriptions) that perform
-  zero Modbus I/O, plus **17** admin-only control, configuration,
-  commissioning, and maintenance commands:
+- All 43 `meltem_ventilation/*` WebSocket commands (`frontend/ws_api.py`)
+  comprise **21** non-admin-accessible strictly read-only commands (1 dashboard
+  configuration command, 10 one-shot card queries, and 10 push subscriptions)
+  that perform zero Modbus I/O, **2** public active-user cross-ventilation
+  favorite commands (`meltem_ventilation/save_cross_vent_favorite` and
+  `meltem_ventilation/delete_cross_vent_favorite`, requiring an active
+  authenticated Home Assistant user, storing up to 5 validated favorites per
+  config entry with zero Modbus I/O), plus **20** admin-only commands (**2**
+  zero-Modbus-I/O integration-settings read/subscription commands and **18**
+  control, configuration, commissioning, and maintenance mutations):
+  - Integration & dashboard settings:
+    `meltem_ventilation/integration_settings`,
+    `meltem_ventilation/subscribe_integration_settings`,
+    `meltem_ventilation/set_integration_settings`
   - Self-test: `meltem_ventilation/start_self_test`,
     `meltem_ventilation/cancel_self_test`
   - Filter maintenance: `meltem_ventilation/acknowledge_filter_check`
@@ -70,14 +79,17 @@ security issues.
     `meltem_ventilation/reboot_gateway`
 
   Every admin-only command is guarded by `@websocket_api.require_admin`,
-  fail-closed `_connection_is_admin` (`connection.user.is_admin is True`)
-  checks, bounded input schemas that reject oversized strings, control
-  characters, and unknown view/section/scope/group values, and uniform
-  `entry_id`-scoped secret redaction on all WebSocket action error responses.
-  Active push subscriptions (`frontend/subscriptions.py`) are capped at `64`
-  per WebSocket connection (`too_many_subscriptions`) to bound listener
-  fan-out, and duplicate message IDs tear down prior subscriptions before
-  re-registering.
+  fail-closed `_connection_is_admin` (`connection.user.is_admin is True` and
+  `getattr(connection.user, "is_active", True) is True`) checks, bounded input
+  schemas that reject oversized strings, control characters, and unknown
+  view/section/scope/group values, and uniform `entry_id`-scoped secret
+  redaction on all WebSocket action error responses. Active admin-only
+  `subscribe_integration_settings` subscriptions terminate immediately without
+  emitting further payloads if admin privileges are revoked or the account is
+  deactivated. Active push subscriptions (`frontend/subscriptions.py`) are
+  capped at `64` per WebSocket connection (`too_many_subscriptions`) to bound
+  listener fan-out, and duplicate message IDs tear down prior subscriptions
+  before re-registering.
 - Curated filter replacement reference guides (`reference_facts.py`) expose
   read-only manufacturer links strictly under `https://shop.meltem.com/`
   (series catalog pages and article search URLs derived from curated numeric
@@ -88,13 +100,26 @@ security issues.
   `meltem_ventilation.export_dashboard_config` YAML/JSON export service action
   is admin-only.
 - WebSocket builders default to fail-closed (`is_admin=False`) and evaluate
-  `connection.user.is_admin is True` (failing closed when missing or
-  non-boolean) on every one-shot call and on every live subscription push so
-  admin revocation takes effect immediately. Non-admin users never receive
-  `/config/...` admin URLs, raw redacted transport/write error strings,
-  writable unit-setting entity IDs, the gateway diagnostic reset button entity
-  ID, `can_manage: true` in `meltem_ventilation/filter_maintenance` payloads,
-  or `issue_report_url` and `self_test` fields in `system_health` payloads.
+  `_connection_is_admin` (`connection.user.is_admin is True` and active user,
+  failing closed when missing or non-boolean) on every one-shot call and on
+  every live subscription push so admin revocation takes effect immediately.
+  `meltem_ventilation/integration_settings` and
+  `meltem_ventilation/subscribe_integration_settings` are strictly admin-only
+  (`Unauthorized` for non-admin users), preventing non-admin exposure of
+  external surface/outdoor sensor entity IDs, Modbus request-rate throttling,
+  commissioning slot lists, and `gateway.self_test_running`. Across
+  non-admin-accessible widgets, non-admin users never receive `/config/...`
+  admin URLs, raw redacted transport/write error strings, writable
+  unit-setting entity IDs, the gateway diagnostic reset button entity ID, or
+  `can_manage: true` in `meltem_ventilation/filter_maintenance` payloads.
+  Non-admin `system_health` payloads additionally omit gateway
+  hardware/firmware metadata (`model_id`, `sw_version`, `sw_build_date`),
+  clock status (`"unknown"`), commissioning slot availability (`free_slaves`,
+  `free_slot_count`), unit Modbus slave addresses, transport error
+  classifications (`last_job_error_kind`, `last_room_error_kind`), admin-only
+  write confirmations (`device_setting:*`, `control_setting:*`,
+  `external_input:*`), `can_manage_gateway`, `pairing`, `issue_report_url`,
+  and `self_test`.
 
 ### Non-Admin vs. Admin Authorization Matrix
 
@@ -116,7 +141,9 @@ security issues.
   - `meltem_ventilation.set_airflow`,
     `meltem_ventilation.set_cross_ventilation`, and read-only cached
     `meltem_ventilation.get_schedule` (`refresh: false`, default)
-    (`services.py`)
+    (`services.py`), plus saving and deleting cross-ventilation favorites
+    (`meltem_ventilation/save_cross_vent_favorite` and
+    `meltem_ventilation/delete_cross_vent_favorite` in `frontend/ws_api.py`)
 - **Admin-only entities (`Unauthorized` for non-admin interactive users):**
   - Writing unit configuration settings (`MeltemControlSettingNumber`,
     `MeltemExternalInputNumber`, and `MeltemDeviceSettingNumber` in
@@ -129,11 +156,17 @@ security issues.
     `_MeltemAdminGatewayButton` to block both the gateway action and pre-auth
     `ButtonEntity` press-timestamp mutation until admin verification succeeds
 - **Admin-only service actions & WebSocket commands (`Unauthorized` for
-  non-admin interactive users):**
+  non-admin interactive users; 12 of the 15 service actions plus 20 admin-only
+  WebSocket commands):**
+  - Reading, subscribing to, or updating integration and dashboard settings
+    (`meltem_ventilation/integration_settings`,
+    `meltem_ventilation/subscribe_integration_settings`, and
+    `meltem_ventilation/set_integration_settings` in `frontend/ws_api.py`)
   - Exporting Lovelace dashboard YAML/JSON configuration
     (`meltem_ventilation.export_dashboard_config` in `services.py`)
   - Running or cancelling per-unit self-tests
-    (`meltem_ventilation.run_self_test` in `services.py`, and
+    (`meltem_ventilation.run_self_test` and
+    `meltem_ventilation.cancel_self_test` in `services.py`, and
     `meltem_ventilation/start_self_test` / `meltem_ventilation/cancel_self_test`
     in `frontend/ws_api.py`)
   - Acknowledging intermediate filter check reminders
@@ -185,7 +218,12 @@ security issues.
   (including redacted per-group `last_error` strings on
   `binary_sensor.<unit>_data_health`) to authenticated users, whereas Meltem's
   custom WebSocket payloads omit raw error details entirely for non-admin
-  connections.
+  connections. Default generated device/subentry names (`flow_helpers.py`)
+  never embed `app_setup_code` (`Rxxxxxx`), keeping setup credentials out of
+  entity IDs and UI payloads. If an administrator explicitly enables the
+  disabled-by-default diagnostic entity `sensor.<unit>_app_setup_code`, its
+  state is subject to Home Assistant's standard state-machine read permissions
+  (visible to all authenticated Home Assistant users).
 - **Slave-1 transport allowlist & permanent factory-reset block
   ([ADR-12](./docs/dev/ADRS.md#adr-12-local-100-offline-commissioning-slave-1-transport-guardrails-eu-dst-winter-offset-sync-and-shadow-dom-native-dialogs)):**
   The shared `PolicyUnit` choke point in `device/transport.py` permanently
@@ -225,28 +263,17 @@ security issues.
 
 ### Developer Deploy Tooling (`tools/deploy_ha.py`)
 
-- The repository-only CLI (`tools/deploy_ha.py`, backed by `tools/_ha_deploy/`,
-  not packaged in releases) installs or updates the local integration (and
-  optionally syncs `blueprints/automation/meltem_ventilation/` via
-  `--blueprints`) or restores official GitHub Releases over SSH or a local
-  mounted Home Assistant config directory.
+- The streamlined repository-only CLI (`tools/deploy_ha.py`, not packaged in
+  releases) installs or updates the local integration (and optionally syncs
+  `blueprints/automation/meltem_ventilation/` via `--blueprints`) or restores
+  official GitHub Releases over SSH or a local mounted Home Assistant config
+  directory. It runs in dry-run mode by default unless `--apply` is passed.
 - It reads SSH and optional Home Assistant REST API credentials from a local
   gitignored `.env` file (see [`.env.example`](./.env.example); use
-  `chmod 600 .env`). `.env` loading rejects symbolic links (`O_NOFOLLOW`),
-  non-regular files, world-writable files, control characters, and files larger
-  than `1 MiB`.
-- SSH transport enforces host-key verification (`yes` or `accept-new`;
-  disabling verification is disallowed) and disables TTY/agent/X11/port
-  forwarding. Authenticated Home Assistant API calls block all HTTP redirects
-  (`NoRedirectHandler`) to prevent token leakage, enforce TLS `>= 1.2` with
-  certificate verification enabled by default, warn explicitly on non-loopback
-  cleartext `http://` URLs or `HA_VERIFY_TLS=false`, and redact tokens,
-  passwords, and ANSI/VT terminal escapes from error and log output.
-- Archive packaging and extraction reject path traversal, symlinks, special
-  files, excessive file counts/sizes, and compression bombs
-  (`MAX_COMPRESSION_RATIO = 100.0`), and apply updates via same-filesystem
-  atomic directory swaps with pre-deploy backups. Archive traversal, argument
-  injection, or credential leakage in repository tooling is in scope.
+  `chmod 600 .env`), enforces SSH host-key verification, uses TLS verification
+  by default on Home Assistant REST API requests, and redacts credentials from
+  error output. Argument injection, path traversal, or credential leakage in
+  repository tooling is in scope.
 
 ## Out of Scope
 

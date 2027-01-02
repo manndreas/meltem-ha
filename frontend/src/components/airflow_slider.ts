@@ -89,7 +89,7 @@ export class MeltemAirflowSlider extends LitElement {
       .mv-track-shell {
         box-sizing: border-box;
         position: relative;
-        height: var(--mv-slider-height, 36px);
+        height: var(--mv-slider-height, 40px);
         border-radius: var(--mv-track-radius, var(--mv-radius-m));
         background: var(--mv-surface-recessed);
         border: none;
@@ -379,16 +379,32 @@ export class MeltemAirflowSlider extends LitElement {
         }
 
         .mv-fill {
+          forced-color-adjust: none;
           background-color: Highlight;
+          background-image: none;
+        }
+
+        .mv-track-shell.is-auto .mv-fill {
+          forced-color-adjust: none;
+          background-color: Highlight;
+          background-image: repeating-linear-gradient(
+            var(--mv-hatch-angle),
+            transparent 0 6px,
+            HighlightText 6px 9px
+          );
+          border-block: 2px dashed HighlightText;
         }
 
         .mv-handle {
+          forced-color-adjust: none;
           background: HighlightText;
+          outline: 1px solid Highlight;
           box-shadow: none;
         }
 
         .mv-handle.is-at-min {
           background: CanvasText;
+          outline: none;
         }
 
         .mv-drag-bubble {
@@ -402,6 +418,11 @@ export class MeltemAirflowSlider extends LitElement {
           background: CanvasText;
           border-color: Canvas;
           box-shadow: none;
+        }
+
+        .mv-soft-limit-zone {
+          border-inline-start: 2px dashed CanvasText;
+          background: Canvas;
         }
       }
 
@@ -466,8 +487,18 @@ export class MeltemAirflowSlider extends LitElement {
   private _kbCommitTimer: ReturnType<typeof setTimeout> | null = null;
   private _pendingKeyboardValue: number | null = null;
   private _pointerEndTimer: ReturnType<typeof setTimeout> | null = null;
+  private _nativeSuppressTimer: ReturnType<typeof setTimeout> | null = null;
+  private _suppressNativeEvents = false;
   private _activePointerId: number | null = null;
+  private _capturedPointerId: number | null = null;
+  private _pointerInput: HTMLInputElement | null = null;
   private _pointerWindow: Window | null = null;
+  private _pointerMode: "none" | "native" | "custom" | "touch-pending" = "none";
+  private _pointerStartX = 0;
+  private _pointerStartY = 0;
+  private _pointerStartValue = 0;
+  private _pointerTappedValue = 0;
+  private _pointerSawDifferentValue = false;
 
   constructor() {
     super();
@@ -528,19 +559,59 @@ export class MeltemAirflowSlider extends LitElement {
     }
   }
 
+  private _clearNativeSuppressTimer(): void {
+    if (this._nativeSuppressTimer !== null) {
+      clearTimeout(this._nativeSuppressTimer);
+      this._nativeSuppressTimer = null;
+    }
+    this._suppressNativeEvents = false;
+  }
+
+  private _armNativeSuppress(): void {
+    this._clearNativeSuppressTimer();
+    this._suppressNativeEvents = true;
+    this._nativeSuppressTimer = unrefTimer(
+      setTimeout(() => {
+        this._nativeSuppressTimer = null;
+        this._suppressNativeEvents = false;
+      }, 0),
+    );
+  }
+
+  private _releasePointerCapture(): void {
+    const input = this._pointerInput;
+    const pointerId = this._capturedPointerId;
+    this._capturedPointerId = null;
+    if (input && pointerId !== null && typeof input.releasePointerCapture === "function") {
+      try {
+        if (typeof input.hasPointerCapture !== "function" || input.hasPointerCapture(pointerId)) {
+          input.releasePointerCapture(pointerId);
+        }
+      } catch {
+        // Ignore if capture was already released by the browser.
+      }
+    }
+  }
+
   private _detachPointerListeners(): void {
+    this._releasePointerCapture();
     const win = this._pointerWindow;
     if (win) {
+      win.removeEventListener("pointermove", this._onWindowPointerMove);
       win.removeEventListener("pointerup", this._onWindowPointerUp);
       win.removeEventListener("pointercancel", this._onWindowPointerCancel);
       this._pointerWindow = null;
     }
     this._activePointerId = null;
+    this._pointerInput = null;
+    this._pointerMode = "none";
+    this._pointerSawDifferentValue = false;
   }
 
   private _cleanupPointerTracking(): void {
     this._detachPointerListeners();
     this._clearPointerEndTimer();
+    this._clearNativeSuppressTimer();
   }
 
   private _cancelDraft(): void {
@@ -582,11 +653,114 @@ export class MeltemAirflowSlider extends LitElement {
     }
   }
 
+  private _setPointerPreview(next: number): void {
+    if (next !== this._pointerStartValue) {
+      this._pointerSawDifferentValue = true;
+    }
+    if (this._pointerInput) {
+      this._pointerInput.value = String(next);
+    }
+    if (this._draft === next) return;
+    this._draft = next;
+    this.dispatchEvent(
+      new CustomEvent("airflow-preview", {
+        detail: { value: next },
+        bubbles: true,
+        composed: true,
+      }),
+    );
+  }
+
+  private _valueFromClientX(clientX: number, rect?: DOMRect): number {
+    const box =
+      rect ??
+      this.shadowRoot?.querySelector<HTMLElement>(".mv-track-shell")?.getBoundingClientRect();
+    const { lo, hi } = this._bounds();
+    if (!box || box.width <= 0 || !Number.isFinite(clientX)) {
+      return this._clamp(this.value);
+    }
+    const win = this._getWindow();
+    const isRtl = win ? win.getComputedStyle(this).direction === "rtl" : false;
+    const rawRatio = isRtl ? (box.right - clientX) / box.width : (clientX - box.left) / box.width;
+    const ratio = Math.min(1, Math.max(0, rawRatio));
+    return this._snapToStep(lo + ratio * (hi - lo));
+  }
+
+  private readonly _onWindowPointerMove = (ev: PointerEvent): void => {
+    if (this._activePointerId !== null && ev.pointerId !== this._activePointerId) {
+      return;
+    }
+    if (this.disabled || !Number.isFinite(ev.clientX)) return;
+
+    if (this._pointerMode === "touch-pending") {
+      const dx = Math.abs(ev.clientX - this._pointerStartX);
+      const dy = Math.abs((Number.isFinite(ev.clientY) ? ev.clientY : 0) - this._pointerStartY);
+      if (dy > 8 && dy > dx) {
+        this._detachPointerListeners();
+        return;
+      }
+      if (dx >= 6 && dx >= dy) {
+        this._pointerMode = "custom";
+        const input = this._pointerInput;
+        if (
+          input &&
+          typeof ev.pointerId === "number" &&
+          typeof input.setPointerCapture === "function"
+        ) {
+          try {
+            input.setPointerCapture(ev.pointerId);
+            this._capturedPointerId = ev.pointerId;
+          } catch {
+            this._capturedPointerId = null;
+          }
+        }
+        this._setPointerPreview(this._valueFromClientX(ev.clientX));
+      }
+      return;
+    }
+
+    if (this._pointerMode === "custom") {
+      this._setPointerPreview(this._valueFromClientX(ev.clientX));
+    }
+  };
+
   private readonly _onWindowPointerUp = (ev: PointerEvent): void => {
     if (this._activePointerId !== null && ev.pointerId !== this._activePointerId) {
       return;
     }
+    const mode = this._pointerMode;
+    const startVal = this._pointerStartValue;
+    const tappedVal = this._pointerTappedValue;
+    const sawDiff = this._pointerSawDifferentValue;
+    const draftVal = this._draft;
+    const input = this._pointerInput;
     this._detachPointerListeners();
+
+    if (mode === "touch-pending") {
+      const finalVal = Number.isFinite(ev.clientX) ? this._valueFromClientX(ev.clientX) : tappedVal;
+      this._armNativeSuppress();
+      if (input) {
+        input.value = String(finalVal);
+      }
+      if (finalVal !== startVal || this.autoModulated) {
+        this._emitCommit(finalVal);
+      }
+      return;
+    }
+
+    if (mode === "custom") {
+      const finalVal = draftVal ?? tappedVal;
+      this._armNativeSuppress();
+      if (finalVal !== startVal || this.autoModulated) {
+        this._emitCommit(finalVal);
+      } else if (sawDiff) {
+        this._cancelDraft();
+      } else {
+        this._draft = null;
+      }
+      return;
+    }
+
     if (this._draft !== null) {
       this._clearPointerEndTimer();
       this._pointerEndTimer = unrefTimer(
@@ -633,16 +807,69 @@ export class MeltemAirflowSlider extends LitElement {
   private _onPointerDown(ev: PointerEvent): void {
     if (this.disabled) return;
     if (ev.pointerType === "mouse" && ev.button !== 0) return;
+    if (ev.pointerType === "touch" && ev.isPrimary === false) return;
     if (this._pointerWindow !== null) return;
     this._cancelKeyboardCommit();
     this._clearPointerEndTimer();
+    this._clearNativeSuppressTimer();
     this._activePointerId = typeof ev.pointerId === "number" ? ev.pointerId : null;
     const win = this._getWindow();
-    if (win) {
-      this._pointerWindow = win;
+    if (!win) return;
+
+    const input = ev.currentTarget instanceof HTMLInputElement ? ev.currentTarget : null;
+    const track = this.shadowRoot?.querySelector<HTMLElement>(".mv-track-shell");
+    const trackRect = track?.getBoundingClientRect();
+    const isKnownPointerType =
+      ev.pointerType === "mouse" || ev.pointerType === "touch" || ev.pointerType === "pen";
+    const hasTrackGeometry =
+      isKnownPointerType &&
+      Boolean(trackRect && trackRect.width > 0) &&
+      typeof ev.clientX === "number" &&
+      Number.isFinite(ev.clientX);
+
+    this._pointerWindow = win;
+    this._pointerInput = input;
+
+    if (!hasTrackGeometry || !trackRect) {
+      this._pointerMode = "native";
       win.addEventListener("pointerup", this._onWindowPointerUp);
       win.addEventListener("pointercancel", this._onWindowPointerCancel);
+      return;
     }
+
+    this._pointerStartX = ev.clientX;
+    this._pointerStartY = Number.isFinite(ev.clientY) ? ev.clientY : 0;
+    this._pointerStartValue = this._clamp(this.value);
+    this._pointerTappedValue = this._valueFromClientX(ev.clientX, trackRect);
+    this._pointerSawDifferentValue = false;
+
+    win.addEventListener("pointermove", this._onWindowPointerMove);
+    win.addEventListener("pointerup", this._onWindowPointerUp);
+    win.addEventListener("pointercancel", this._onWindowPointerCancel);
+
+    if (ev.pointerType === "touch") {
+      // Wait for either horizontal drag intent or single-tap release so vertical page scroll stays smooth.
+      this._pointerMode = "touch-pending";
+      return;
+    }
+
+    // Mouse / pen: immediately update to tapped track coordinate and capture pointer for smooth drag.
+    this._pointerMode = "custom";
+    ev.preventDefault();
+    input?.focus?.({ preventScroll: true });
+    if (
+      input &&
+      typeof ev.pointerId === "number" &&
+      typeof input.setPointerCapture === "function"
+    ) {
+      try {
+        input.setPointerCapture(ev.pointerId);
+        this._capturedPointerId = ev.pointerId;
+      } catch {
+        this._capturedPointerId = null;
+      }
+    }
+    this._setPointerPreview(this._pointerTappedValue);
   }
 
   private _onPointerCancel(): void {
@@ -666,10 +893,38 @@ export class MeltemAirflowSlider extends LitElement {
     return { lo, hi };
   }
 
+  private _stepValue(): number {
+    return Number.isFinite(this.step) && this.step > 0 ? this.step : 1;
+  }
+
+  private _stepDecimals(step: number): number {
+    if (Number.isInteger(step)) return 0;
+    const str = step.toString();
+    if (str.includes("e-")) {
+      const exp = Number.parseInt(str.split("e-")[1] ?? "0", 10);
+      return Number.isFinite(exp) ? Math.min(6, Math.max(0, exp)) : 0;
+    }
+    const dot = str.indexOf(".");
+    return dot === -1 ? 0 : Math.min(6, str.length - dot - 1);
+  }
+
   private _clamp(raw: number): number {
     const { lo, hi } = this._bounds();
     const val = Number.isFinite(raw) ? raw : lo;
-    return Math.min(hi, Math.max(lo, Math.round(val)));
+    const step = this._stepValue();
+    const decimals = this._stepDecimals(step);
+    const rounded = decimals > 0 ? Number(val.toFixed(decimals)) : Math.round(val);
+    return Math.min(hi, Math.max(lo, rounded));
+  }
+
+  private _snapToStep(raw: number): number {
+    const { lo, hi } = this._bounds();
+    const step = this._stepValue();
+    const clamped = Math.min(hi, Math.max(lo, Number.isFinite(raw) ? raw : lo));
+    const snapped = lo + Math.round((clamped - lo) / step) * step;
+    const decimals = this._stepDecimals(step);
+    const rounded = decimals > 0 ? Number(snapped.toFixed(decimals)) : Math.round(snapped);
+    return Math.min(hi, Math.max(lo, rounded));
   }
 
   private _parseInputValue(input: HTMLInputElement): number {
@@ -683,7 +938,7 @@ export class MeltemAirflowSlider extends LitElement {
   }
 
   private _onInput(ev: Event): void {
-    if (this.disabled) return;
+    if (this.disabled || this._suppressNativeEvents || this._pointerMode === "custom") return;
     const input = ev.target as HTMLInputElement;
     const next = this._parseInputValue(input);
     if (this._draft === next) return;
@@ -698,7 +953,7 @@ export class MeltemAirflowSlider extends LitElement {
   }
 
   private _onChange(ev: Event): void {
-    if (this.disabled) return;
+    if (this.disabled || this._suppressNativeEvents || this._pointerMode === "custom") return;
     const input = ev.target as HTMLInputElement;
     const next = this._parseInputValue(input);
     this._cleanupPointerTracking();
@@ -758,11 +1013,12 @@ export class MeltemAirflowSlider extends LitElement {
   }
 
   protected override render(): TemplateResult {
+    const { lo, hi } = this._bounds();
     const active = this._clamp(this._draft ?? this.value);
     const fillPct = this._percentOf(active);
     const fillFrac = fillPct / 100;
-    const isZero = active <= 0;
-    const fillEdgeClass = isZero ? "is-at-min" : fillFrac >= 1 ? "is-at-max" : "";
+    const isAtMin = active <= lo;
+    const fillEdgeClass = isAtMin ? "is-at-min" : fillFrac >= 1 ? "is-at-max" : "";
     const clampedMeasured =
       typeof this.measured === "number" && Number.isFinite(this.measured)
         ? this._clamp(this.measured)
@@ -771,8 +1027,7 @@ export class MeltemAirflowSlider extends LitElement {
       clampedMeasured !== null && Math.abs(clampedMeasured - active) >= _MEASURED_MARKER_MIN_DELTA;
     const measuredPct = showMeasured ? this._percentOf(clampedMeasured) : 0;
     const ticks = this.showTicks ? this._tickValues() : [];
-    const { lo, hi } = this._bounds();
-    const step = Number.isFinite(this.step) && this.step > 0 ? this.step : 1;
+    const step = this._stepValue();
     const clampedSoftMax =
       typeof this.softMax === "number" && Number.isFinite(this.softMax) && this.softMax >= lo
         ? this._clamp(this.softMax)
@@ -793,8 +1048,9 @@ export class MeltemAirflowSlider extends LitElement {
     const unit = this.unitLabel.trim();
     const baseValueText = unit ? `${active} ${unit}` : String(active);
     const cleanMeasuredText = typeof this.measuredText === "string" ? this.measuredText.trim() : "";
-    const valueText =
-      showMeasured && cleanMeasuredText ? `${baseValueText} (${cleanMeasuredText})` : baseValueText;
+    const measuredPart = showMeasured && cleanMeasuredText ? ` (${cleanMeasuredText})` : "";
+    const overridePart = bubbleHint ? ` — ${bubbleHint}` : "";
+    const valueText = `${baseValueText}${measuredPart}${overridePart}`;
 
     return html`
       <div class="mv-slider-wrap">
@@ -825,7 +1081,7 @@ export class MeltemAirflowSlider extends LitElement {
               style="--mv-fill-frac:${fillFrac.toFixed(6)}"
             ></div>
             <span
-              class="mv-handle ${isZero ? "is-at-min" : ""}"
+              class="mv-handle ${isAtMin ? "is-at-min" : ""}"
               style="--mv-fill-frac:${fillFrac.toFixed(6)}"
               aria-hidden="true"
             ></span>
@@ -859,7 +1115,7 @@ export class MeltemAirflowSlider extends LitElement {
               aria-describedby=${hasDescription ? "mv-slider-desc" : nothing}
               aria-invalid=${this.invalid ? "true" : nothing}
               aria-valuetext=${valueText}
-              title=${showMeasured && cleanMeasuredText ? cleanMeasuredText : nothing}
+              title=${showMeasured && cleanMeasuredText && !showBubble ? cleanMeasuredText : nothing}
               @keydown=${this._onKeyDown}
               @pointerdown=${this._onPointerDown}
               @pointercancel=${this._onPointerCancel}

@@ -12,6 +12,7 @@ import {
   type IntegrationSettingsSectionContext,
   renderIntegrationSettingsSectionBody,
   renderSectionSummary,
+  safeInternalUrl,
   sectionIcon,
   sectionTitleKey,
 } from "../src/cards/integration_settings/integration-settings-sections.ts";
@@ -19,6 +20,7 @@ import {
   extractRoomKeyFromNode,
   isIntegrationSectionNode,
   parseWorkspaceRoomSubpage,
+  renderAdminRequiredCard,
   renderSettingsWorkspace,
   resolveRoomSubpage,
   resolveWorkspaceNode,
@@ -1003,5 +1005,112 @@ describe("integration-settings-workspace", () => {
     );
     expect(container.querySelectorAll(".ig-ws-room-menu .mv-menu-item")).toHaveLength(1);
     expect(container.querySelector(".ig-ws-room-menu .mv-menu-divider")).toBeNull();
+  });
+
+  it("sanitizes integration_url links across workspace header and advanced section", () => {
+    expect(safeInternalUrl("/config/integrations/integration/meltem_ventilation")).toBe(
+      "/config/integrations/integration/meltem_ventilation",
+    );
+    expect(safeInternalUrl("  /config/repairs  ")).toBe("/config/repairs");
+    for (const unsafe of [
+      null,
+      undefined,
+      "",
+      "   ",
+      "javascript:alert(1)",
+      "JAVASCRIPT:alert(1)",
+      "//evil.example/config",
+      "https://evil.example/config",
+      "/config\\evil",
+      "/config\n/evil",
+      "relative/path",
+    ]) {
+      expect(safeInternalUrl(unsafe)).toBeNull();
+    }
+
+    const container = document.createElement("div");
+    document.body.append(container);
+
+    // Unsafe integration_url is omitted in both workspace header and advanced section.
+    const unsafePayload = makePayload({
+      integration_url: "javascript:alert(1)",
+      gateway_device_url: "//evil.example/device",
+    });
+    render(renderSettingsWorkspace(makeWorkspaceCtx({ payload: unsafePayload })), container);
+    expect(container.querySelector(".ig-ws-header-actions a")).toBeNull();
+
+    render(
+      renderIntegrationSettingsSectionBody(
+        "advanced",
+        makeSectionCtx({ payload: unsafePayload, draft: draftFromPayload(unsafePayload) }),
+      ),
+      container,
+    );
+    expect(container.querySelector("a.ig-link-btn")).toBeNull();
+
+    // Safe integration_url renders and navigates via SPA router without full-page reload.
+    render(renderSettingsWorkspace(makeWorkspaceCtx()), container);
+    const headerLink = container.querySelector<HTMLAnchorElement>(".ig-ws-header-actions a")!;
+    expect(headerLink.getAttribute("href")).toBe(
+      "/config/integrations/integration/meltem_ventilation",
+    );
+    const headerNav = captureEvents(window, "location-changed");
+    headerLink.click();
+    expect(headerNav.events.length).toBeGreaterThanOrEqual(1);
+    expect(window.location.pathname).toBe("/config/integrations/integration/meltem_ventilation");
+
+    render(renderIntegrationSettingsSectionBody("advanced", makeSectionCtx()), container);
+    const advLink = container.querySelector<HTMLAnchorElement>(
+      'a.ig-link-btn[href="/config/integrations/integration/meltem_ventilation"]',
+    )!;
+    expect(advLink).not.toBeNull();
+    const advNav = captureEvents(window, "location-changed");
+    advLink.click();
+    expect(advNav.events.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("renders a calm admin-required state when workspace receives unauthorized error or non-admin user", () => {
+    const container = document.createElement("div");
+    document.body.append(container);
+
+    render(
+      renderSettingsWorkspace(
+        makeWorkspaceCtx({
+          widgetError: "Unauthorized",
+          showHeader: true,
+        }),
+      ),
+      container,
+    );
+    expect(container.querySelector(".ig-ws-split")).toBeNull();
+    expect(container.querySelector(".mv-retry-btn")).toBeNull();
+    expect(container.querySelector(".mv-card-title")?.textContent?.trim()).toBe("Einstellungen");
+    expect(container.querySelector(".mv-alert-row")?.textContent).toContain("Administratorrechte");
+
+    render(
+      renderSettingsWorkspace(
+        makeWorkspaceCtx({
+          hass: makeMockHass({
+            user: { is_admin: false },
+          } as unknown as Parameters<typeof makeMockHass>[0]),
+          showHeader: false,
+        }),
+      ),
+      container,
+    );
+    expect(container.querySelector(".ig-ws-split")).toBeNull();
+    expect(container.querySelector(".mv-card-header")).toBeNull();
+    expect(container.querySelector(".mv-alert-row")?.textContent).toContain("Administratorrechte");
+
+    render(
+      renderAdminRequiredCard({
+        showHeader: true,
+        title: "Settings",
+        message: "Admin required",
+      }),
+      container,
+    );
+    expect(container.querySelector(".mv-card-title")?.textContent?.trim()).toBe("Settings");
+    expect(container.textContent).toContain("Admin required");
   });
 });

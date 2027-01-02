@@ -8,16 +8,20 @@ import math
 import pytest
 
 from custom_components.meltem_ventilation.environment import (
+    MOLD_RISK_CONFIRMATION_SAMPLES,
     MOLD_RISK_ELEVATED_DEW_MARGIN_K,
     MOLD_RISK_ELEVATED_RH,
     MOLD_RISK_ELEVATED_SURFACE_RH,
     MOLD_RISK_HIGH_DEW_MARGIN_K,
     MOLD_RISK_HIGH_RH,
     MOLD_RISK_HIGH_SURFACE_RH,
+    MOLD_RISK_HYSTERESIS_DEW_MARGIN_K,
+    MOLD_RISK_HYSTERESIS_RH,
     VOLUMETRIC_HEAT_CAPACITY_WH_PER_M3_K,
     HeatRecoveryEfficiencyStatus,
     MoldRiskAssessment,
     MoldRiskBasis,
+    MoldRiskHysteresis,
     MoldRiskLevel,
     absolute_humidity,
     air_change_rate,
@@ -180,6 +184,58 @@ def test_dehumidification_possible(
         pytest.param(30.0, 20.0, 19.0, 40, 40, "ok", 100.0, id="summer-overshoot-clamped"),
         pytest.param(30.0, 20.0, 31.0, 40, 40, "ok", 0.0, id="summer-undershoot-clamped"),
         pytest.param(20.0, 10.0, 20.0, 40, 40, "ok", 0.0, id="summer-zero-ratio-avoids-neg-zero"),
+        # Frost-protection / underpressure: infiltration (extract - supply) adds unrecovered load.
+        pytest.param(
+            -10.0,
+            21.0,
+            20.0,
+            20,
+            60,
+            "ok",
+            (20.0 / 60.0) * (30.0 / 31.0) * 100.0,
+            id="frost-protection-underpressure",
+        ),
+        pytest.param(
+            -10.0,
+            21.0,
+            22.0,
+            20,
+            60,
+            "ok",
+            (20.0 / 60.0) * 100.0,
+            id="frost-protection-supply-overshoot-clamped",
+        ),
+        # Overpressure: recovered fraction cannot exceed extract-to-supply flow ratio.
+        pytest.param(
+            0.0,
+            20.0,
+            6.0,
+            60,
+            20,
+            "ok",
+            30.0,
+            id="overpressure-within-extract-capacity",
+        ),
+        pytest.param(
+            0.0,
+            20.0,
+            8.0,
+            60,
+            20,
+            "ok",
+            (20.0 / 60.0) * 100.0,
+            id="overpressure-capped-at-extract-capacity",
+        ),
+        pytest.param(
+            30.0,
+            22.0,
+            24.0,
+            20,
+            60,
+            "ok",
+            25.0,
+            id="summer-cooling-underpressure",
+        ),
         # Stopped or one-sided airflow performs no heat exchange.
         pytest.param(4.0, 21.5, 19.0, 0, 0, "fans_stopped", None, id="both-fans-stopped"),
         pytest.param(4.0, 21.5, 19.0, 0, 40, "fans_stopped", None, id="supply-fan-stopped"),
@@ -312,6 +368,33 @@ def test_heat_recovery_efficiency_and_status(
             42 * VOLUMETRIC_HEAT_CAPACITY_WH_PER_M3_K * (19.0 - 4.0),
             id="winter-heating-uses-supply-flow",
         ),
+        pytest.param(
+            -10.0,
+            21.0,
+            20.0,
+            20,
+            60,
+            20 * VOLUMETRIC_HEAT_CAPACITY_WH_PER_M3_K * 30.0,
+            id="frost-protection-underpressure-recovered",
+        ),
+        pytest.param(
+            -10.0,
+            21.0,
+            22.0,
+            20,
+            60,
+            20 * VOLUMETRIC_HEAT_CAPACITY_WH_PER_M3_K * 31.0,
+            id="frost-protection-supply-overshoot-capped-at-extract-temp",
+        ),
+        pytest.param(
+            0.0,
+            20.0,
+            8.0,
+            60,
+            20,
+            20 * VOLUMETRIC_HEAT_CAPACITY_WH_PER_M3_K * 20.0,
+            id="overpressure-capped-at-extract-thermal-load",
+        ),
         # Zero or one-sided airflow recovers 0 W.
         pytest.param(4.0, 21.5, 19.0, 0, 0, 0.0, id="both-fans-stopped"),
         pytest.param(4.0, 21.5, 19.0, 50, 0, 0.0, id="extract-fan-stopped"),
@@ -356,6 +439,42 @@ def test_heat_recovery_power(
             40,
             42 * VOLUMETRIC_HEAT_CAPACITY_WH_PER_M3_K * (21.5 - 19.0),
             id="winter-heating-uses-supply-flow",
+        ),
+        pytest.param(
+            -10.0,
+            21.0,
+            20.0,
+            20,
+            60,
+            428.4,
+            id="frost-protection-includes-cold-infiltration-loss",
+        ),
+        pytest.param(
+            -10.0,
+            21.0,
+            22.0,
+            20,
+            60,
+            40 * VOLUMETRIC_HEAT_CAPACITY_WH_PER_M3_K * 31.0,
+            id="frost-protection-supply-overshoot-still-counts-infiltration-loss",
+        ),
+        pytest.param(
+            0.0,
+            20.0,
+            8.0,
+            60,
+            20,
+            272.0,
+            id="overpressure-respects-closed-energy-balance",
+        ),
+        pytest.param(
+            10.0,
+            20.0,
+            9.5,
+            40,
+            40,
+            40 * VOLUMETRIC_HEAT_CAPACITY_WH_PER_M3_K * 10.0,
+            id="supply-below-outdoor-loses-full-ventilation-load",
         ),
         # Zero in both directions has 0 W loss; one-sided airflow is unknown (None).
         pytest.param(4.0, 21.5, 19.0, 0, 0, 0.0, id="both-fans-stopped"),
@@ -414,6 +533,39 @@ def test_room_thermal_wrappers() -> None:
     assert room_heat_recovery_efficiency(empty) is None
     assert room_heat_recovery_power(empty) is None
     assert room_heat_loss_power(empty) is None
+
+
+@pytest.mark.parametrize(
+    ("outdoor", "extract", "supply", "supply_flow", "extract_flow"),
+    [
+        pytest.param(4.0, 21.5, 19.0, 40, 40, id="balanced"),
+        pytest.param(-10.0, 21.0, 20.0, 20, 60, id="frost-protection-underpressure"),
+        pytest.param(-10.0, 21.0, 22.0, 20, 60, id="frost-protection-overshoot"),
+        pytest.param(0.0, 20.0, 6.0, 60, 20, id="overpressure-below-cap"),
+        pytest.param(0.0, 20.0, 8.0, 60, 20, id="overpressure-above-cap"),
+        pytest.param(10.0, 20.0, 9.0, 40, 40, id="zero-recovery-heating"),
+    ],
+)
+def test_closed_sensible_energy_balance_invariant(
+    outdoor: float,
+    extract: float,
+    supply: float,
+    supply_flow: int,
+    extract_flow: int,
+) -> None:
+    """Recovered power plus heat loss must equal the gross ventilation heating load."""
+    gross = (
+        max(supply_flow, extract_flow) * VOLUMETRIC_HEAT_CAPACITY_WH_PER_M3_K * (extract - outdoor)
+    )
+    recovered = heat_recovery_power(outdoor, extract, supply, supply_flow, extract_flow)
+    loss = heat_loss_power(outdoor, extract, supply, supply_flow, extract_flow)
+    efficiency = heat_recovery_efficiency(outdoor, extract, supply, supply_flow, extract_flow)
+
+    assert recovered is not None
+    assert loss is not None
+    assert efficiency is not None
+    assert recovered + loss == pytest.approx(gross)
+    assert efficiency == pytest.approx(recovered / gross * 100.0)
 
 
 @pytest.mark.parametrize(
@@ -776,3 +928,114 @@ def test_room_psychrometric_and_airflow_wrappers() -> None:
     assert room_dew_point(empty) is None
     assert room_mold_risk(empty) is None
     assert room_air_change_rate(empty, 40.0) is None
+
+
+def test_mold_risk_hysteresis_suppresses_spikes_and_applies_step_down_deadband() -> None:
+    assert MOLD_RISK_CONFIRMATION_SAMPLES == 2
+    assert MOLD_RISK_HYSTERESIS_RH == 2.0
+    assert MOLD_RISK_HYSTERESIS_DEW_MARGIN_K == 0.5
+
+    smoother = MoldRiskHysteresis()
+    assert smoother.level is None
+
+    # Initial reading establishes baseline immediately.
+    first = smoother.update(mold_risk(20.0, 55.0), humidity=55.0)
+    assert first is not None and first.level == "low"
+    assert smoother.level == "low"
+
+    # Single-sample high humidity spike does not flap the smoothed level.
+    spike = smoother.update(mold_risk(20.0, 76.0), humidity=76.0)
+    assert spike is not None and spike.level == "low"
+    recovered = smoother.update(mold_risk(20.0, 55.0), humidity=55.0)
+    assert recovered is not None and recovered.level == "low"
+
+    # Two consecutive high readings confirm escalation to high.
+    pending_high = smoother.update(mold_risk(20.0, 75.0), humidity=75.0)
+    assert pending_high is not None and pending_high.level == "low"
+    confirmed_high = smoother.update(mold_risk(20.0, 75.0), humidity=75.0)
+    assert confirmed_high is not None and confirmed_high.level == "high"
+
+    # Step-down 2% RH deadband prevents boundary oscillation around 75%.
+    for rh in (74.0, 73.0, 74.5):
+        held = smoother.update(mold_risk(20.0, rh), humidity=rh)
+        assert held is not None and held.level == "high"
+
+    # Dropping below 73% clears the high deadband and settles cleanly at elevated.
+    dropped_elevated = smoother.update(mold_risk(20.0, 72.5), humidity=72.5)
+    assert dropped_elevated is not None and dropped_elevated.level == "elevated"
+
+    # Bouncing inside elevated (74%) stays elevated; 2% deadband holds down to 63%.
+    for rh in (74.0, 64.0, 63.0):
+        held_elevated = smoother.update(mold_risk(20.0, rh), humidity=rh)
+        assert held_elevated is not None and held_elevated.level == "elevated"
+
+    # Dropping below 63% clears elevated back to low.
+    dropped_low = smoother.update(mold_risk(20.0, 62.5), humidity=62.5)
+    assert dropped_low is not None and dropped_low.level == "low"
+
+    # Gradual ramp (low -> elevated -> high -> high) promotes to elevated on sample 2, high on 3.
+    assert smoother.update(mold_risk(20.0, 68.0), humidity=68.0) is not None
+    assert smoother.level == "low"
+    ramp_two = smoother.update(mold_risk(20.0, 76.0), humidity=76.0)
+    assert ramp_two is not None and ramp_two.level == "elevated"
+    ramp_three = smoother.update(mold_risk(20.0, 76.0), humidity=76.0)
+    assert ramp_three is not None and ramp_three.level == "high"
+
+    # Missing reading resets hysteresis cleanly.
+    assert smoother.update(None) is None
+    assert smoother.level is None
+
+
+def test_mold_risk_hysteresis_surface_deadband_basis_switch_and_validation() -> None:
+    smoother = MoldRiskHysteresis(confirm_samples=1)
+
+    # Initial extract_air low, then switching basis to surface_temperature re-baselines cleanly.
+    assert smoother.update(mold_risk(20.0, 55.0), humidity=55.0) is not None
+    assert smoother.level == "low"
+
+    # Cold surface -> high risk (surface_rh ~87.8%).
+    cold_wall = smoother.update(
+        mold_risk(20.0, 60.0, surface_temperature=14.0),
+        humidity=60.0,
+    )
+    assert cold_wall is not None
+    assert cold_wall.basis == "surface_temperature"
+    assert cold_wall.level == "high"
+
+    # Surface RH at ~78.6% (< 80% raw, >= 78% deadband) holds high without flapping.
+    near_boundary = smoother.update(
+        mold_risk(20.0, 60.0, surface_temperature=15.65),
+        humidity=60.0,
+    )
+    assert near_boundary is not None
+    assert near_boundary.surface_relative_humidity is not None
+    assert 78.0 <= near_boundary.surface_relative_humidity < 80.0
+    assert near_boundary.level == "high"
+
+    # Dew-point margin deadband (margin = 2.4 K <= 2.5 K) also holds high in subzero conditions.
+    dp = dew_point(-30.0, 45.0)
+    assert dp is not None
+    margin_smoother = MoldRiskHysteresis()
+    assert (
+        margin_smoother.update(mold_risk(-30.0, 45.0, surface_temperature=dp + 2.0), humidity=45.0)
+        is not None
+    )
+    assert margin_smoother.level == "high"
+    held_margin = margin_smoother.update(
+        mold_risk(-30.0, 45.0, surface_temperature=dp + 2.4), humidity=45.0
+    )
+    assert held_margin is not None and held_margin.level == "high"
+    cleared_margin = margin_smoother.update(
+        mold_risk(-30.0, 45.0, surface_temperature=dp + 3.0), humidity=45.0
+    )
+    assert cleared_margin is not None and cleared_margin.level == "elevated"
+
+    # Constructor guards reject invalid parameters.
+    with pytest.raises(ValueError, match="confirm_samples"):
+        MoldRiskHysteresis(confirm_samples=0)
+    with pytest.raises(ValueError, match="confirm_samples"):
+        MoldRiskHysteresis(confirm_samples=True)
+    with pytest.raises(ValueError, match="hysteresis_rh"):
+        MoldRiskHysteresis(hysteresis_rh=-1.0)
+    with pytest.raises(ValueError, match="hysteresis_dew_margin_k"):
+        MoldRiskHysteresis(hysteresis_dew_margin_k=math.nan)

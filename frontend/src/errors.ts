@@ -3,6 +3,7 @@
  * normalization and localization helpers shared across Meltem controllers and cards.
  */
 
+import { ERRORS_UI_I18N, type ErrorsUiI18nKey } from "./generated/i18n/errors.ts";
 import { isGermanLang, ownGet } from "./shared/format.ts";
 
 const _MAX_NESTING_DEPTH = 6;
@@ -13,87 +14,71 @@ const _NESTED_ERROR_KEYS = ["error", "body", "cause"] as const;
 const _ENVELOPE_KEYS = new Set<string>(["message", "code", ..._NESTED_ERROR_KEYS]);
 
 interface _LocalizedHaErrorSpec {
-  readonly en: string;
-  readonly de: string;
+  readonly key: ErrorsUiI18nKey;
   readonly genericMessages?: readonly string[];
 }
 
 const _TIMEOUT_ERROR_SPEC: _LocalizedHaErrorSpec = {
-  en: "Request timed out",
-  de: "Zeitüberschreitung der Anfrage",
+  key: "timeout",
   genericMessages: ["timeout", "request timed out", "timed out"],
 };
 
 const _CONNECTION_ERROR_SPEC: _LocalizedHaErrorSpec = {
-  en: "Connection to Home Assistant lost",
-  de: "Verbindung zu Home Assistant verloren",
+  key: "connection_lost",
   genericMessages: ["connection lost", "disconnected", "cannot connect"],
 };
 
 const _LOCALIZED_HA_ERRORS: Readonly<Record<string, _LocalizedHaErrorSpec>> = {
   unauthorized: {
-    en: "Unauthorized",
-    de: "Nicht autorisiert",
+    key: "unauthorized",
     genericMessages: ["unauthorized"],
   },
   not_found: {
-    en: "Not found",
-    de: "Nicht gefunden",
+    key: "not_found",
     genericMessages: ["not found", "entity not found", "service not found"],
   },
   invalid_format: {
-    en: "Invalid request format",
-    de: "Ungültiges Anfrageformat",
+    key: "invalid_format",
     genericMessages: ["invalid format", "message incorrectly formatted"],
   },
   home_assistant_error: {
-    en: "Home Assistant error",
-    de: "Home-Assistant-Fehler",
+    key: "home_assistant_error",
     genericMessages: ["home assistant error"],
   },
   unknown_error: {
-    en: "Unknown error",
-    de: "Unbekannter Fehler",
+    key: "unknown_error",
     genericMessages: ["unknown error"],
   },
   unknown_command: {
-    en: "Unknown command",
-    de: "Unbekannter Befehl",
+    key: "unknown_command",
     genericMessages: ["unknown command"],
   },
   service_validation_error: {
-    en: "Invalid service parameters",
-    de: "Ungültige Dienstparameter",
+    key: "service_validation_error",
     genericMessages: ["service validation error"],
   },
   too_many_subscriptions: {
-    en: "Maximum Meltem subscriptions per connection reached",
-    de: "Maximale Anzahl an Meltem-Abonnements pro Verbindung erreicht",
+    key: "too_many_subscriptions",
     genericMessages: ["maximum meltem subscriptions per connection reached"],
   },
   not_loaded: {
-    en: "Meltem integration is not loaded",
-    de: "Die Meltem-Integration ist nicht geladen",
+    key: "not_loaded",
     genericMessages: ["meltem integration is not loaded"],
   },
   invalid_unit: {
-    en: "Meltem unit not found",
-    de: "Meltem-Gerät nicht gefunden",
+    key: "invalid_unit",
     genericMessages: ["meltem unit not found"],
   },
   invalid_input: {
-    en: "Invalid input",
-    de: "Ungültige Eingabe",
+    key: "invalid_input",
     genericMessages: ["invalid input"],
   },
   already_running: {
-    en: "Self-test already running",
-    de: "Selbsttest läuft bereits",
+    key: "already_running",
     genericMessages: ["self-test already running"],
   },
   store_unavailable: {
-    en: "Filter maintenance store is unavailable",
-    de: "Filterwartungsspeicher ist nicht verfügbar",
+    key: "store_unavailable",
     genericMessages: ["filter maintenance store is unavailable"],
   },
   timeout: _TIMEOUT_ERROR_SPEC,
@@ -122,7 +107,7 @@ function _lookupLocalizedSpec(code: string | null | undefined): _LocalizedHaErro
 }
 
 function _formatSpec(spec: _LocalizedHaErrorSpec, lang?: string | null): string {
-  return isGermanLang(lang) ? spec.de : spec.en;
+  return ERRORS_UI_I18N[isGermanLang(lang) ? "de" : "en"][spec.key];
 }
 
 function _isGenericMessageForSpec(message: string, spec: _LocalizedHaErrorSpec): boolean {
@@ -245,7 +230,7 @@ function _serializeFallback(err: object): string | null {
 
 /** Return a localized fallback error label when an error carries no message. */
 export function defaultErrorFallback(lang?: string | null): string {
-  return isGermanLang(lang) ? "Unbekannter Fehler" : "Unknown error";
+  return ERRORS_UI_I18N[isGermanLang(lang) ? "de" : "en"].unknown_error;
 }
 
 /**

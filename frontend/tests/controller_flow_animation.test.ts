@@ -602,4 +602,41 @@ describe("FlowAnimationController", () => {
     ssrCtrl.setPaused(false);
     ssrCtrl.hostDisconnected();
   });
+
+  it("caps playback rate safely in sync() and restores playback cleanly on hostConnected() after disconnect", () => {
+    installMockReducedMotion(false);
+    installMockRaf(1000);
+    const host = createElementHost();
+    const requestUpdateSpy = vi.spyOn(host, "requestUpdate");
+    const duct = document.createElement("path");
+    host.appendChild(duct);
+    document.body.appendChild(host);
+
+    const mock = attachMockAnimate(duct);
+    const ctrl = new FlowAnimationController(host);
+    ctrl.hostConnected();
+
+    // Excessive targetRate passed directly to sync() is capped safely to MAX_SAFE_SYNC_RATE (4).
+    ctrl.sync(duct, 99, createDashFlowTrack(20));
+    expect(mock.calls).toHaveLength(1);
+    expect(mock.calls[0].anim.playbackRate).toBe(4);
+    expect(duct.getAttribute("data-mv-rate")).toBe("4");
+
+    // Disconnect cancels animations and clears paused state; reconnecting restores playback and requests update.
+    ctrl.setPaused(true);
+    ctrl.hostDisconnected();
+    expect(ctrl.size).toBe(0);
+    expect(ctrl.paused).toBe(false);
+    expect(mock.calls[0].anim.cancel).toHaveBeenCalledOnce();
+
+    requestUpdateSpy.mockClear();
+    ctrl.hostConnected();
+    expect(ctrl.size).toBe(1);
+    expect(mock.calls).toHaveLength(2);
+    expect(mock.calls[1].anim.playbackRate).toBe(4);
+    expect(requestUpdateSpy).toHaveBeenCalledOnce();
+
+    ctrl.hostDisconnected();
+    host.remove();
+  });
 });

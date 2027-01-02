@@ -2022,7 +2022,7 @@ async def test_end_to_end_setup_entities_diagnostics_options_and_reconfigure(
             (DOMAIN, "slave_2"), entry.entry_id
         )
         assert device is not None
-        assert device.name == "Meltem M-WRG-II (R00A002)"
+        assert device.name == "Meltem M-WRG-II"
         assert (device.model, device.model_id, device.hw_version) == (
             "M-WRG-II (O/VOC-AUL)",
             "VMD-22RPS44",

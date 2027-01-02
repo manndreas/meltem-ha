@@ -1528,4 +1528,102 @@ describe("<meltem-house-control-card> whole-house actions", () => {
     expect(queryEl(card, "#mv-house-intensive-confirm-bar")).toBeNull();
     window.localStorage.clear();
   });
+
+  it("blocks Custom split uncoupling and split writes during active frost protection while keeping balanced writes available", async () => {
+    const callService = mockCallService();
+    const toasts = captureEvents<{ message: string }>(window, "hass-notification");
+    const frostedPayload = makeHousePayload({
+      alerts: [
+        makeAlertItem({
+          code: "unit_frost",
+          severity: "warning",
+          unit_key: "slave_4",
+          title: "Bath frost",
+        }),
+      ],
+    });
+    const { hass, push } = makeSubHass(frostedPayload, { callService });
+    const card = mountHouse({}, hass);
+    await settle(card);
+
+    // Open Custom drawer while frost protection is active: bracket is locked and notice is visible.
+    requireButton(card, ".mv-preset-custom").click();
+    await card.updateComplete;
+    const bracket = requireButton(card, '.mv-custom-bracket[role="switch"]');
+    expect(bracket.classList.contains("is-locked")).toBe(true);
+    expect(bracket.getAttribute("aria-checked")).toBe("true");
+    expect(bracket.getAttribute("aria-disabled")).toBe("true");
+    expect(requireEl(card, ".mv-custom-warn-live").textContent).toContain(
+      "Frost protection active",
+    );
+
+    // Attempting to uncouple shows the frost warning toast and keeps sliders coupled.
+    bracket.click();
+    await card.updateComplete;
+    expect(bracket.getAttribute("aria-checked")).toBe("true");
+    expect(queryEl(card, ".mv-custom-bracket.is-split")).toBeNull();
+    expect(toasts.events.at(-1)?.message).toContain("Frost protection active");
+
+    // Balanced custom airflow still applies normally during frost protection.
+    requireEl<MeltemAirflowSlider>(
+      card,
+      '.mv-custom-panel mv-airflow-slider[data-stream="supply"]',
+    ).dispatchEvent(new CustomEvent("airflow-commit", { detail: { value: 45 } }));
+    await card.updateComplete;
+    requireButton(card, ".mv-custom-actions .mv-btn-tonal").click();
+    await settle(card);
+    expect(callService).toHaveBeenCalledWith(
+      "meltem_ventilation",
+      "set_airflow",
+      { supply_airflow: 45, extract_airflow: 45 },
+      { device_id: "dev_gateway" },
+    );
+
+    // Clearing frost allows uncoupling; if frost activates live while uncoupled, sliders auto-recouple.
+    callService.mockClear();
+    push(makeHousePayload({ alerts: [] }));
+    await settle(card);
+    requireButton(card, ".mv-preset-custom").click();
+    await card.updateComplete;
+    const unlockedBracket = requireButton(card, '.mv-custom-bracket[role="switch"]');
+    expect(unlockedBracket.classList.contains("is-locked")).toBe(false);
+    unlockedBracket.click();
+    await card.updateComplete;
+    expect(unlockedBracket.getAttribute("aria-checked")).toBe("false");
+    requireEl<MeltemAirflowSlider>(
+      card,
+      '.mv-custom-panel mv-airflow-slider[data-stream="supply"]',
+    ).dispatchEvent(new CustomEvent("airflow-commit", { detail: { value: 65 } }));
+    requireEl<MeltemAirflowSlider>(
+      card,
+      '.mv-custom-panel mv-airflow-slider[data-stream="extract"]',
+    ).dispatchEvent(new CustomEvent("airflow-commit", { detail: { value: 25 } }));
+    await card.updateComplete;
+    expect(requireEl(card, ".mv-custom-headline").textContent).toContain("65");
+    expect(requireEl(card, ".mv-custom-headline").textContent).toContain("25");
+
+    // Frost protection arrives mid-edit: drawer automatically re-couples to balanced 65/65.
+    push(frostedPayload);
+    await settle(card);
+    const relockedBracket = requireButton(card, '.mv-custom-bracket[role="switch"]');
+    expect(relockedBracket.classList.contains("is-locked")).toBe(true);
+    expect(relockedBracket.getAttribute("aria-checked")).toBe("true");
+    expect(requireEl(card, ".mv-custom-headline").textContent?.trim()).toBe("65m³/h");
+
+    // Direct split write guard refuses service call if invoked with supply !== extract under frost.
+    const applySplit = (
+      card as unknown as {
+        _applyHouseAirflow: (
+          data: ReturnType<typeof makeHousePayload>,
+          supply: number,
+          extract: number,
+          toasts: { readonly full: string; readonly partial: string },
+        ) => Promise<boolean>;
+      }
+    )._applyHouseAirflow.bind(card);
+    const applied = await applySplit(frostedPayload, 65, 25, { full: "ok", partial: "ok" });
+    expect(applied).toBe(false);
+    expect(callService).not.toHaveBeenCalled();
+    expect(toasts.events.at(-1)?.message).toContain("Frost protection active");
+  });
 });

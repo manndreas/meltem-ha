@@ -21,7 +21,14 @@ import type {
   CrossVentilationPayload,
   CrossVentilationUnitPayload,
 } from "../../generated/ws_types.ts";
-import { isFiniteNumber, ownGet, ownSet } from "../../shared/format.ts";
+import {
+  cleanEntityId,
+  isFiniteNumber,
+  isGermanLang,
+  ownGet,
+  ownSet,
+  resolveTemperatureUnit,
+} from "../../shared/format.ts";
 import { WS_COMMANDS } from "../../shared/ws_commands.ts";
 import { MV_SWITCH_STYLES } from "../../styles/card_patterns.ts";
 import {
@@ -39,9 +46,9 @@ import { showToast } from "../../toast.ts";
 import type { HassServiceTarget, HomeAssistant } from "../../types.ts";
 import { type ConfigResetAction, MeltemWidgetCard } from "../base_card.ts";
 import {
+  renderActionErrorBox,
   renderAlertRow,
   renderCardChromeState,
-  renderDismissibleErrorBox,
   renderLiveRegion,
   renderPostLoadErrorBanner,
 } from "../chrome.ts";
@@ -65,6 +72,7 @@ import {
   planSensorReturn,
   resolveCardLabels,
   runSequentialUnitWrites,
+  type SequentialUnitWriteTarget,
 } from "../shared.ts";
 import { CrossVentFavoritesController } from "./cross-vent-favorites.ts";
 import {
@@ -125,8 +133,6 @@ function _resolveBalancedReturnFlow(maxCommonAirflow: number): number {
 
 function _resolveBalancedReturnTarget(data: CrossVentilationPayload): HassServiceTarget | null {
   if (data.gateway_connected === false) return null;
-  const gatewayDeviceId = data.gateway_device_id?.trim();
-  if (!gatewayDeviceId) return null;
 
   const onlineDeviceIds: string[] = [];
   let hasOfflineUnit = false;
@@ -144,7 +150,11 @@ function _resolveBalancedReturnTarget(data: CrossVentilationPayload): HassServic
   if (hasOfflineUnit) {
     return onlineDeviceIds.length > 0 ? { device_id: onlineDeviceIds } : null;
   }
-  return { device_id: gatewayDeviceId };
+  const gatewayDeviceId = data.gateway_device_id?.trim();
+  if (gatewayDeviceId) {
+    return { device_id: gatewayDeviceId };
+  }
+  return onlineDeviceIds.length > 0 ? { device_id: onlineDeviceIds } : null;
 }
 
 function _hasBothSidesForUnits(
@@ -207,6 +217,7 @@ export class MeltemCrossVentilationCard extends MeltemWidgetCard<
     _activeSource: { state: true },
     _busyAction: { state: true },
     _actionError: { state: true },
+    _retrySensorTargets: { state: true },
     _userDirty: { state: true },
   };
 
@@ -217,6 +228,7 @@ export class MeltemCrossVentilationCard extends MeltemWidgetCard<
   declare private _activeSource: CrossVentActiveSource;
   declare private _busyAction: CrossVentBusyAction | null;
   declare private _actionError: string | null;
+  declare private _retrySensorTargets: readonly SequentialUnitWriteTarget[] | null;
   declare private _userDirty: boolean;
 
   private _lastEntryId: string | null | undefined = undefined;
@@ -248,9 +260,11 @@ export class MeltemCrossVentilationCard extends MeltemWidgetCard<
     this._activeSource = null;
     this._busyAction = null;
     this._actionError = null;
+    this._retrySensorTargets = null;
     this._userDirty = false;
     this._favs = new CrossVentFavoritesController(this, {
       getEntryId: () => (this._widget.data?.found ? this._widget.data.entry_id : undefined),
+      getHass: () => this._widget.hass,
       getLang: () => this._lang(),
       isBusy: () => this._busyAction !== null,
       onSyncFavorites: (favorites) => {
@@ -327,6 +341,7 @@ export class MeltemCrossVentilationCard extends MeltemWidgetCard<
       this._lastAction = null;
       this._airflowPreview = null;
       this._actionError = null;
+      this._retrySensorTargets = null;
       this._favs.closeSave();
       this._favs.closeDeleteConfirm();
     }
@@ -415,6 +430,21 @@ export class MeltemCrossVentilationCard extends MeltemWidgetCard<
     ]);
   }
 
+  protected override _hassReactivitySignature(
+    hass: HomeAssistant | null | undefined,
+  ): string | null {
+    const data = this._widget.data;
+    if (!hass || !data?.found) return null;
+    const units: string[] = [];
+    for (const unit of data.units) {
+      units.push(
+        resolveTemperatureUnit(hass, cleanEntityId(unit.entities?.extract_air_temperature)),
+        resolveTemperatureUnit(hass, cleanEntityId(unit.entities?.outdoor_air_temperature)),
+      );
+    }
+    return units.join("|");
+  }
+
   protected override _onPayload(payload: CrossVentilationPayload): void {
     if (!payload.found) {
       this._favs.closeSave();
@@ -424,11 +454,12 @@ export class MeltemCrossVentilationCard extends MeltemWidgetCard<
     }
     if (this._lastEntryId !== undefined && payload.entry_id !== this._lastEntryId) {
       this._actionError = null;
+      this._retrySensorTargets = null;
       this._lastAction = null;
       this._airflowPreview = null;
     }
     this._lastEntryId = payload.entry_id;
-    this._favs.syncForEntry(payload.entry_id);
+    this._favs.syncFromPayload(payload);
     if (payload.units.length < 2) {
       this._favs.closeSave();
       this._favs.closeDeleteConfirm();
@@ -572,6 +603,7 @@ export class MeltemCrossVentilationCard extends MeltemWidgetCard<
 
   private _dismissActionError(): void {
     this._actionError = null;
+    this._retrySensorTargets = null;
     focusShadowElement(this, [
       ".mv-cv-start-btn",
       ".mv-cv-resume-btn",
@@ -604,6 +636,7 @@ export class MeltemCrossVentilationCard extends MeltemWidgetCard<
     this._airflowPreview = null;
     this._busyAction = kind;
     this._actionError = null;
+    this._retrySensorTargets = null;
     try {
       const toast = await fn(hass, isActive);
       if (!isActive() || toast === null) return;
@@ -692,7 +725,10 @@ export class MeltemCrossVentilationCard extends MeltemWidgetCard<
     });
   }
 
-  private async _resumeSensorAuto(data: CrossVentilationPayload): Promise<void> {
+  private async _resumeSensorAuto(
+    data: CrossVentilationPayload,
+    overrideTargets?: readonly SequentialUnitWriteTarget[],
+  ): Promise<void> {
     if (
       !this._widget.hass ||
       this._busyAction !== null ||
@@ -707,26 +743,30 @@ export class MeltemCrossVentilationCard extends MeltemWidgetCard<
     const common = resolveCardLabels(COMMON_UI_I18N, lang);
     const plan = planSensorReturn(data.units, returnFlow);
     const { sensorTargets, plainBalancedTargets } = plan;
-    if (sensorTargets.length === 0 && plainBalancedTargets.length === 0) {
+    if (!overrideTargets && sensorTargets.length === 0 && plainBalancedTargets.length === 0) {
       this._actionError = null;
+      this._retrySensorTargets = null;
       showToast(common.toast_sensor_already_active, { host: this, kind: "info" });
       return;
     }
 
     this._lastAction = "sensor";
     await this._runAction("sensor", async (hass, isActive) => {
-      const targets = buildSensorReturnTargets(hass, plan);
+      const targets = overrideTargets ?? buildSensorReturnTargets(hass, plan);
       const res = await runSequentialUnitWrites(targets, lang, isActive);
       if (res.aborted) return null;
       if (!res.ok) {
         const msg = res.errorMessage ?? "";
         this._actionError = msg;
+        const remaining = targets.slice(res.updated.length);
+        this._retrySensorTargets = remaining.length > 0 ? remaining : null;
         showToast(msg, { host: this, kind: "error" });
         if (res.updated.length > 0 && !this._widget.isSubscribed) {
           void this._widget.refresh();
         }
         return null;
       }
+      this._retrySensorTargets = null;
       this._userDirty = false;
       if (sensorTargets.length > 0 && plainBalancedTargets.length > 0) {
         return interpolateTemplate(common.toast_sensor_mixed, {
@@ -756,15 +796,16 @@ export class MeltemCrossVentilationCard extends MeltemWidgetCard<
     const canSensor = data.units.some((u) => u.available && isSensorCapableUnit(u));
     const canBalanced = _resolveBalancedReturnTarget(data) !== null;
     if (this._lastAction === "sensor" && canSensor) {
-      return () => void this._resumeSensorAuto(data);
+      const pending = this._retrySensorTargets;
+      return () => void this._resumeSensorAuto(data, pending ?? undefined);
     }
     if (this._lastAction === "resume" && canBalanced) {
       return () => void this._resumeBalanced(data);
     }
-    if (plan.canStart) {
+    if (this._lastAction === "start" && plan.canStart) {
       return () => void this._startCrossVentilation(data, plan, displayAirflow);
     }
-    if (canBalanced) {
+    if (this._lastAction === null && !this._userDirty && canBalanced) {
       return () => void this._resumeBalanced(data);
     }
     return null;
@@ -892,11 +933,19 @@ export class MeltemCrossVentilationCard extends MeltemWidgetCard<
               showUnbalancedWarning
                 ? renderAlertRow({
                     severity: "warning",
-                    icon: "mdi:fireplace-off",
-                    title: labels.unbalanced_safety_warning.replaceAll(
-                      "{delta}",
-                      unbalancedDeltaText,
-                    ),
+                    icon:
+                      plan.totalSupply > plan.totalExtract
+                        ? "mdi:alert-outline"
+                        : "mdi:fireplace-off",
+                    title:
+                      plan.totalSupply > plan.totalExtract
+                        ? isGermanLang(lang)
+                          ? `Unausgeglichener Luftstrom (${unbalancedDeltaText} ${common.m3h_unit} Überdruck) kann feuchte Raumluft in die Außenwände drücken.`
+                          : `Unbalanced airflow (${unbalancedDeltaText} ${common.m3h_unit} overpressure) can push moist indoor air into outer building walls.`
+                        : labels.unbalanced_safety_warning.replaceAll(
+                            "{delta}",
+                            unbalancedDeltaText,
+                          ),
                     extraClass: "mv-cv-unbalanced-warning",
                   })
                 : nothing
@@ -1035,14 +1084,21 @@ export class MeltemCrossVentilationCard extends MeltemWidgetCard<
             role: "alert",
             politeness: "assertive",
             extraClass: "mv-cv-live-region",
-            content: this._actionError
-              ? renderDismissibleErrorBox(
-                  this._actionError,
-                  common.close,
-                  () => this._dismissActionError(),
-                  null,
-                )
-              : nothing,
+            content: renderActionErrorBox({
+              message: this._actionError,
+              retry:
+                this._retrySensorTargets && !gatewayOffline
+                  ? {
+                      label: isGermanLang(lang) ? "Verbleibende wiederholen" : "Retry remaining",
+                      onRetry: () =>
+                        void this._resumeSensorAuto(data, this._retrySensorTargets ?? undefined),
+                      disabled: controlsBusy || !hasHass,
+                      dataAction: "retry-remaining",
+                    }
+                  : null,
+              dismissLabel: common.close,
+              onDismiss: () => this._dismissActionError(),
+            }),
           })}
 
           ${renderCrossVentSuggestions({

@@ -68,8 +68,11 @@ def room_unavailable_reason(
     if runtime.read_failures >= ROOM_UNAVAILABLE_AFTER_FAILURES:
         return f"after {runtime.read_failures} consecutive read failures"
     silent_for = coordinator.client.seconds_since_successful_read(runtime.room.slave)
-    if silent_for is not None and silent_for > ROOM_SILENT_AFTER_SECONDS:
-        return f"no successful read for more than {ROOM_SILENT_AFTER_SECONDS:.0f} seconds"
+    silent_limit = coordinator._scheduler.room_silent_after_seconds(
+        floor_seconds=ROOM_SILENT_AFTER_SECONDS
+    )
+    if silent_for is not None and silent_for > silent_limit:
+        return f"no successful read for more than {silent_limit:.0f} seconds"
     room_state = coordinator.safe_data.get(room_key) if state is None else state
     if room_state is not None and room_state.rf_comm_status is True:
         return "RF communication lost (no radio frame received for 30 minutes)"
@@ -89,7 +92,9 @@ def room_initializing(coordinator: MeltemDataUpdateCoordinator, room_key: str) -
         return False
     if coordinator._scheduler.backoff_seconds is not None:
         return False
-    return coordinator._scheduler.elapsed_since_start() <= ROOM_SILENT_AFTER_SECONDS
+    return (
+        coordinator._scheduler.elapsed_since_start() <= coordinator._scheduler.warmup_window_seconds
+    )
 
 
 def room_group_initializing(
@@ -183,7 +188,10 @@ def room_silent(
     if silent_for is None:
         # Never answered since startup.
         silent_for = coordinator._scheduler.elapsed_since_start()
-    return silent_for > ROOM_SILENT_AFTER_SECONDS
+    silent_limit = coordinator._scheduler.room_silent_after_seconds(
+        floor_seconds=ROOM_SILENT_AFTER_SECONDS
+    )
+    return silent_for > silent_limit
 
 
 def group_health(
@@ -208,7 +216,11 @@ def read_group_fresh(
 ) -> bool:
     """Return whether the group's most recent attempt succeeded recently."""
     state = coordinator.safe_data.get(room_key)
-    return state is not None and read_health.group_fresh(state, group_key)
+    return state is not None and read_health.group_fresh(
+        state,
+        group_key,
+        stale_after_overrides=coordinator._scheduler.stale_after_overrides(),
+    )
 
 
 def read_group_available(
@@ -218,7 +230,11 @@ def read_group_available(
 ) -> bool:
     """Return whether a group's values are recent and have recovered."""
     state = coordinator.safe_data.get(room_key)
-    return state is not None and read_health.group_available(state, group_key)
+    return state is not None and read_health.group_available(
+        state,
+        group_key,
+        stale_after_overrides=coordinator._scheduler.stale_after_overrides(),
+    )
 
 
 def data_health_stale(coordinator: MeltemDataUpdateCoordinator, room_key: str) -> bool | None:
@@ -227,6 +243,7 @@ def data_health_stale(coordinator: MeltemDataUpdateCoordinator, room_key: str) -
         coordinator.safe_data.get(room_key),
         writes_unhealthy=coordinator.write_confirmations.unhealthy(room_key),
         has_writes=coordinator.write_confirmations.has_any(room_key),
+        stale_after_overrides=coordinator._scheduler.stale_after_overrides(),
     )
 
 
@@ -245,4 +262,5 @@ def data_health_attributes(
         coordinator.safe_data.get(room_key, EMPTY_ROOM_STATE),
         coordinator.write_confirmations.attributes(room_key, redact_error=_redact),
         redact_error=_redact,
+        stale_after_overrides=coordinator._scheduler.stale_after_overrides(),
     )

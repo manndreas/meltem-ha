@@ -60,14 +60,20 @@ import {
   type HouseAirflowMode,
   type HouseTempMode,
   type HumidityChartMode,
+  historyFetchSourcesForMetric,
+  isMultiRoomComparison,
   loadClimateChartPrefs,
+  MAX_FOCUSED_ROOMS,
   METRIC_COLORS,
   METRIC_ICONS,
   type MeltemChartMetric,
   type MeltemChartRange,
+  MULTI_ROOM_BAND_THRESHOLD,
+  type MultiRoomDisplayMode,
   resolveMetricDisplayUnit,
   type SavedClimateChartPrefs,
   saveClimateChartPrefs,
+  selectDefaultFocusedRooms,
   seriesEntityId,
   seriesForMetric,
   supportsAbsoluteHumidity,
@@ -98,6 +104,11 @@ const _VALID_METRICS: ReadonlySet<string> = new Set<MeltemChartMetric>([
 ]);
 const _VALID_RANGES: ReadonlySet<string> = new Set<MeltemChartRange>(_RANGES);
 let _chartSvgSeq = 0;
+
+function _readHassTimeZone(hass: HomeAssistant | null | undefined): string | undefined {
+  const cfg = hass?.config as { readonly time_zone?: unknown } | undefined;
+  return typeof cfg?.time_zone === "string" ? cfg.time_zone : undefined;
+}
 
 function _isValidMetric(val: unknown): val is MeltemChartMetric {
   return typeof val === "string" && _VALID_METRICS.has(val);
@@ -149,11 +160,16 @@ export class MeltemClimateChartCard extends MeltemWidgetCard<
     _humidityMode: { state: true },
     _houseTempMode: { state: true },
     _houseAirflowMode: { state: true },
+    _multiRoomDisplayMode: { state: true },
+    _focusedRoomKeys: { state: true },
     _range: { state: true },
     _selectedTarget: { state: true },
     _switchingTarget: { state: true },
     _hiddenSeries: { state: true },
     _liveTick: { state: true },
+    _tabTick: { state: true },
+    _plotWidth: { state: true },
+    _plotHeight: { state: true },
     _isNarrowPlot: { state: true },
     _isWideHeader: { state: true },
   };
@@ -163,9 +179,11 @@ export class MeltemClimateChartCard extends MeltemWidgetCard<
   private readonly _scrub: ChartScrubController;
   private _listeningWin: Window | null = null;
   private _lastWatchKey = "";
+  private _lastActiveWatchKey = "";
   private _lastLang: string | null = null;
   private _metricChosenByUser = false;
   private _hiddenSeriesInitialized = false;
+  private _focusInitializedKey = "";
   private _cachedMetaRef: ClimateHistoryMetaPayload | null = null;
   private _cachedWatchEntityIds: string[] = [];
   private _plotCache: PlotGeometry | null = null;
@@ -190,11 +208,16 @@ export class MeltemClimateChartCard extends MeltemWidgetCard<
   declare private _humidityMode: HumidityChartMode;
   declare private _houseTempMode: HouseTempMode;
   declare private _houseAirflowMode: HouseAirflowMode;
+  declare private _multiRoomDisplayMode: MultiRoomDisplayMode;
+  declare private _focusedRoomKeys: readonly string[];
   declare private _range: MeltemChartRange;
   declare private _selectedTarget: string | null;
   declare private _switchingTarget: boolean;
   declare private _hiddenSeries: readonly string[];
   declare private _liveTick: number;
+  declare private _tabTick: number;
+  declare private _plotWidth: number;
+  declare private _plotHeight: number;
   declare private _isNarrowPlot: boolean;
   declare private _isWideHeader: boolean;
 
@@ -209,11 +232,16 @@ export class MeltemClimateChartCard extends MeltemWidgetCard<
     this._humidityMode = "rh";
     this._houseTempMode = "summary";
     this._houseAirflowMode = "total";
+    this._multiRoomDisplayMode = "band";
+    this._focusedRoomKeys = [];
     this._range = "24h";
     this._selectedTarget = null;
     this._switchingTarget = false;
     this._hiddenSeries = [];
     this._liveTick = 0;
+    this._tabTick = 0;
+    this._plotWidth = 0;
+    this._plotHeight = 0;
     this._isNarrowPlot = false;
     this._isWideHeader = false;
 
@@ -237,7 +265,25 @@ export class MeltemClimateChartCard extends MeltemWidgetCard<
     new CardWidthController(this, (width) => {
       this._isNarrowPlot = width < 480;
       this._isWideHeader = width >= 680;
+      this._syncPlotDimensions();
     });
+  }
+
+  private _syncPlotDimensions(): void {
+    const wrap = this.shadowRoot?.querySelector<HTMLElement>(".mc-plot-wrap");
+    if (!wrap) return;
+    const rect = wrap.getBoundingClientRect();
+    if (
+      Number.isFinite(rect.width) &&
+      rect.width > 0 &&
+      Number.isFinite(rect.height) &&
+      rect.height > 0
+    ) {
+      const nextW = Math.round(rect.width);
+      const nextH = Math.round(rect.height);
+      if (nextW !== this._plotWidth) this._plotWidth = nextW;
+      if (nextH !== this._plotHeight) this._plotHeight = nextH;
+    }
   }
 
   private _resolveWindow(): Window | null {
@@ -334,6 +380,8 @@ export class MeltemClimateChartCard extends MeltemWidgetCard<
   }
 
   private _prefsScope(config: ClimateChartCardConfig = this._config): ClimateChartPrefsScope {
+    if (this._selectedTarget === HOUSE_SELECTOR_VALUE) return "house";
+    if (this._selectedTarget) return "room";
     if (config.scope === "house") return "house";
     if (config.scope === "room" || config.unit || config.entity) return "room";
     return "house";
@@ -441,6 +489,7 @@ export class MeltemClimateChartCard extends MeltemWidgetCard<
   ): void {
     if (!nextHass) {
       this._lastWatchKey = "";
+      this._lastActiveWatchKey = "";
       this._lastLang = null;
       this._switchingTarget = false;
       this._plotCache = null;
@@ -451,11 +500,16 @@ export class MeltemClimateChartCard extends MeltemWidgetCard<
       return;
     }
     const langChanged = this._syncEffectiveLang();
+    const nextActiveWatch = this._activePlotWatchKey();
     const nextWatch = this._watchKey();
-    if (nextWatch !== this._lastWatchKey) {
+    if (nextActiveWatch !== this._lastActiveWatchKey) {
+      this._lastActiveWatchKey = nextActiveWatch;
       this._lastWatchKey = nextWatch;
       this._liveTick += 1;
       this._series.syncDisplayUnit(nextHass);
+    } else if (nextWatch !== this._lastWatchKey) {
+      this._lastWatchKey = nextWatch;
+      this._tabTick += 1;
     } else if (langChanged) {
       this.requestUpdate();
     }
@@ -521,16 +575,58 @@ export class MeltemClimateChartCard extends MeltemWidgetCard<
     return this._cachedWatchEntityIds;
   }
 
+  private _activePlotWatchKey(): string {
+    const hass = this._widget.hass;
+    if (!hass) return "";
+    const tempUnit = hass.config?.unit_system?.temperature ?? "";
+    const volUnit = hass.config?.unit_system?.volume ?? "";
+    const tz = _readHassTimeZone(hass) ?? "";
+    const meta = this._widget.data ?? null;
+    const states = hass.states;
+    const base = `unit:${tempUnit}|vol:${volUnit}|tz:${tz}`;
+    if (!meta?.found || !states) return base;
+    const effHum = this._effectiveHumidityMode(meta);
+    const effAir = this._effectiveHouseAirflowMode(meta);
+    const sources = historyFetchSourcesForMetric(this._metric, meta, effHum, effAir);
+    const seen = new Set<string>();
+    const eids: string[] = [];
+    for (const src of sources) {
+      if (src.entityId && !seen.has(src.entityId)) {
+        seen.add(src.entityId);
+        eids.push(src.entityId);
+      }
+    }
+    if (this._metric === "airflow" && meta.entities.airflow_balance) {
+      const balEid = meta.entities.airflow_balance;
+      if (!seen.has(balEid)) {
+        seen.add(balEid);
+        eids.push(balEid);
+      }
+    }
+    eids.sort();
+    let key = base;
+    for (let i = 0; i < eids.length; i += 1) {
+      const eid = eids[i];
+      const st = Object.hasOwn(states, eid) ? states[eid] : undefined;
+      const unit = st?.attributes?.unit_of_measurement;
+      key += `|${st?.state ?? ""}@${typeof unit === "string" ? unit : ""}`;
+    }
+    return key;
+  }
+
   protected override _watchKey(): string {
     const hass = this._widget.hass;
     if (!hass) return "";
     const tempUnit = hass.config?.unit_system?.temperature ?? "";
+    const volUnit = hass.config?.unit_system?.volume ?? "";
+    const tz = _readHassTimeZone(hass) ?? "";
     const states = hass.states;
     const eids = this._watchEntityIds();
+    const base = `unit:${tempUnit}|vol:${volUnit}|tz:${tz}`;
     if (!states || eids.length === 0) {
-      return tempUnit ? `unit:${tempUnit}` : "";
+      return tempUnit || volUnit || tz ? base : "";
     }
-    let key = `unit:${tempUnit}`;
+    let key = base;
     for (let i = 0; i < eids.length; i += 1) {
       const eid = eids[i];
       const st = Object.hasOwn(states, eid) ? states[eid] : undefined;
@@ -543,6 +639,7 @@ export class MeltemClimateChartCard extends MeltemWidgetCard<
   protected override _onPayload(payload: ClimateHistoryMetaPayload): void {
     this._switchingTarget = false;
     this._lastWatchKey = this._watchKey();
+    this._lastActiveWatchKey = this._activePlotWatchKey();
     this._syncEffectiveLang();
     if (!payload.found) {
       this._hiddenSeries = [];
@@ -624,9 +721,13 @@ export class MeltemClimateChartCard extends MeltemWidgetCard<
       this._widget.data,
       this._effectiveHouseTempMode(this._widget.data),
     );
+    this._focusInitializedKey = "";
     this._plotCache = null;
+    this._lastActiveWatchKey = this._activePlotWatchKey();
     this._scrub.clear();
-    void this._series.fetchSeries(false);
+    if (!this._switchingTarget) {
+      void this._series.fetchSeries(false);
+    }
   }
 
   private _selectHumidityMode(mode: HumidityChartMode): void {
@@ -634,9 +735,13 @@ export class MeltemClimateChartCard extends MeltemWidgetCard<
     this._humidityMode = mode;
     this._saveViewPrefs({ humidityMode: mode });
     this._hiddenSeries = [];
+    this._focusInitializedKey = "";
     this._plotCache = null;
+    this._lastActiveWatchKey = this._activePlotWatchKey();
     this._scrub.clear();
-    void this._series.fetchSeries(false);
+    if (!this._switchingTarget) {
+      void this._series.fetchSeries(false);
+    }
   }
 
   private _selectHouseTempMode(mode: HouseTempMode): void {
@@ -644,6 +749,7 @@ export class MeltemClimateChartCard extends MeltemWidgetCard<
     this._houseTempMode = mode;
     this._saveViewPrefs({ houseTempMode: mode });
     this._hiddenSeries = defaultHiddenSeries(this._metric, this._widget.data, mode);
+    this._focusInitializedKey = "";
     this._plotCache = null;
     this._scrub.clear();
   }
@@ -653,9 +759,57 @@ export class MeltemClimateChartCard extends MeltemWidgetCard<
     this._houseAirflowMode = mode;
     this._saveViewPrefs({ houseAirflowMode: mode });
     this._hiddenSeries = [];
+    this._focusInitializedKey = "";
+    this._plotCache = null;
+    this._lastActiveWatchKey = this._activePlotWatchKey();
+    this._scrub.clear();
+    if (!this._switchingTarget) {
+      void this._series.fetchSeries(false);
+    }
+  }
+
+  private _selectMultiRoomDisplayMode(mode: MultiRoomDisplayMode): void {
+    if (this._multiRoomDisplayMode === mode) return;
+    this._multiRoomDisplayMode = mode;
     this._plotCache = null;
     this._scrub.clear();
-    void this._series.fetchSeries(false);
+  }
+
+  private _toggleFocusRoom(key: string, activeSeries: readonly ChartSeriesDescriptor[]): void {
+    if (!activeSeries.some((s) => s.key === key && s.key.startsWith("room_"))) return;
+    if (this._focusedRoomKeys.includes(key)) {
+      this._focusedRoomKeys = this._focusedRoomKeys.filter((k) => k !== key);
+    } else {
+      const next = [...this._focusedRoomKeys, key];
+      this._focusedRoomKeys =
+        next.length > MAX_FOCUSED_ROOMS ? next.slice(next.length - MAX_FOCUSED_ROOMS) : next;
+    }
+    this._plotCache = null;
+    this._scrub.clear();
+  }
+
+  private _ensureFocusedRooms(
+    contextKey: string,
+    activeSeries: readonly ChartSeriesDescriptor[],
+    meta: ClimateHistoryMetaPayload,
+    states: HassEntities | undefined,
+    metric: MeltemChartMetric,
+    displayUnit: string,
+  ): readonly string[] {
+    const roomSeries = activeSeries.filter((s) => s.key.startsWith("room_"));
+    if (roomSeries.length <= MULTI_ROOM_BAND_THRESHOLD) return [];
+    const validKeys = new Set(roomSeries.map((s) => s.key));
+    if (this._focusInitializedKey !== contextKey) {
+      this._focusInitializedKey = contextKey;
+      const defaults = selectDefaultFocusedRooms(roomSeries, states, meta, metric, displayUnit, 2);
+      this._focusedRoomKeys = defaults;
+      return defaults;
+    }
+    const pruned = this._focusedRoomKeys.filter((k) => validKeys.has(k));
+    if (pruned.length !== this._focusedRoomKeys.length) {
+      this._focusedRoomKeys = pruned;
+    }
+    return pruned;
   }
 
   private _selectRange(range: MeltemChartRange): void {
@@ -663,7 +817,9 @@ export class MeltemClimateChartCard extends MeltemWidgetCard<
     this._range = range;
     this._saveViewPrefs({ range });
     this._scrub.clear();
-    void this._series.fetchSeries(false);
+    if (!this._switchingTarget) {
+      void this._series.fetchSeries(false);
+    }
   }
 
   private _toggleSeriesVisibility(
@@ -726,6 +882,8 @@ export class MeltemClimateChartCard extends MeltemWidgetCard<
     this._houseTempMode = this._config.default_house_temp_mode ?? "summary";
     this._houseAirflowMode = this._config.default_house_airflow_mode ?? "total";
     this._hiddenSeriesInitialized = false;
+    this._focusInitializedKey = "";
+    this._focusedRoomKeys = [];
     this._hiddenSeries = [];
     this._plotCache = null;
     this._series.reset({ clearTargetKey: true });
@@ -799,10 +957,20 @@ export class MeltemClimateChartCard extends MeltemWidgetCard<
     readonly meta: ClimateHistoryMetaPayload;
     readonly states: HassEntities | undefined;
     readonly fallbackTempUnit: string | undefined;
+    readonly fallbackVolumeUnit: string | undefined;
     readonly effHumMode: HumidityChartMode;
     readonly text: ChartTextHelper;
   }): TemplateResult {
-    const { availMetrics, selectedMetric, meta, states, fallbackTempUnit, effHumMode, text } = opts;
+    const {
+      availMetrics,
+      selectedMetric,
+      meta,
+      states,
+      fallbackTempUnit,
+      fallbackVolumeUnit,
+      effHumMode,
+      text,
+    } = opts;
     return html`
       <div
         class="mc-tabs"
@@ -817,6 +985,7 @@ export class MeltemClimateChartCard extends MeltemWidgetCard<
             meta,
             states,
             fallbackTempUnit,
+            fallbackVolumeUnit,
             humidityMode: effHumMode,
             text,
           });
@@ -858,6 +1027,7 @@ export class MeltemClimateChartCard extends MeltemWidgetCard<
     readonly meta: ClimateHistoryMetaPayload;
     readonly states: HassEntities | undefined;
     readonly fallbackTempUnit: string | undefined;
+    readonly fallbackVolumeUnit: string | undefined;
     readonly selectedMetric: MeltemChartMetric;
     readonly renderMetric: MeltemChartMetric;
     readonly effHumMode: HumidityChartMode;
@@ -871,12 +1041,14 @@ export class MeltemClimateChartCard extends MeltemWidgetCard<
     readonly seriesMatches: boolean;
     readonly hasTabs: boolean;
     readonly showToolbarSelector: boolean;
+    readonly multiRoomCount: number;
     readonly text: ChartTextHelper;
   }): TemplateResult {
     const {
       meta,
       states,
       fallbackTempUnit,
+      fallbackVolumeUnit,
       selectedMetric,
       renderMetric,
       effHumMode,
@@ -890,6 +1062,7 @@ export class MeltemClimateChartCard extends MeltemWidgetCard<
       seriesMatches,
       hasTabs,
       showToolbarSelector,
+      multiRoomCount,
       text,
     } = opts;
     const visibleSelected = visibleSeriesFor(selectedSeries, this._hiddenSeries);
@@ -908,12 +1081,14 @@ export class MeltemClimateChartCard extends MeltemWidgetCard<
     const showTempModeSwitch = selectedMetric === "temp" && supportsHouseTempViewSwitch(meta);
     const showAirflowModeSwitch =
       selectedMetric === "airflow" && supportsHouseAirflowViewSwitch(meta);
+    const showFocusModeSwitch = multiRoomCount > MULTI_ROOM_BAND_THRESHOLD;
     const singleLive = !hasTabs
       ? computeTabLiveSummary({
           metric: selectedMetric,
           meta,
           states,
           fallbackTempUnit,
+          fallbackVolumeUnit,
           humidityMode: effHumMode,
           text,
         })
@@ -1070,6 +1245,34 @@ export class MeltemClimateChartCard extends MeltemWidgetCard<
                 `
               : nothing
           }
+          ${
+            showFocusModeSwitch
+              ? html`
+                  <div
+                    class="mv-segmented mc-focus-mode"
+                    role="group"
+                    aria-label=${text.t("focus_view_aria")}
+                  >
+                    <button
+                      type="button"
+                      class="mv-seg-btn ${this._multiRoomDisplayMode === "band" ? "is-active" : ""}"
+                      aria-pressed=${this._multiRoomDisplayMode === "band" ? "true" : "false"}
+                      @click=${() => this._selectMultiRoomDisplayMode("band")}
+                    >
+                      <span>${text.t("focus_toggle_band")}</span>
+                    </button>
+                    <button
+                      type="button"
+                      class="mv-seg-btn ${this._multiRoomDisplayMode === "all" ? "is-active" : ""}"
+                      aria-pressed=${this._multiRoomDisplayMode === "all" ? "true" : "false"}
+                      @click=${() => this._selectMultiRoomDisplayMode("all")}
+                    >
+                      <span>${text.t("focus_toggle_all", { count: multiRoomCount })}</span>
+                    </button>
+                  </div>
+                `
+              : nothing
+          }
           <div
             class="mv-segmented mc-ranges"
             role="group"
@@ -1204,6 +1407,8 @@ export class MeltemClimateChartCard extends MeltemWidgetCard<
     readonly meta: ClimateHistoryMetaPayload;
     readonly states: HassEntities | undefined;
     readonly fallbackTempUnit: string | undefined;
+    readonly fallbackVolumeUnit: string | undefined;
+    readonly timeZone: string | undefined;
     readonly availMetrics: readonly MeltemChartMetric[];
     readonly selectedMetric: MeltemChartMetric;
     readonly effHumMode: HumidityChartMode;
@@ -1217,6 +1422,8 @@ export class MeltemClimateChartCard extends MeltemWidgetCard<
       meta,
       states,
       fallbackTempUnit,
+      fallbackVolumeUnit,
+      timeZone,
       availMetrics,
       selectedMetric,
       effHumMode,
@@ -1238,9 +1445,7 @@ export class MeltemClimateChartCard extends MeltemWidgetCard<
     const renderHumidityMode: HumidityChartMode = useStaleSeries
       ? this._series.seriesHumidityMode
       : effHumMode;
-    const renderHouseAirflowMode: HouseAirflowMode = useStaleSeries
-      ? this._series.seriesHouseAirflowMode
-      : effAirflowMode;
+    const renderHouseAirflowMode: HouseAirflowMode = effAirflowMode;
     const selectedSeries = seriesForMetric(
       selectedMetric,
       meta,
@@ -1249,9 +1454,7 @@ export class MeltemClimateChartCard extends MeltemWidgetCard<
       effAirflowMode,
     );
     const activeSeries =
-      renderMetric === selectedMetric &&
-      renderHumidityMode === effHumMode &&
-      renderHouseAirflowMode === effAirflowMode
+      renderMetric === selectedMetric && renderHumidityMode === effHumMode
         ? selectedSeries
         : seriesForMetric(
             renderMetric,
@@ -1267,7 +1470,29 @@ export class MeltemClimateChartCard extends MeltemWidgetCard<
       renderHumidityMode,
       fallbackTempUnit,
       renderHouseAirflowMode,
+      fallbackVolumeUnit,
     );
+
+    const selectedRoomCount = isMultiRoomComparison(selectedMetric, meta, effAirflowMode)
+      ? selectedSeries.filter((s) => s.key.startsWith("room_")).length
+      : 0;
+    const activeRoomCount = isMultiRoomComparison(renderMetric, meta, renderHouseAirflowMode)
+      ? activeSeries.filter((s) => s.key.startsWith("room_")).length
+      : 0;
+    const focusContextKey = `${currentTargetKey}|${renderMetric}|${renderHumidityMode}|${effTempMode}|${renderHouseAirflowMode}`;
+    const focusedRoomKeys =
+      activeRoomCount > MULTI_ROOM_BAND_THRESHOLD
+        ? this._ensureFocusedRooms(
+            focusContextKey,
+            activeSeries,
+            meta,
+            states,
+            renderMetric,
+            displayUnit,
+          )
+        : [];
+    const multiRoomBandMode =
+      activeRoomCount > MULTI_ROOM_BAND_THRESHOLD && this._multiRoomDisplayMode === "band";
 
     const geom = computePlotGeometry({
       prevCache: this._plotCache,
@@ -1280,7 +1505,6 @@ export class MeltemClimateChartCard extends MeltemWidgetCard<
       statusBands: this._series.statusBands,
       seriesMetric: this._series.seriesMetric,
       seriesHumidityMode: this._series.seriesHumidityMode,
-      seriesHouseAirflowMode: this._series.seriesHouseAirflowMode,
       seriesRange: this._series.seriesRange,
       seriesTargetKey: this._series.seriesTargetKey,
       seriesWindowStartMs: this._series.seriesWindowStartMs,
@@ -1292,13 +1516,17 @@ export class MeltemClimateChartCard extends MeltemWidgetCard<
       hiddenSeries: this._hiddenSeries,
       lang: text.lang,
       displayUnit,
+      plotWidth: this._plotWidth > 0 ? this._plotWidth : undefined,
+      plotHeight: this._plotHeight > 0 ? this._plotHeight : undefined,
+      timeZone,
+      multiRoomBandMode,
+      focusedRoomKeys,
     });
     this._plotCache = geom;
 
     const seriesMatches =
       this._series.seriesMetric === selectedMetric &&
       this._series.seriesHumidityMode === effHumMode &&
-      this._series.seriesHouseAirflowMode === effAirflowMode &&
       this._series.seriesRange === this._range &&
       this._series.seriesTargetKey === currentTargetKey;
     const isSwitching = this._switchingTarget && !err;
@@ -1310,6 +1538,7 @@ export class MeltemClimateChartCard extends MeltemWidgetCard<
         meta,
         states,
         fallbackTempUnit,
+        fallbackVolumeUnit,
         selectedMetric,
         renderMetric,
         effHumMode,
@@ -1323,6 +1552,7 @@ export class MeltemClimateChartCard extends MeltemWidgetCard<
         seriesMatches: seriesMatches || useStaleSeries,
         hasTabs,
         showToolbarSelector,
+        multiRoomCount: selectedRoomCount,
         text,
       })}
 
@@ -1336,6 +1566,7 @@ export class MeltemClimateChartCard extends MeltemWidgetCard<
         seriesRange: this._series.seriesRange,
         activeSeries,
         hiddenSeries: this._hiddenSeries,
+        focusedRoomKeys,
         geom,
         displayUnit,
         isNarrowPlot: this._isNarrowPlot,
@@ -1349,14 +1580,16 @@ export class MeltemClimateChartCard extends MeltemWidgetCard<
         text,
         onRetrySeries: () => this._onSeriesRetryClick(),
         onToggleSeries: (key) => {
-          if (
-            renderMetric !== selectedMetric ||
-            renderHumidityMode !== effHumMode ||
-            renderHouseAirflowMode !== effAirflowMode
-          ) {
+          if (renderMetric !== selectedMetric || renderHumidityMode !== effHumMode) {
             return;
           }
           this._toggleSeriesVisibility(key, activeSeries);
+        },
+        onToggleFocusRoom: (key) => {
+          if (renderMetric !== selectedMetric || renderHumidityMode !== effHumMode) {
+            return;
+          }
+          this._toggleFocusRoom(key, activeSeries);
         },
       })}
     `;
@@ -1364,12 +1597,15 @@ export class MeltemClimateChartCard extends MeltemWidgetCard<
 
   override render(): TemplateResult {
     void this._liveTick;
+    void this._tabTick;
     const meta = this._widget.data;
     const loading = this._widget.loading;
     const err = this._widget.error;
     const text = createChartTextHelper(this._lang());
     const states = this._widget.hass?.states;
     const fallbackTempUnit = this._widget.hass?.config?.unit_system?.temperature;
+    const fallbackVolumeUnit = this._widget.hass?.config?.unit_system?.volume;
+    const timeZone = _readHassTimeZone(this._widget.hass);
 
     if (loading && !meta) {
       return this._renderLoadingSkeleton(text);
@@ -1420,6 +1656,8 @@ export class MeltemClimateChartCard extends MeltemWidgetCard<
       meta,
       states,
       fallbackTempUnit,
+      fallbackVolumeUnit,
+      timeZone,
       availMetrics,
       selectedMetric,
       effHumMode,
@@ -1445,6 +1683,7 @@ export class MeltemClimateChartCard extends MeltemWidgetCard<
                   meta,
                   states,
                   fallbackTempUnit,
+                  fallbackVolumeUnit,
                   effHumMode,
                   text,
                 })

@@ -117,6 +117,7 @@ class TestFilterCatalogAndMaintenanceGuides:
             flaps_block_when_powered=False,
             legacy_soiling_monitor_possible=False,
             shop_url="https://shop.meltem.com/m-wrg-ii-ersatzfilter",
+            outdoor_f7_standard=True,
         )
 
     def test_m_wrg_s_maintenance_guide_and_filters(self) -> None:
@@ -157,11 +158,12 @@ class TestFilterCatalogAndMaintenanceGuides:
                     shop_url="https://shop.meltem.com/search?q=200106",
                 ),
             ),
-            recommended_kit_articles="200095",
+            recommended_kit_articles="2× 200095",
             heat_exchanger_vacuum_allowed=False,
             flaps_block_when_powered=True,
             legacy_soiling_monitor_possible=True,
             shop_url="https://shop.meltem.com/m-wrg-ersatzfilter",
+            outdoor_f7_standard=False,
         )
 
     def test_all_shop_urls_use_official_meltem_shop_origin(self) -> None:

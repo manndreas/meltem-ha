@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 from unittest.mock import AsyncMock
 
 import pytest
@@ -15,6 +15,7 @@ from modbus_connection import (
     ModbusConnectionError,
     ModbusProtocolError,
     ModbusTimeoutError,
+    ModbusUnit,
 )
 from modbus_connection.mock import MockModbusConnection, WriteEvent
 
@@ -273,7 +274,7 @@ class TestGatewayAndUnitComponents:
             link_quiet_seconds=10.0,
             connection_retry_delay=5.0,
         )
-        policy_unit = PolicyUnit(raw_unit, 1, policy)
+        policy_unit = cast(ModbusUnit, PolicyUnit(raw_unit, 1, policy))
         gateway = MeltemGateway(policy_unit)
 
         with pytest.raises(ModbusConnectionError):

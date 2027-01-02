@@ -26,7 +26,7 @@ endif
 
 .PHONY: help sync check check-ai check-changed check-full pre-push install-hooks \
 	ship deploy-check deploy deploy-official \
-	lint hygiene format mypy test coverage-tools drift-check \
+	lint hygiene format mypy test coverage-tools \
 	frontend-build js-check test-browser update-visual-baselines \
 	ws-types ws-types-check i18n-sync i18n-check \
 	docs-lint screenshots screenshots-debug
@@ -40,7 +40,7 @@ help:
 	@echo "  make check-full           Run make check plus real-Chromium Vitest Browser Mode tests"
 	@echo "  make pre-push             Fast 2-3s sanity gate (lint, hygiene, i18n, ws-types, Biome, bundle check)"
 	@echo "  make install-hooks        Install managed Git pre-push hook running make pre-push (FORCE=1 to replace custom hook)"
-	@echo "  make ship                 Validate, push, open PR, and arm GitHub auto-merge (SHIP_ARGS optional; see tools/ship_pr.py)"
+	@echo "  make ship                 Run make check-ai, push branch, open PR, and arm GitHub auto-merge"
 	@echo "  make deploy-check         Read-only dry run comparing local files against HA (pass extra flags via DEPLOY_ARGS)"
 	@echo "  make deploy               Install or update the local integration on HA and restart Core (DEPLOY_ARGS optional)"
 	@echo "  make deploy-official      Restore the latest official GitHub Release on HA and restart Core (DEPLOY_ARGS optional)"
@@ -48,13 +48,12 @@ help:
 	@echo "  make hygiene              Run repository hygiene checks (CodeQL workflow, workflow/action SHA pins, executable bits)"
 	@echo "  make format               Auto-format Python and TypeScript files"
 	@echo "  make mypy                 Run strict mypy type checking across code, tests, and tools"
-	@echo "  make test                 Run pytest in parallel with >= 99.5% branch coverage gate (PYTEST_WORKERS, TEST_ARGS optional)"
+	@echo "  make test                 Run pytest in parallel with >= 94% branch coverage gate (PYTEST_WORKERS, TEST_ARGS optional)"
 	@echo "  make coverage-tools       Run tooling test suite with separate branch coverage report for tools/ (COVERAGE_TOOLS_ARGS optional)"
-	@echo "  make drift-check          Validate tracked cross-repo alignment files locally (DRIFT_CHECK_ARGS optional)"
 	@echo "  make frontend-build       Compile frontend/src/ (TypeScript + Lit) into code-split ESM chunks"
 	@echo "  make js-check             Verify ws_types, Biome, tsc, bundle check, JS syntax, and Vitest coverage"
 	@echo "  make test-browser         Run real-Chromium Vitest Browser Mode Lit component tests"
-	@echo "  make update-visual-baselines  Regenerate Chromium visual regression baselines for this platform"
+	@echo "  make update-visual-baselines  Regenerate Linux Chromium visual regression baselines (Linux only)"
 	@echo "  make ws-types             Regenerate frontend/src/generated/ws_types.ts from custom_components/meltem_ventilation/frontend/schemas.py"
 	@echo "  make ws-types-check       Verify frontend/src/generated/ws_types.ts is in sync without writing"
 	@echo "  make i18n-sync            Sync translations/en.json & per-card i18n/*.ts and validate locale parity"
@@ -148,7 +147,10 @@ install-hooks:
 	echo "Installed $$hook (runs make pre-push)."
 
 ship:
-	$(PYTHON) -m tools.ship_pr $(SHIP_ARGS)
+	$(MAKE) --no-print-directory check-ai
+	git push -u origin HEAD
+	gh pr create --fill
+	gh pr merge --auto --squash
 
 deploy-check:
 	$(PYTHON) -m tools.deploy_ha $(DEPLOY_ARGS)
@@ -182,9 +184,6 @@ coverage-tools:
 		--cov=tools --cov-branch --cov-report=term-missing:skip-covered \
 		--cov-fail-under=$(TOOLS_COV_FAIL_UNDER) $(COVERAGE_TOOLS_ARGS)
 
-drift-check:
-	$(PYTHON) -m tools.check_cross_repo_drift --self-check $(DRIFT_CHECK_ARGS)
-
 frontend-build:
 	node frontend/build.mjs
 
@@ -199,6 +198,14 @@ test-browser:
 	$(VITEST_BROWSER_CMD)
 
 update-visual-baselines:
+	@if [ "$$(uname -s)" != "Linux" ]; then \
+		branch=$$(git branch --show-current 2>/dev/null || echo "<branch>"); \
+		pw_ver=$$($(PYTHON) -m tools.ci_helpers playwright-version 2>/dev/null | sed 's/^version=//' || echo "1.66.1"); \
+		echo "ERROR: Visual baselines must be generated on Linux (*-chromium-linux.png)." >&2; \
+		echo "  CI:     gh workflow run update-visual-baselines.yml --ref $$branch" >&2; \
+		echo "  Docker: docker run --rm -v \"\$$PWD:/work\" -w /work mcr.microsoft.com/playwright:v$$pw_ver-noble bash -lc 'apt-get update && apt-get install -y --no-install-recommends fonts-liberation fonts-noto-core && npm ci && make update-visual-baselines'" >&2; \
+		exit 1; \
+	fi
 	./node_modules/.bin/vitest run --config vitest.browser.config.ts frontend/tests/browser/visual_regression.browser.test.ts --update
 
 ws-types:

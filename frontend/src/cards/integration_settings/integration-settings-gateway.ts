@@ -239,6 +239,23 @@ export function renderGatewayManagementBlock(
     onOpenRebootConfirm: ctx.onOpenRebootConfirm,
   });
 
+  const clockAlertKey: IntegrationSettingsCardI18nKey | null =
+    gw.clock_status === "no_ntp"
+      ? "gateway_clock_alert_no_ntp"
+      : gw.clock_status === "tz_mismatch"
+        ? "gateway_clock_alert_tz_mismatch"
+        : gw.clock_status === "clock_drift"
+          ? "gateway_clock_alert_clock_drift"
+          : null;
+  const clockAlert =
+    !gatewayOffline && clockAlertKey
+      ? renderAlertRow({
+          severity: "warning",
+          icon: "mdi:clock-alert-outline",
+          title: t(clockAlertKey),
+        })
+      : nothing;
+
   const statusNote = gatewayOffline
     ? html`<p class="ig-hint">${t("gateway_mgmt_offline_hint")}</p>`
     : selfTestRunning
@@ -283,6 +300,7 @@ export function renderGatewayManagementBlock(
         </div>
         ${hwSubtitle ? html`<span class="ig-gw-hw-sub">${hwSubtitle}</span>` : nothing}
         <p class="ig-hint">${t("empty_units_onboarding_body")}</p>
+        ${clockAlert}
         ${statusNote}
         ${actionButtons}
         ${errorRegion}
@@ -335,6 +353,7 @@ export function renderGatewayManagementBlock(
       </div>
 
       <p class="ig-hint">${t("gateway_mgmt_hint")}</p>
+      ${clockAlert}
       ${statusNote}
       ${actionButtons}
       ${errorRegion}
@@ -426,6 +445,7 @@ export function renderGatewayConfirmModal(opts: GatewayConfirmModalOptions): Tem
   return html`
     <dialog
       class="mv-dialog ig-confirm-dialog"
+      closedby=${actionBusy ? "none" : "any"}
       aria-labelledby=${modal ? "ig-confirm-dialog-title" : nothing}
       aria-describedby=${modal ? "ig-confirm-dialog-body" : nothing}
       @cancel=${opts.onCancelDialog}
@@ -435,22 +455,35 @@ export function renderGatewayConfirmModal(opts: GatewayConfirmModalOptions): Tem
         modal
           ? html`
               <div class="mv-dialog-surface">
-                <h1 id="ig-confirm-dialog-title" class="mv-dialog-title">${title}</h1>
-                <p id="ig-confirm-dialog-body" class="mv-dialog-body">${body}</p>
-                ${renderLiveRegion({
-                  content: actionError
-                    ? renderDismissibleErrorBox(
-                        actionError,
-                        tc("close"),
-                        opts.onDismissModalError,
-                        null,
-                      )
-                    : nothing,
-                  role: "alert",
-                  politeness: "assertive",
-                  extraClass: "ig-dialog-error",
-                })}
-                <div class="mv-dialog-actions">
+                <div class="mv-dialog-header">
+                  <h1 id="ig-confirm-dialog-title" class="mv-dialog-title">${title}</h1>
+                </div>
+                <div class="mv-dialog-body">
+                  <p id="ig-confirm-dialog-body" class="mv-dialog-body-text">${body}</p>
+                  ${
+                    modal.kind === "reboot" && actionBusy && actionKind === "reboot"
+                      ? renderAlertRow({
+                          severity: "info",
+                          icon: "mdi:progress-clock",
+                          title: t("gateway_mgmt_reboot_progress"),
+                        })
+                      : nothing
+                  }
+                  ${renderLiveRegion({
+                    content: actionError
+                      ? renderDismissibleErrorBox(
+                          actionError,
+                          tc("close"),
+                          opts.onDismissModalError,
+                          null,
+                        )
+                      : nothing,
+                    role: "alert",
+                    politeness: "assertive",
+                    extraClass: "ig-dialog-error",
+                  })}
+                </div>
+                <div class="mv-dialog-actions mv-dialog-footer">
                   <button
                     type="button"
                     class="mv-btn-secondary ig-dialog-cancel"

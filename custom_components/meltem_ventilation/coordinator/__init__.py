@@ -18,6 +18,7 @@ internal types/timers in ``coordinator/_types.py``.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import time as time
 from collections.abc import Awaitable, Callable, Coroutine, Iterable, Mapping, Sequence
@@ -51,12 +52,16 @@ from ..const import (
     LevelSource,
     LevelWriteFallback,
 )
+from ..cross_vent_favorites_store import CrossVentFavorite, CrossVentFavoritesStore
 from ..cumulative_diagnostics import CumulativeDiagnostics
+from ..debounced_store import DebouncedJsonStore
 from ..device_config_store import DeviceConfigStore
 from ..filter_maintenance import FilterCheckConfig, FilterMaintenanceStore
 from ..frontend.subscriptions import (
+    FRONTEND_TOPIC_CONFIG,
     FRONTEND_TOPIC_DIAGNOSTICS,
     FRONTEND_TOPIC_ROOM,
+    FrontendUpdateTopic,
 )
 from ..frontend.subscriptions import (
     async_notify_frontend_update as async_notify_frontend_update,
@@ -127,6 +132,7 @@ from .device_config import (
     CopyScheduleUnitResult,
     DeviceConfigManager,
 )
+from .gateway_management import GatewayMaintenanceState
 from .optional_entities import (
     _clear_optional_entity_field as _clear_optional_entity_field,
 )
@@ -148,6 +154,7 @@ __all__ = [
     "PENDING_DEVICE_NAME_RESET_KEY",
     "ROOM_SILENT_AFTER_SECONDS",
     "ROOM_UNAVAILABLE_AFTER_FAILURES",
+    "GatewayMaintenanceState",
     "MeltemDataUpdateCoordinator",
 ]
 
@@ -166,12 +173,29 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
         cumulative_diagnostics: CumulativeDiagnostics | None = None,
         filter_maintenance: FilterMaintenanceStore | None = None,
         device_config_store: DeviceConfigStore | None = None,
+        cross_vent_favorites_store: CrossVentFavoritesStore | None = None,
     ) -> None:
         self.client = client
         self.rooms = rooms
         self.cumulative_diagnostics = cumulative_diagnostics
         self.filter_maintenance = filter_maintenance
         self.device_config_store = device_config_store
+        self.cross_vent_favorites_store = (
+            cross_vent_favorites_store
+            if cross_vent_favorites_store is not None
+            else CrossVentFavoritesStore.in_memory()
+        )
+        self._stores: list[DebouncedJsonStore] = [
+            store
+            for store in (
+                cumulative_diagnostics,
+                filter_maintenance,
+                device_config_store,
+                self.cross_vent_favorites_store,
+            )
+            if store is not None
+        ]
+        self._maintenance_state: GatewayMaintenanceState = GatewayMaintenanceState.IDLE
         self._entry = config_entry
         self._entry_id = config_entry.entry_id
         self._rooms_by_key = {room.key: room for room in rooms}
@@ -292,6 +316,7 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
         )
         # Units whose entities the next listener update concerns; ``None`` means all.
         self._updated_rooms: frozenset[str] | None = None
+        self._pending_room_topics: dict[str, set[FrontendUpdateTopic]] = {}
         self._pending_gateway_diagnostics_push = False
         self._last_gateway_connected: bool | None = None
         self._last_startup_in_progress: bool | None = None
@@ -348,16 +373,120 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
         )
 
     @callback
-    def _on_pairing_update(self, _snapshot: PairingSnapshot) -> None:
+    def _on_pairing_update(self, snapshot: PairingSnapshot) -> None:
+        if snapshot.status in {"idle", "cancelled", "failed"}:
+            self.release_maintenance_state(GatewayMaintenanceState.PAIRING)
         self._notify_frontend_diagnostics()
         if not self.pairing.is_binding and not self._unloading and not self._polling_stopped:
             self._schedule_next_tick()
+
+    @property
+    def maintenance_state(self) -> GatewayMaintenanceState:
+        """Return the active exclusive gateway maintenance state, or ``IDLE``."""
+
+        if self._maintenance_state is not GatewayMaintenanceState.IDLE:
+            return self._maintenance_state
+        if self.self_test.is_running:
+            return GatewayMaintenanceState.SELF_TEST
+        if self.pairing.is_running or self.pairing.snapshot.status == "awaiting_completion":
+            return GatewayMaintenanceState.PAIRING
+        return GatewayMaintenanceState.IDLE
+
+    def claim_maintenance_state(self, state: GatewayMaintenanceState) -> None:
+        """Atomically claim ``state`` after verifying no other exclusive operation is active."""
+
+        _gateway_management.ensure_no_exclusive_operation(self)
+        self._maintenance_state = state
+
+    def release_maintenance_state(self, state: GatewayMaintenanceState) -> None:
+        """Release ``state`` back to ``IDLE`` if currently held."""
+
+        if self._maintenance_state is state:
+            self._maintenance_state = GatewayMaintenanceState.IDLE
+
+    def _registered_stores(self) -> tuple[DebouncedJsonStore, ...]:
+        """Return all registered and post-init attached stores in deterministic order."""
+
+        ordered: list[DebouncedJsonStore] = []
+        seen: set[int] = set()
+        for store in (
+            *self._stores,
+            self.cumulative_diagnostics,
+            self.filter_maintenance,
+            self.device_config_store,
+            self.cross_vent_favorites_store,
+        ):
+            if store is not None and id(store) not in seen:
+                seen.add(id(store))
+                ordered.append(store)
+        return tuple(ordered)
+
+    def prune_stores_for_rooms(self, rooms: Sequence[RoomConfig]) -> None:
+        """Prune stale room references from every store registered on this coordinator."""
+
+        remaining_keys = tuple(room.key for room in rooms)
+        for store in self._registered_stores():
+            if isinstance(store, DeviceConfigStore):
+                store.prune_for_rooms(rooms)
+            elif isinstance(store, (FilterMaintenanceStore, CrossVentFavoritesStore)):
+                store.prune_unknown_rooms(remaining_keys)
+
+    def cross_vent_favorites(self) -> tuple[CrossVentFavorite, ...]:
+        """Return all persisted cross-ventilation favorites for this gateway."""
+
+        if self.cross_vent_favorites_store is None:
+            return ()
+        return self.cross_vent_favorites_store.favorites()
+
+    async def async_save_cross_vent_favorite(
+        self,
+        *,
+        name: str,
+        supply_rooms: Sequence[str],
+        extract_rooms: Sequence[str],
+        flow: int,
+        favorite_id: str | None = None,
+    ) -> CrossVentFavorite:
+        """Validate, persist, and broadcast a saved cross-ventilation favorite."""
+
+        store = self.cross_vent_favorites_store
+        if store is None:
+            raise RuntimeError("Cross-ventilation favorites store is unavailable")
+        saved = await store.async_save_favorite(
+            name=name,
+            supply_rooms=supply_rooms,
+            extract_rooms=extract_rooms,
+            flow=flow,
+            favorite_id=favorite_id,
+            valid_room_keys=(room.key for room in self.rooms),
+        )
+        async_notify_frontend_update(
+            self.hass, entry_id=self._entry_id, topic=FRONTEND_TOPIC_CONFIG
+        )
+        return saved
+
+    async def async_delete_cross_vent_favorite(self, favorite_id: str) -> bool:
+        """Delete one saved cross-ventilation favorite and broadcast changes."""
+
+        store = self.cross_vent_favorites_store
+        if store is None:
+            raise RuntimeError("Cross-ventilation favorites store is unavailable")
+        deleted = await store.async_delete_favorite(favorite_id)
+        if deleted:
+            async_notify_frontend_update(
+                self.hass, entry_id=self._entry_id, topic=FRONTEND_TOPIC_CONFIG
+            )
+        return deleted
 
     @callback
     def async_update_listeners(self) -> None:
         self._observe_under_ventilation()
         self._observe_filter_maintenance()
         updated_rooms = self._updated_rooms
+        pending_room_topics = {
+            room_key: tuple(sorted(topics))
+            for room_key, topics in self._pending_room_topics.items()
+        }
         current_gateway_connected = gateway_connected(self.client.transport_diagnostics())
         gateway_connected_changed = current_gateway_connected != self._last_gateway_connected
         self._last_gateway_connected = current_gateway_connected
@@ -375,29 +504,52 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
             super().async_update_listeners()
         finally:
             self._updated_rooms = None
+            self._pending_room_topics.clear()
         if updated_rooms is None or startup_changed:
             async_notify_frontend_update(
                 self.hass, entry_id=self._entry_id, room_key=None, topic=FRONTEND_TOPIC_ROOM
             )
         else:
             for room_key in sorted(updated_rooms):
-                async_notify_frontend_update(
-                    self.hass,
-                    entry_id=self._entry_id,
-                    room_key=room_key,
-                    topic=FRONTEND_TOPIC_ROOM,
-                )
+                topics = pending_room_topics.get(room_key) or (FRONTEND_TOPIC_ROOM,)
+                for topic in topics:
+                    async_notify_frontend_update(
+                        self.hass,
+                        entry_id=self._entry_id,
+                        room_key=room_key,
+                        topic=topic,
+                    )
         if gateway_diag_updated:
             self._notify_frontend_diagnostics()
 
-    def _limit_next_update_to(self, room_keys: Iterable[str]) -> None:
+    def _limit_next_update_to(
+        self,
+        room_keys: Iterable[str],
+        *,
+        topic: FrontendUpdateTopic | None = None,
+        room_topics: Mapping[str, Iterable[FrontendUpdateTopic]] | None = None,
+    ) -> None:
         """Let the next listener update skip the entities of every other unit."""
         if self.last_update_success:
-            self._updated_rooms = frozenset(room_keys)
+            rooms = frozenset(room_keys)
+            self._updated_rooms = rooms
+            self._pending_room_topics.clear()
+            if room_topics is not None:
+                for room_key, topics in room_topics.items():
+                    if room_key in rooms:
+                        self._pending_room_topics.setdefault(room_key, set()).update(topics)
+            elif topic is not None:
+                for room_key in rooms:
+                    self._pending_room_topics.setdefault(room_key, set()).add(topic)
 
-    def _notify_room_listeners(self, room_key: str) -> None:
+    def _notify_room_listeners(
+        self,
+        room_key: str,
+        *,
+        topic: FrontendUpdateTopic = FRONTEND_TOPIC_ROOM,
+    ) -> None:
         """Notify listeners for changes affecting a single unit."""
-        self._limit_next_update_to((room_key,))
+        self._limit_next_update_to((room_key,), topic=topic)
         self.async_update_listeners()
 
     @property
@@ -803,8 +955,9 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
             # baseline airflow; self_test aborts restore once polling_stopped is True.
             await self.self_test.async_shutdown()
         finally:
-            if self.pairing.is_running:
+            if self.pairing.is_running or self.pairing.snapshot.status == "awaiting_completion":
                 await self.pairing.cancel()
+            self._maintenance_state = GatewayMaintenanceState.IDLE
             self._polling_stopped = True
         if self._cancel_entity_registry_listener is not None:
             self._cancel_entity_registry_listener()
@@ -821,27 +974,16 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
         self._cumulative_diagnostic_timers.shutdown()
         self._optional_reads.shutdown()
         self._writes.shutdown()
-        diagnostics = self.cumulative_diagnostics
-        if diagnostics is not None:
-            diagnostics.close()
-        filter_maintenance = self.filter_maintenance
-        if filter_maintenance is not None:
-            filter_maintenance.close()
-        device_config_store = self.device_config_store
-        if device_config_store is not None:
-            device_config_store.close()
+        stores = self._registered_stores()
+        for store in stores:
+            close_fn = getattr(store, "close", None)
+            if callable(close_fn):
+                close_fn()
         # Repair issues stay: deleting them would forget that the user ignored them.
         await super().async_shutdown()
-        try:
-            try:
-                if diagnostics is not None:
-                    await diagnostics.async_flush()
-            finally:
-                if filter_maintenance is not None:
-                    await filter_maintenance.async_flush()
-        finally:
-            if device_config_store is not None:
-                await device_config_store.async_flush()
+        async with contextlib.AsyncExitStack() as stack:
+            for store in reversed(stores):
+                stack.push_async_callback(store.async_flush)
 
     async def async_reset_cumulative_diagnostics(self) -> None:
         """Clear persisted cumulative diagnostics and start a new counter period."""
@@ -918,7 +1060,7 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
             return False
         if self._scheduler.backoff_seconds is not None:
             return False
-        if self._scheduler.elapsed_since_start() > ROOM_SILENT_AFTER_SECONDS:
+        if self._scheduler.elapsed_since_start() > self._scheduler.warmup_window_seconds:
             return False
         return bool(self._scheduler.startup_jobs) or any(
             self.room_initializing(room.key) for room in self.rooms

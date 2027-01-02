@@ -192,8 +192,8 @@ implementation as Modbus TCP. Local, unarchived evidence:
   change, where `52..60 ms` passed without effect
 - an integration-like read sweep on six `ii_plain` units had no failed jobs at
   4, 5, 6, 8, or 10 requests/s; mean job latency fell from `605 ms` at 4 to
-  `266 ms` at 10. It did not run the Home Assistant coordinator or a long soak;
-  details are under [HW-9](HARDWARE_BACKLOG.md#integration-like-rate-sweep-on-2026-11-03)
+  `266 ms` at 10 (resolved `HW-9`, 2026-11-03). It did not run the Home
+  Assistant coordinator or a long soak.
 - wider block-read benchmarks (T-8 on 2026-11-02, 30 rounds per variant across
   slaves `4`, `6`, and `7`) passed 30/30 for `41000..41013`, `41016..41021`,
   `40100..40104`, `41030..41033`, and `40000..40003`. Each single block read
@@ -206,12 +206,9 @@ implementation as Modbus TCP. Local, unarchived evidence:
   `41030..41034`, and `41100..41102`.
 
 The benchmark, gap-sweep, and soak runs are written up under
-[HW-7](HARDWARE_BACKLOG.md#hw-7--validate-the-tmodbus-transport-on-the-real-gateway),
-the interleaved-traffic runs under
-[HW-2](HARDWARE_BACKLOG.md#partial-measurement-on-2026-10-02) (W-3) and
-[HW-2](HARDWARE_BACKLOG.md#w-20-and-w-21-on-2026-11-02) (W-21), and the
-scheduler timing under
-[HW-9](HARDWARE_BACKLOG.md#t-11-harness-run-on-2026-11-02).
+[HW-7](HARDWARE_BACKLOG.md#hw-7--validate-the-tmodbus-transport-on-the-real-gateway);
+the resolved interleaved-traffic (`HW-2`, `W-3` / `W-21`) and scheduler timing
+(`HW-9`, `T-11`) records are preserved in git history.
 
 ## Identity and readable registers
 
@@ -276,8 +273,8 @@ Both reported the same readable islands:
 `41100..41112`, and `42000..42009`. This adds readable addresses omitted from
 the 2026-03-31 summary, notably `40026..40033`, `40041`, `40050..40051`,
 `40071`, `40100`, `40102`, `40109..40110`, `40120`, and `41034`. Register
-`41113` was not readable in that scan. The detailed output is preserved in
-[`readable-register-scan-R-2.txt`](measurements/2026-10-02/readable-register-scan-R-2.txt).
+`41113` was not readable in that scan (the raw 2026-10-02 `R-2` scan output is
+preserved in git history).
 
 Registers that did not answer on the tested setup:
 
@@ -338,9 +335,9 @@ The second survey, after initial `0x05` responses had cleared, found:
 | `41006`, `41011` | `239` | Consistent with absent humidity readings. |
 | `41007`, `41008`, `41012`, `41013` | `32767` | No valid sensor values; this does not establish sensor meaning or units. |
 | `41015`, `41019` | `49144` (`0xBFF8`), `31` | Same on units in different quick modes; semantics remain unknown. |
-| `41103..41105` | `0, 0, 0` | No active intensive/other override was verified in this survey. The app reads the active override from these registers when `41100` is `0`; see [HW-13](HARDWARE_BACKLOG.md#hw-13--temporary-override-status-4110341105). |
+| `41103..41105` | `0, 0, 0` | No active intensive/other override was verified in this survey. The app reads the active override from these registers when `41100` is `0` (subsequently confirmed on 2026-12-29, resolved `HW-13`). |
 | `41106` | `0` on units 2–4, `3` on units 5–7 | User reported no active app time program on units 4–7; see the controlled comparison below. |
-| `41113` | `425` (`0x01A9`) | Same despite LOW, MED and HIGH status; do not infer actual speed from this snapshot. In the app's legacy mode-word layout this is mode `1` (continuous) with speed `0`; see [HW-12](HARDWARE_BACKLOG.md#hw-12--legacy-mode-word-41113). |
+| `41113` | `425` (`0x01A9`) | Same despite LOW, MED and HIGH status; do not infer actual speed from this snapshot. In the app's legacy mode-word layout this is mode `1` (continuous) with speed `0` (resolved `HW-12`). |
 | `42006..42009` | `12, 60, 1, 15` | Repeatable raw settings, not evidence that any write is safe. They equal the app's defaults for tags `95`, `54`, `55` and `56` ([APK_ANALYSIS.md](APK_ANALYSIS.md#service-metadata-compared-with-other-sources)). |
 
 During the first survey, five units returned `0x05` for `41113` and
@@ -662,29 +659,21 @@ slave `4` and one read of the same identity fields across all six showed:
   on slaves `3` and `5` in the 2026-10-02 scan, so its availability is
   inconsistent and its meaning remains unknown. Slave `4` returned `1449`
   (`0x05A9`) while in `[4, 0, 228]`; in the app's legacy mode-word layout that
-  is mode `5` (`OM_CROSS_AIR_SMT_OUT`), see
-  [HW-12](HARDWARE_BACKLOG.md#hw-12--legacy-mode-word-41113).
+  is mode `5` (`OM_CROSS_AIR_SMT_OUT`, resolved `HW-12`).
 - `52010` was `118` on both `4` and `5` in this latest comparison. Its earlier
   per-unit offset in the idle captures was not reproduced, so it is not a
   reliable model marker.
 - The current status values also differed (`41100..41102`: slave `5`
   `[3,228,0]`, slave `4` `[4,0,228]`); these are operating-state differences,
-  not evidence of different exchanger hardware. The integration cannot decode
-  the extract value `228` on slave `4`: it decodes to 280 m3/h, so the
-  extract target is unknown while the quick mode is reported as
-  `extract_only` (HW-3 in [HARDWARE_BACKLOG.md](HARDWARE_BACKLOG.md)).
+  not evidence of different exchanger hardware. Live `W-11` testing later
+  confirmed `200 + n` linear encoding across the range (resolved `HW-3`).
 
 The manufacturer type plate or article number remains the reliable
 discriminator: `M-WRG-II P` has no moisture recovery, while `M-WRG-II E` has
 an enthalpy exchanger. The known Modbus product ID/name did not distinguish
 them, and the integration's `ii_*` profile records sensor capabilities, not
-P/E; see [models.md](reference/models.md). Raw comparison outputs are preserved
-in [the slave 5 read](measurements/2026-10-09/pe-compare-slave5.txt),
-[the slave 4 read](measurements/2026-10-09/pe-compare-slave4.txt), and the
-[six-slave identity read](measurements/2026-10-09/pe-product-40009-40010-slaves2-3-6-7.txt).
-The wider identity reads are preserved for
-[slave 5](measurements/2026-10-09/pe-identity-slave5.txt) and
-[slave 4](measurements/2026-10-09/pe-identity-slave4.txt).
+P/E; see [models.md](reference/models.md). The raw 2026-10-09 slave 4, slave 5,
+and six-slave identity dumps are preserved in git history.
 
 ### Type-plate and identity-register comparison (2026-10-21)
 
@@ -889,10 +878,8 @@ schedule protocol succeeded end-to-end over USB Modbus RTU using standard
 - **Local enable/disable (`41126`):** writing `41126 = 1`, `41132 = 0`
   (leaving `41120..41124` untouched) immediately switched `41106` `3 → 1` and
   executed the active switch point; writing `41126 = 3` together with the
-  base mode and `41132 = 0` switched `41106` `1 → 3` and restored `LOW`.
-
-Raw trace:
-[schedule-490xx-crud-slave3.txt](measurements/2026-12-29/schedule-490xx-crud-slave3.txt).
+  base mode and `41132 = 0` switched `41106` `1 → 3` and restored `LOW`
+  (raw 2026-12-29 slave 3 trace preserved in git history).
 
 ## Temperature register quirk
 
@@ -996,18 +983,16 @@ same `[0, 0, 0]` status and `80/80 m³/h` airflow. Writing off without clearing
 `41123/41124` left the override running, whereas clearing `41123/41124` in the
 same commit stopped the unit; writing a manual target during intensive updated
 the base registers underneath the override, and starting one direction from off
-(`W-12`) was accepted directly by the hardware. Details are under
-[HW-1](HARDWARE_BACKLOG.md#w-8-measurement-on-2026-11-02) and
-[HW-5](HARDWARE_BACKLOG.md#w-12-measurement-on-2026-11-02).
-This does not validate M-WRG-S or
+(`W-12`) was accepted directly by the hardware (resolved `HW-1` / `HW-5`,
+2026-11-02). This does not validate M-WRG-S or
 expose the configured intensive airflow/duration. The separate T-10
 observation on slave `5` used the set-side `41120..41124` block and was
 uncontrolled; it is not needed as evidence for this status-map result.
 
 The unit keeps `41123/41124` after an override has run out on its own, so the
-next APPLY that does not rewrite them starts the override again. The field
-report and the resulting write rule are under
-[HW-1](HARDWARE_BACKLOG.md#field-report-on-2026-12-27-issue-98).
+next APPLY that does not rewrite them starts the override again (resolved
+`HW-1` / issue `#98`; see
+[DEVELOPER.md](DEVELOPER.md#read-health-and-write-confirmation)).
 
 #### App-started BOOST override status on 2026-11-03
 
@@ -1026,21 +1011,14 @@ The override status appeared at `23:10:38`; measured airflow was `80/80` by
 override, so the original HIGH mode was selected instead. The override ran
 for about 3 min 9 s rather than the intended two minutes, still below the
 configured 15-minute run-on. No errors or Modbus writes occurred. This
-confirms the app-started BOOST fallback to `41103/41104 = 3/227` on this unit;
-keypad-started and external-input overrides remain untested. The raw watcher
-trace is archived at
-[h13-app-boost-status-watch.txt](measurements/2026-11-03/h13-app-boost-status-watch.txt).
+confirms the app-started BOOST fallback to `41103/41104 = 3/227` on this unit
+(raw 2026-11-03 watcher trace preserved in git history).
 
 #### 2026-12-29 live verification: `41100..41106`, intensive cancel rule, and local app programs
 
 Follow-up measurements across all six `M-WRG-II` units (software `2326` and
-`2584`) established five core runtime rules (detailed runs under
-[HW-1](HARDWARE_BACKLOG.md#w-9-turbo-measurement-on-2026-12-29),
-[HW-3](HARDWARE_BACKLOG.md#w-11-measurement-on-2026-12-29),
-[HW-8](HARDWARE_BACKLOG.md#w-19-measurement-on-2026-12-29),
-[HW-12](HARDWARE_BACKLOG.md#controlled-mode-map-measurement-on-2026-12-29),
-[HW-13](HARDWARE_BACKLOG.md#t-13-benchmark-keypad-h-6-and-td-16-root-cause-proof-on-2026-12-29),
-and [HW-16](HARDWARE_BACKLOG.md#low-airflow-sweep-on-2026-12-29)):
+`2584`) established five core runtime rules (resolved `HW-1`, `HW-3`, `HW-8`,
+`HW-12`, `HW-13`, and `HW-16`; raw 2026-12-29 traces preserved in git history):
 
 - **`41100..41106` block reliability (T-13):** 180/180 (100%) across all six
   units at ~115 ms/request (matching `41100..41102`), validating the 7-register
@@ -1104,10 +1082,9 @@ word does not distinguish the three presets; their `41101` subcodes were
 guarantee or proof of a local write path. The app's extract/supply controls
 opened a dialog containing both airflow sliders at `60/60`; it was cancelled
 without changing or saving either value. Sensor modes and one-sided operation
-remain untested. No Modbus writes occurred. The raw trace is archived at
-[h11-app-modes-41113-watch.txt](measurements/2026-11-03/h11-app-modes-41113-watch.txt);
-two post-test reads confirmed HIGH `60/60`, zero error flags, and `41113 =
-425`.
+remain untested. No Modbus writes occurred (raw 2026-11-03 watcher trace
+preserved in git history); two post-test reads confirmed HIGH `60/60`, zero
+error flags, and `41113 = 425`.
 
 The follow-up single-read survey of all six nodes found `41113` readable only
 on slaves `2` and `4`; slaves `3`, `5`, `6`, and `7` returned Modbus exception
@@ -1145,9 +1122,9 @@ checks are listed under HW-4 in
 A user-authorized app test on slave `2` changed only the intensive run-on time
 from 15 to 20 minutes and back to 15. The read-only capture found no readable
 value in `41120..41124` or `41132`; only shadow/meta counters changed, and the
-restore capture had no further raw differences. This did not identify a
-duration register; the detailed captures and noise caveat are in
-[SETTING_RE_BACKLOG.md](SETTING_RE_BACKLOG.md).
+restore capture had no further raw differences. That earlier scan did not
+identify a duration register (later solved via tag `12` on `40911`/`40949`;
+historical RE captures preserved in git history).
 
 #### Why earlier hardware scans did not identify it
 
@@ -1263,14 +1240,9 @@ behind the target:
   first read; 36 of 36 such writes on six M-WRG-II units were confirmed by
   that read, with or without a settle delay (W-20 and W-21 on 2026-11-02)
 
-The individual runs are written up under
-[HW-2](HARDWARE_BACKLOG.md#hw-2--writes-block-the-whole-gateway-for-several-seconds),
-including [W-17](HARDWARE_BACKLOG.md#w-17-home-assistant-write-confirmation-on-2026-10-14),
-the
-[Home Assistant airflow-lag cycles](HARDWARE_BACKLOG.md#follow-up-airflow-lag-through-home-assistant-on-2026-10-14),
-and [W-20 and W-21](HARDWARE_BACKLOG.md#w-20-and-w-21-on-2026-11-02);
-the 2026-10-09 W-1 run is under
-[HW-7](HARDWARE_BACKLOG.md#follow-up-measurements-on-2026-10-09).
+The resolved `HW-2` runs (`W-17`, Home Assistant airflow-lag cycles, and
+`W-20`/`W-21`) are preserved in git history; the 2026-10-09 `W-1` run is
+summarized under [HW-7](HARDWARE_BACKLOG.md#follow-up-measurements-on-2026-10-09).
 
 ## Reverse-engineered app preset behavior
 
@@ -1626,11 +1598,11 @@ function `0x03` only. Between captures, the app changed only saved MED airflow
 from `30` to `40` m³/h, then restored it to `30`. No Modbus write was sent.
 The unit stayed in manual HIGH at `60/60` m³/h with error flags clear.
 
-| Phase | App MED | Snapshot | Addresses with values |
+| Phase | App MED | Snapshot *(raw JSON in git history)* | Addresses with values |
 | --- | ---: | --- | ---: |
-| Before | `30` | [Full FC03 scan before](measurements/2026-11-03/med-full-range/custom-slave4-20261103-123532-med-30-before-full-scan.json) | `237 / 65,536` |
-| Changed | `40` | [Full FC03 scan at MED 40](measurements/2026-11-03/med-full-range/custom-slave4-20261103-145001-med-40-full-scan.json) | `237 / 65,536` |
-| Restored | `30` | [Full FC03 scan after restore](measurements/2026-11-03/med-full-range/custom-slave4-20261103-201829-med-30-after-full-scan.json) | `198 / 65,536` |
+| Before | `30` | Full FC03 scan before (`2026-11-03`) | `237 / 65,536` |
+| Changed | `40` | Full FC03 scan at MED 40 (`2026-11-03`) | `237 / 65,536` |
+| Restored | `30` | Full FC03 scan after restore (`2026-11-03`) | `198 / 65,536` |
 
 Comparing only addresses that returned a value in both MED-30 scans and held
 the same value in those two captures left `107` stable addresses. Of those,
@@ -1682,9 +1654,8 @@ sequence of tags as its pages load. The one-second sampling missed
 intermediate values (the Temperature page's min tag, for example), and one
 sample was unavailable; do not treat the whole sequence as a complete
 tag-to-value map. `41100..41102` remained `[3, 230, 0]`. This confirms neither
-a local Modbus write address nor a safe local write sequence. The read-only
-trace is archived at
-[app-settings-selector-watch.txt](measurements/2026-11-03/app-settings-selector-watch.txt).
+a local Modbus write address nor a safe local write sequence (raw 2026-11-03
+trace preserved in git history).
 
 ### Local parameter tag protocol (`40911`/`40901`/`40949`/`40954`) on 2026-12-29
 
@@ -1706,9 +1677,8 @@ read/write access to user-facing device parameters:
   the live intensive timer to ~63 s).
 
 Service, calibration, boot, RF-disable, and factory-reset tags remain strictly
-off-limits. Full details and raw trace:
-[SETTING_RE_BACKLOG.md](SETTING_RE_BACKLOG.md) and
-[tags-409xx-w9-hw1-programs.txt](measurements/2026-12-29/tags-409xx-w9-hw1-programs.txt).
+off-limits (see [ADR-10](ADRS.md#adr-10-strict-persistent-device-settings-tag-allowlist-separate-config-store-and-two-tier-paced-sync);
+raw 2026-12-29 trace preserved in git history).
 
 ## Live hardware acceptance on 2026-12-30
 
@@ -1749,8 +1719,8 @@ units on Modbus slaves `2..7`:
 Additional live hardware verification on `2026-12-30` against the same USB
 `M-WRG-GW` (`BRDG-02EM23`, `sw 65332`, build `2023-10-18`, OEM `0x006B`) and
 six `M-WRG-II` units established full local commissioning and gateway-control
-capabilities over USB Modbus RTU
-([sanitized trace](measurements/2026-12-30/offline-commissioning-live-tests.txt)):
+capabilities over USB Modbus RTU (sanitized 2026-12-30 trace preserved in git
+history):
 
 - **Local binding & unbinding (`43000..43005`, `43399`, `43900`):**
   - `43000..43003` (`BINDING_PRODUCT_ID`, `BINDING_PRODUCT_SERIAL`) accept both
@@ -1851,9 +1821,8 @@ units for this run, but not how the gateway obtains the powered-off unit's
 unchanged values. They may be retained or cached; the client marked the reads
 successful, so it could not measure a recovery time after power-up. Treat H-1
 as partial/inconclusive for detecting a silent powered-off unit, not as proof
-that the reported airflow was physically present. Whether `40101` or `40100`
-reveal such a unit is the open question in
-[HW-14](HARDWARE_BACKLOG.md#hw-14--detecting-a-silent-unit-through-40101).
+that the reported airflow was physically present; `40100..40101` link-loss
+detection was subsequently confirmed in the `H-14` run below.
 
 After power-up in the first run, `41020..41021` read `[80, 0]`, matching the
 Meltem app and the physical airflow, while the then-used set-register read
@@ -1863,15 +1832,15 @@ runs are written up as HW-7 measurement 2 under
 [HW-7](HARDWARE_BACKLOG.md#partial-measurement-hw-7-on-2026-10-02).
 
 A 35-minute powered-off run on 2026-12-29/30 (H-14, slave `2` with slaves
-`3..7` as a control group) resolved the silent-unit threshold: healthy units
-reset `40100` (`rf_last_seen_age_seconds`) roughly every 30 s, while the
-powered-off unit's `40100` rose linearly until `40101` (`rf_comm_status`)
-flipped `0 → 1` at exactly **`1800 s` (30 minutes)** — matching the official
-Meltem app's offline alert to the second. Even after `40101 = 1`, the gateway
-kept serving frozen cached flow and mode values with zero timeouts. Power-on
-cleared `40101` immediately (`1 → 0` at `age = 5 s`) and booted the unit into
-`[3, 202]` (`20/20 m³/h`). Full run under
-[HW-14](HARDWARE_BACKLOG.md#h-14-measurement-on-2026-12-2930).
+`3..7` as a control group) resolved the silent-unit threshold (`HW-14`):
+healthy units reset `40100` (`rf_last_seen_age_seconds`) roughly every 30 s,
+while the powered-off unit's `40100` rose linearly until `40101`
+(`rf_comm_status`) flipped `0 → 1` at exactly **`1800 s` (30 minutes)** —
+matching the official Meltem app's offline alert to the second. Even after
+`40101 = 1`, the gateway kept serving frozen cached flow and mode values with
+zero timeouts. Power-on cleared `40101` immediately (`1 → 0` at `age = 5 s`)
+and booted the unit into `[3, 202]` (`20/20 m³/h`; raw trace preserved in git
+history).
 
 ### Home Assistant restart on 2026-10-08
 

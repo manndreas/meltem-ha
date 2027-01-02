@@ -167,12 +167,13 @@ matching names and descriptions; none of the documents states it.
 
 ## Relevance for this integration
 
-- **App-side settings are device parameters.** The settings that
-  [../SETTING_RE_BACKLOG.md](../SETTING_RE_BACKLOG.md) is looking for are
-  documented here as permanently stored device parameters: LOW / MEDIUM / HIGH
-  airflows, intensive airflow and duration, and the supply-only / extract-only
-  airflows (IDs 11-15, 42-47). This explains why they stay effective offline.
-  No document describes a Modbus path to them.
+- **App-side settings are device parameters.** These settings are documented
+  here as permanently stored device parameters: LOW / MEDIUM / HIGH airflows,
+  intensive airflow and duration, and the supply-only / extract-only airflows
+  (IDs 11-15, 42-47). This explains why they stay effective offline; local
+  Modbus access via `40911`/`40949` is documented in
+  [../ADRS.md](../ADRS.md#adr-10-strict-persistent-device-settings-tag-allowlist-separate-config-store-and-two-tier-paced-sync)
+  and [../MELTEM.md](../MELTEM.md#local-parameter-tag-protocol-40911409014094940954-on-2026-12-29).
 - **LOW / MEDIUM / HIGH naming** matches the traced preset codes
   `228` / `229` / `230` and intensive `227` in [../MELTEM.md](../MELTEM.md).
   The mode list numbers (0, 1, 2, 14) are not those raw values and show no

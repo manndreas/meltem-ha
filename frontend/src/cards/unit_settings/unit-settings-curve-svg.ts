@@ -127,13 +127,22 @@ export function renderControlCurveSvg(opts: ControlCurveSvgOptions): TemplateRes
 
   const startText = _formatAxisValue(kind, startVal, lang, true);
   const minAxisText = _formatAxisValue(kind, geom.xDomainMin, lang, false);
-  const maxAxisText = _formatAxisValue(kind, geom.xDomainMax, lang, true);
+  const fullMaxAxisText = _formatAxisValue(kind, geom.xDomainMax, lang, true);
+  const compactMaxAxisText = _formatAxisValue(kind, geom.xDomainMax, lang, false);
 
   const trigger = _placeTriggerLabel(xStart, startText, plotLeft, plotRight);
   const minAxisRight = plotLeft + _estimateLabelWidth(minAxisText);
-  const maxAxisLeft = plotRight - _estimateLabelWidth(maxAxisText);
   const showMinAxis = minAxisRight + _MIN_AXIS_LABEL_GAP_PX <= trigger.left;
-  const showMaxAxis = trigger.right + _MIN_AXIS_LABEL_GAP_PX <= maxAxisLeft;
+  const fullMaxAxisLeft = plotRight - _estimateLabelWidth(fullMaxAxisText);
+  const fitsFullMaxAxis = trigger.right + _MIN_AXIS_LABEL_GAP_PX <= fullMaxAxisLeft;
+  const compactMaxAxisLeft = plotRight - _estimateLabelWidth(compactMaxAxisText);
+  const useCompactMaxAxis =
+    kind === "co2" &&
+    !showMinAxis &&
+    !fitsFullMaxAxis &&
+    trigger.right + _MIN_AXIS_LABEL_GAP_PX <= compactMaxAxisLeft;
+  const maxAxisText = useCompactMaxAxis ? compactMaxAxisText : fullMaxAxisText;
+  const showMaxAxis = fitsFullMaxAxis || useCompactMaxAxis;
   const showBothLevels = Math.abs(yMin - yMax) >= _MIN_LEVEL_LABEL_GAP_PX;
 
   const liveX = _clampedFinite(geom.liveX, plotLeft, plotRight);

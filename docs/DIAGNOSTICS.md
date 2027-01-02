@@ -82,7 +82,7 @@ Each Meltem unit provides these per-unit diagnostic entities:
 | --- | --- | --- | --- |
 | Filter change due | `filter_change_due` (`binary_sensor`) | Unit reports its annual filter replacement interval is due | Yes |
 | Days until filter change | `days_until_filter_change` (`sensor`) | Remaining runtime days reported by the unit | Yes |
-| Filter check recommended | `filter_check_recommended` (`binary_sensor`) | Intermediate DIN 1946-6 / custom filter inspection reminder derived locally from **Days until filter change** with zero extra Modbus traffic | No |
+| Filter check recommended | `filter_check_recommended` (`binary_sensor`) | Intermediate DIN 1946-6 / custom filter inspection reminder derived locally from **Days until filter change** with zero extra Modbus traffic | Yes |
 | Last filter change | `last_filter_change` (`sensor`, timestamp) | Timestamp of the most recent automatically detected filter reset, persisted locally per unit | No |
 | Data health | `data_health` (`binary_sensor`) | Reports stale read groups or recent failed, mismatched, or unconfirmed commands | No |
 | Reachable | `connectivity` (`binary_sensor`) | Unit availability based on recent successful unit responses | Yes |
@@ -98,17 +98,18 @@ Each Meltem unit provides these per-unit diagnostic entities:
 | App setup code | `app_setup_code` (`sensor`) | One-shot read of the unit's R-code | No |
 | Mold risk | `mold_risk` (`sensor`, `-F`/`-FC`/`O/VOC-AUL`) | Local orientation estimate (`low` / `elevated` / `high`) from extract air and optional surface temperature | No |
 
-**Filter change due**, **Days until filter change**, and **Reachable** are
-enabled diagnostic entities by default. **Data health** is disabled by default:
+**Filter change due**, **Days until filter change**, **Filter check
+recommended**, and **Reachable** are enabled diagnostic entities by default.
+**Data health** is disabled by default:
 the built-in **System** tab (`meltem-system-health-card`) displays live
 data-freshness status and command outcomes directly even while the entity is
 disabled, and enabling **Data health** on a unit's device page adds it to the
 maintenance logbook and lets you trigger automations on it without extra Modbus
-traffic. **Filter check recommended**
-(`filter_check_recommended`, `binary_sensor`, disabled by default) derives
-locally from **Days until filter change** with zero extra Modbus traffic and
-exposes `acknowledged`, `threshold_days`, and `heating_season_hint` as
-unrecorded attributes. **Last filter change** (`last_filter_change`, timestamp
+traffic. **Filter check recommended** (`filter_check_recommended`,
+`binary_sensor`, enabled by default so the built-in filter check automation
+trigger and condition work out of the box) derives locally from **Days until
+filter change** with zero extra Modbus traffic and exposes `acknowledged`,
+`threshold_days`, and `heating_season_hint` as unrecorded attributes. **Last filter change** (`last_filter_change`, timestamp
 `sensor`, disabled by default) is persisted locally per unit across restarts
 (updated automatically when **Days until filter change** jumps upward by at
 least `30` days to at least `200` days, bounded to `<= 400` days, after a
@@ -290,9 +291,11 @@ includes a per-unit automatic filter lifecycle summary (`last_observed_days`,
 ### Reporting a problem
 
 Home Assistant administrators can click **Report a problem** in the System
-Health card (`meltem-system-health-card`) to open a prefilled GitHub bug report
-without triggering any Modbus requests. The link prefills only compact,
-redacted diagnostic metadata:
+Health card (`meltem-system-health-card`) to expand an on-demand preview of the
+anonymized diagnostics (with **Copy diagnostics** and **Open on GitHub**
+actions) without triggering any Modbus requests or sending data until you
+choose to open GitHub. The preview prefills only compact, redacted diagnostic
+metadata:
 
 - Integration and Home Assistant versions, installation type, connection type,
   and configured request-rate cap
@@ -401,6 +404,7 @@ The gateway device provides these overview and diagnostic entities:
 | Successful Modbus requests (5 min) | Successful attempts as a percentage of all attempts over the last 5 minutes | No |
 | Uptime | Gateway uptime, in days | No |
 | UTC clock | Gateway UTC time as a timestamp | No |
+| Clock status | Gateway clock and timezone health (`synced`, `no_ntp`, `tz_mismatch`, or `clock_drift`), derived from cached gateway clock evaluation with zero extra Modbus traffic | No |
 | Modbus request attempts | Persisted cumulative count of Modbus request attempts | No |
 | Failed Modbus requests | Persisted cumulative count of failed Modbus request attempts | No |
 | Modbus link recycles | Persisted cumulative count of forced Modbus link recycles | No |
@@ -555,6 +559,12 @@ reads. A failed read preserves the last observation until it becomes unavailable
 after more than 180 seconds without a successful clock read. It cannot make
 room entities unavailable. Unset or unknown gateway timestamps are rejected and
 reported as `unknown`.
+
+The gateway also provides a disabled-by-default **Clock status** enum diagnostic
+sensor (`gateway_clock_status`) reporting `synced`, `no_ntp`, `tz_mismatch`, or
+`clock_drift`. It derives from the cached gateway clock evaluation without
+adding periodic Modbus reads, making it convenient for automations that alert
+when the gateway loses NTP time or needs a timezone sync.
 
 ### Cumulative communication counters
 

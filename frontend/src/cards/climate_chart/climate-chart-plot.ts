@@ -52,15 +52,20 @@ import {
   isThresholdControlActive,
   type LiveValueResult,
   liveHouseRoomTempSpread,
+  MAX_TOOLTIP_ROWS,
   METRIC_COLORS,
   type MeltemChartMetric,
   type MeltemChartRange,
+  MULTI_ROOM_BAND_THRESHOLD,
   mergeAnchorTimeline,
   PLOT_H,
+  PLOT_PAD_Y,
   PLOT_W,
+  ROOM_BAND_MEAN_KEY,
   resolveCompareUnitLiveValue,
   resolveLiveEntityValue,
   resolveSeriesLiveValue,
+  resolveValidTimeZone,
   resolveYTickDecimals,
   type SeriesBounds,
   STATS_GAP_MS,
@@ -102,6 +107,9 @@ export interface PlotGeometry {
   readonly hasPoints: boolean;
   readonly startMs: number;
   readonly endMs: number;
+  readonly plotWidth: number;
+  readonly plotHeight: number;
+  readonly timeZone: string | undefined;
   readonly stepMode: ChartStepMode;
   readonly threshold: number | null;
   readonly thresholdY: number | null;
@@ -111,6 +119,8 @@ export interface PlotGeometry {
   readonly statusBands: readonly StatusBandInterval[];
   readonly showMinMaxEnv: boolean;
   readonly showHouseRoomBand: boolean;
+  readonly isMultiRoomBandActive: boolean;
+  readonly bandRoomCount: number;
   readonly yDomain: YDomain;
   readonly yDecimals: number;
   readonly widestTick: string;
@@ -146,6 +156,11 @@ export interface PlotGeometryInput {
   readonly hiddenSeries: readonly string[];
   readonly lang: string;
   readonly displayUnit: string;
+  readonly plotWidth?: number;
+  readonly plotHeight?: number;
+  readonly timeZone?: string;
+  readonly multiRoomBandMode?: boolean;
+  readonly focusedRoomKeys?: readonly string[];
 }
 
 interface CrosshairRow {
@@ -158,6 +173,7 @@ interface CrosshairModel {
   readonly timeText: string;
   readonly avgLabel: string;
   readonly rows: readonly CrosshairRow[];
+  readonly hiddenRowCount: number;
   readonly extraLine: string;
   readonly sampledByKey: ReadonlyMap<string, number | null>;
 }
@@ -172,6 +188,7 @@ export interface RenderChartPlotOptions {
   readonly seriesRange: MeltemChartRange;
   readonly activeSeries: readonly ChartSeriesDescriptor[];
   readonly hiddenSeries: readonly string[];
+  readonly focusedRoomKeys?: readonly string[];
   readonly geom: PlotGeometry;
   readonly displayUnit: string;
   readonly isNarrowPlot: boolean;
@@ -185,6 +202,7 @@ export interface RenderChartPlotOptions {
   readonly text: ChartTextHelper;
   readonly onRetrySeries: () => void;
   readonly onToggleSeries: (key: string) => void;
+  readonly onToggleFocusRoom?: (key: string) => void;
 }
 
 function _asFinite(value: number | null | undefined): number | null {
@@ -285,12 +303,11 @@ function _buildEffectiveSeriesMap(input: PlotGeometryInput): Record<string, Char
   const out: Record<string, ChartPoint[]> = {};
   const { meta, states, renderMetric, renderHumidityMode, displayUnit } = input;
   const renderAirflowMode: HouseAirflowMode = input.renderHouseAirflowMode ?? "total";
-  const seriesAirflowMode: HouseAirflowMode = input.seriesHouseAirflowMode ?? "total";
   const currentTargetKey = `${meta.scope}|${meta.unit_key ?? ""}`;
+  // House airflow total and rooms share the same raw fetch batch, so view projection never blocks live updates.
   const canAppendLive =
     input.seriesMetric === renderMetric &&
     input.seriesHumidityMode === renderHumidityMode &&
-    seriesAirflowMode === renderAirflowMode &&
     input.seriesTargetKey === currentTargetKey;
   const nowMs = canAppendLive ? _resolveNowMs(input.serverNowMs, input.seriesWindowEndMs) : null;
   const statsGapMs =
@@ -478,17 +495,33 @@ const _EMPTY_STATUS_BANDS: readonly StatusBandInterval[] = [];
 
 /** Memoized SVG geometry & domain builder for the active plot view. */
 export function computePlotGeometry(input: PlotGeometryInput): PlotGeometry {
-  const visibleSeries = visibleSeriesFor(input.activeSeries, input.hiddenSeries);
   const renderAirflowMode: HouseAirflowMode = input.renderHouseAirflowMode ?? "total";
-  const seriesAirflowMode: HouseAirflowMode = input.seriesHouseAirflowMode ?? "total";
   const statusBands = input.statusBands ?? _EMPTY_STATUS_BANDS;
+  const plotWidth =
+    typeof input.plotWidth === "number" && Number.isFinite(input.plotWidth) && input.plotWidth > 0
+      ? Math.round(input.plotWidth)
+      : PLOT_W;
+  const plotHeight =
+    typeof input.plotHeight === "number" &&
+    Number.isFinite(input.plotHeight) &&
+    input.plotHeight > 2 * PLOT_PAD_Y
+      ? Math.round(input.plotHeight)
+      : PLOT_H;
+  const timeZone = resolveValidTimeZone(input.timeZone);
+  const roomSeries = input.activeSeries.filter((s) => s.key.startsWith("room_"));
+  const isMultiRoomBandActive = Boolean(
+    input.multiRoomBandMode &&
+      roomSeries.length > MULTI_ROOM_BAND_THRESHOLD &&
+      isMultiRoomComparison(input.renderMetric, input.meta, renderAirflowMode),
+  );
+  const focusedRoomKeys = isMultiRoomBandActive ? (input.focusedRoomKeys ?? []) : [];
+
   const cacheKey = JSON.stringify([
     input.renderMetric,
     input.renderHumidityMode,
     renderAirflowMode,
     input.seriesMetric,
     input.seriesHumidityMode,
-    seriesAirflowMode,
     input.seriesRange,
     input.seriesTargetKey,
     input.seriesWindowStartMs,
@@ -497,6 +530,11 @@ export function computePlotGeometry(input: PlotGeometryInput): PlotGeometry {
     input.liveTick,
     input.activeSeries.map((s) => s.key),
     input.hiddenSeries,
+    isMultiRoomBandActive,
+    focusedRoomKeys,
+    plotWidth,
+    plotHeight,
+    timeZone ?? "",
     statusBands.length,
     input.meta.operation_mode ?? "",
     input.meta.din_moisture_protection_m3h ?? "",
@@ -518,6 +556,35 @@ export function computePlotGeometry(input: PlotGeometryInput): PlotGeometry {
 
   const { meta, renderMetric, renderHumidityMode, seriesRange, lang, displayUnit } = input;
   const effectiveMap = _buildEffectiveSeriesMap(input);
+
+  let visibleSeries: readonly ChartSeriesDescriptor[];
+  if (isMultiRoomBandActive) {
+    const allRoomPts: ChartPoint[][] = [];
+    for (const desc of roomSeries) {
+      const pts = ownGet(effectiveMap, desc.key);
+      if (pts && pts.length > 0) allRoomPts.push(pts);
+    }
+    ownSet(effectiveMap, ROOM_BAND_MEAN_KEY, aggregateTimeSeries(allRoomPts, true));
+    const focusedSet = new Set(focusedRoomKeys);
+    const meanDescriptor: ChartSeriesDescriptor = {
+      key: ROOM_BAND_MEAN_KEY,
+      labelKey: "focus_mean_label",
+      color: METRIC_COLORS[renderMetric],
+      dash: "5 3",
+      strokeWidth: 2.2,
+    };
+    const nonRoomVisible = input.activeSeries.filter(
+      (s) => !s.key.startsWith("room_") && !input.hiddenSeries.includes(s.key),
+    );
+    visibleSeries = [
+      meanDescriptor,
+      ...roomSeries.filter((s) => focusedSet.has(s.key)),
+      ...nonRoomVisible,
+    ];
+  } else {
+    visibleSeries = visibleSeriesFor(input.activeSeries, input.hiddenSeries);
+  }
+
   const visibleMap: Record<string, ChartPoint[]> = {};
   for (const s of visibleSeries) {
     ownSet(visibleMap, s.key, ownGet(effectiveMap, s.key) ?? []);
@@ -547,14 +614,19 @@ export function computePlotGeometry(input: PlotGeometryInput): PlotGeometry {
   const houseAvgPts = isHouseTemperatureView(renderMetric, meta)
     ? ownGet(visibleMap, houseAvgKey)
     : undefined;
-  const showHouseRoomBand = Boolean(houseAvgPts?.some(_hasFiniteEnvelope));
+  const multiRoomBandPts = isMultiRoomBandActive
+    ? ownGet(visibleMap, ROOM_BAND_MEAN_KEY)
+    : undefined;
+  const showMultiRoomBand = Boolean(multiRoomBandPts?.some(_hasFiniteEnvelope));
+  const showHouseRoomBand = Boolean(!showMultiRoomBand && houseAvgPts?.some(_hasFiniteEnvelope));
   const primaryPts =
     visibleSeries.length === 1 ? ownGet(visibleMap, visibleSeries[0].key) : undefined;
   const showMinMaxEnv =
+    !showMultiRoomBand &&
     !showHouseRoomBand &&
     isStatisticsRange(seriesRange) &&
     Boolean(primaryPts?.some(_hasFiniteEnvelope));
-  const includeBandInDomain = showHouseRoomBand || showMinMaxEnv;
+  const includeBandInDomain = showMultiRoomBand || showHouseRoomBand || showMinMaxEnv;
 
   const yDomain = computeMultiSeriesYDomain(
     renderMetric,
@@ -575,14 +647,14 @@ export function computePlotGeometry(input: PlotGeometryInput): PlotGeometry {
   );
   const thresholdY =
     threshold !== null && threshold >= yDomain.min && threshold <= yDomain.max
-      ? yForValue(threshold, yDomain)
+      ? yForValue(threshold, yDomain, plotHeight)
       : null;
   const dinRefLines: DinRefLineRenderItem[] = visibleDinSpecs
     .filter((spec) => spec.value >= yDomain.min && spec.value <= yDomain.max)
     .map((spec) => ({
       key: spec.key,
       value: spec.value,
-      y: yForValue(spec.value, yDomain),
+      y: yForValue(spec.value, yDomain, plotHeight),
     }));
 
   const supplyPts = visibleMap.supply_air_temperature;
@@ -594,28 +666,41 @@ export function computePlotGeometry(input: PlotGeometryInput): PlotGeometry {
     supplyPts.length >= 2 &&
     outdoorPts.length > 0;
   const tempDelta: TempDeltaPolygons = showTempDelta
-    ? buildTempDeltaPolygons(supplyPts, outdoorPts, startMs, endMs, yDomain)
+    ? buildTempDeltaPolygons(supplyPts, outdoorPts, startMs, endMs, yDomain, plotWidth, plotHeight)
     : { gainPath: "", coolingPath: "", avgDelta: null, mode: "none" };
 
   const minMaxPath =
-    showHouseRoomBand && houseAvgPts
-      ? buildMinMaxBandPath(houseAvgPts, startMs, endMs, yDomain)
-      : showMinMaxEnv && primaryPts
-        ? buildMinMaxBandPath(primaryPts, startMs, endMs, yDomain)
-        : "";
+    showMultiRoomBand && multiRoomBandPts
+      ? buildMinMaxBandPath(multiRoomBandPts, startMs, endMs, yDomain, plotWidth, plotHeight)
+      : showHouseRoomBand && houseAvgPts
+        ? buildMinMaxBandPath(houseAvgPts, startMs, endMs, yDomain, plotWidth, plotHeight)
+        : showMinMaxEnv && primaryPts
+          ? buildMinMaxBandPath(primaryPts, startMs, endMs, yDomain, plotWidth, plotHeight)
+          : "";
 
   const seriesItems: SeriesRenderItem[] = [];
   for (const s of visibleSeries) {
     const pts = ownGet(visibleMap, s.key) ?? [];
     if (pts.length === 0) continue;
-    const linePath = buildLinePath(pts, startMs, endMs, yDomain, stepMode);
-    const areaPath = s.areaFill ? buildAreaPath(pts, startMs, endMs, yDomain, stepMode) : "";
+    const itemStepMode = s.key === ROOM_BAND_MEAN_KEY ? "linear" : stepMode;
+    const linePath = buildLinePath(
+      pts,
+      startMs,
+      endMs,
+      yDomain,
+      itemStepMode,
+      plotWidth,
+      plotHeight,
+    );
+    const areaPath = s.areaFill
+      ? buildAreaPath(pts, startMs, endMs, yDomain, itemStepMode, plotWidth, plotHeight)
+      : "";
     const last = pts[pts.length - 1];
     const lastPoint =
       !last.gapAfter && Number.isFinite(last.t) && Number.isFinite(last.v)
         ? {
-            xPct: _clampPct((xForTime(last.t, startMs, endMs) / PLOT_W) * 100),
-            yPct: _clampPct((yForValue(last.v, yDomain) / PLOT_H) * 100),
+            xPct: _clampPct((xForTime(last.t, startMs, endMs, plotWidth) / plotWidth) * 100),
+            yPct: _clampPct((yForValue(last.v, yDomain, plotHeight) / plotHeight) * 100),
           }
         : null;
     seriesItems.push({ descriptor: s, linePath, areaPath, lastPoint });
@@ -630,6 +715,9 @@ export function computePlotGeometry(input: PlotGeometryInput): PlotGeometry {
     hasPoints,
     startMs,
     endMs,
+    plotWidth,
+    plotHeight,
+    timeZone,
     stepMode,
     threshold,
     thresholdY,
@@ -639,6 +727,8 @@ export function computePlotGeometry(input: PlotGeometryInput): PlotGeometry {
     statusBands,
     showMinMaxEnv,
     showHouseRoomBand,
+    isMultiRoomBandActive,
+    bandRoomCount: roomSeries.length,
     yDomain,
     yDecimals,
     widestTick,
@@ -646,8 +736,8 @@ export function computePlotGeometry(input: PlotGeometryInput): PlotGeometry {
     tempDelta,
     minMaxPath,
     seriesItems,
-    xTicks: computeXAxisTicks(startMs, endMs, seriesRange, lang),
-    midnightMarkers: computeMidnightMarkers(startMs, endMs, seriesRange, lang),
+    xTicks: computeXAxisTicks(startMs, endMs, seriesRange, lang, timeZone),
+    midnightMarkers: computeMidnightMarkers(startMs, endMs, seriesRange, lang, timeZone),
     bounds: hasPoints ? computeMultiSeriesBounds(visibleMap, includeBandInDomain) : null,
   };
 }
@@ -889,12 +979,13 @@ function _buildCrosshairModel(opts: {
   const lang = text.lang;
   const sampledByKey = new Map<string, number | null>();
   const rawRows = geom.visibleSeries.map((descriptor) => {
+    const sampleStep = descriptor.key === ROOM_BAND_MEAN_KEY ? "linear" : geom.stepMode;
     const val = _asFinite(
       interpolateSeriesAtTimestamp(
         ownGet(geom.effectiveMap, descriptor.key) ?? [],
         hoverTimeMs,
         false,
-        geom.stepMode,
+        sampleStep,
       ),
     );
     sampledByKey.set(descriptor.key, val);
@@ -912,6 +1003,8 @@ function _buildCrosshairModel(opts: {
       );
     if (sortRows) {
       rawRows.sort((a, b) => {
+        if (a.descriptor.key === ROOM_BAND_MEAN_KEY) return -1;
+        if (b.descriptor.key === ROOM_BAND_MEAN_KEY) return 1;
         if (isHouseTemp) {
           const aRef = a.descriptor.key === HOUSE_OUTDOOR_TEMP_KEY;
           const bRef = b.descriptor.key === HOUSE_OUTDOOR_TEMP_KEY;
@@ -925,6 +1018,9 @@ function _buildCrosshairModel(opts: {
     }
   }
 
+  const cappedRows = rawRows.slice(0, MAX_TOOLTIP_ROWS);
+  const hiddenRowCount = Math.max(0, rawRows.length - cappedRows.length);
+
   const avgLabel =
     seriesRange === "30d" || seriesRange === "365d"
       ? text.t("tooltip_avg_daily")
@@ -933,13 +1029,14 @@ function _buildCrosshairModel(opts: {
         : "";
 
   return {
-    timeText: formatTooltipTime(hoverTimeMs, seriesRange, lang, geom.endMs),
+    timeText: formatTooltipTime(hoverTimeMs, seriesRange, lang, geom.endMs, geom.timeZone),
     avgLabel,
-    rows: rawRows.map(({ descriptor, val }) => ({
+    rows: cappedRows.map(({ descriptor, val }) => ({
       color: descriptor.color,
       label: text.seriesLabel(descriptor),
       formattedValue: formatChartValue(renderMetric, val, lang, displayUnit, renderHumidityMode),
     })),
+    hiddenRowCount,
     extraLine: _computeCrosshairExtraLine({
       meta,
       renderMetric,
@@ -1012,6 +1109,19 @@ function _renderScrubDock(
           `,
         )}
         ${
+          model.hiddenRowCount > 0
+            ? html`
+                <span class="mc-scrub-more">
+                  ${
+                    model.hiddenRowCount === 1
+                      ? text.t("tooltip_more_rooms_one")
+                      : text.t("tooltip_more_rooms", { count: model.hiddenRowCount })
+                  }
+                </span>
+              `
+            : nothing
+        }
+        ${
           model.extraLine
             ? html`<span class="mc-scrub-avg-tag"><span aria-hidden="true">· </span>${model.extraLine}</span>`
             : nothing
@@ -1021,7 +1131,11 @@ function _renderScrubDock(
   `;
 }
 
-function _renderCrosshairTooltip(model: CrosshairModel, hoverXPct: number): TemplateResult {
+function _renderCrosshairTooltip(
+  model: CrosshairModel,
+  hoverXPct: number,
+  text: ChartTextHelper,
+): TemplateResult {
   const clampedX = _clampPct(hoverXPct);
   const placeLeft = clampedX > 55;
   const posStyle = placeLeft
@@ -1045,6 +1159,19 @@ function _renderCrosshairTooltip(model: CrosshairModel, hoverXPct: number): Temp
           </span>
         `,
       )}
+      ${
+        model.hiddenRowCount > 0
+          ? html`
+              <span class="mc-tt-more">
+                ${
+                  model.hiddenRowCount === 1
+                    ? text.t("tooltip_more_rooms_one")
+                    : text.t("tooltip_more_rooms", { count: model.hiddenRowCount })
+                }
+              </span>
+            `
+          : nothing
+      }
       ${model.extraLine ? html`<span class="mc-tt-meta">${model.extraLine}</span>` : nothing}
     </div>
   `;
@@ -1116,6 +1243,9 @@ function _renderLegend(opts: {
   readonly seriesRange: MeltemChartRange;
   readonly activeSeries: readonly ChartSeriesDescriptor[];
   readonly hiddenSeries: readonly string[];
+  readonly focusedRoomKeys: readonly string[];
+  readonly isMultiRoomBandActive: boolean;
+  readonly bandRoomCount: number;
   readonly displayUnit: string;
   readonly threshold: number | null;
   readonly thresholdActive: boolean | null;
@@ -1126,6 +1256,7 @@ function _renderLegend(opts: {
   readonly hasHouseRoomBand: boolean;
   readonly text: ChartTextHelper;
   readonly onToggleSeries: (key: string) => void;
+  readonly onToggleFocusRoom?: (key: string) => void;
 }): TemplateResult | typeof nothing {
   const {
     meta,
@@ -1135,6 +1266,9 @@ function _renderLegend(opts: {
     seriesRange,
     activeSeries,
     hiddenSeries,
+    focusedRoomKeys,
+    isMultiRoomBandActive,
+    bandRoomCount,
     displayUnit,
     threshold,
     thresholdActive,
@@ -1145,6 +1279,7 @@ function _renderLegend(opts: {
     hasHouseRoomBand,
     text,
     onToggleSeries,
+    onToggleFocusRoom,
   } = opts;
   const lang = text.lang;
   const interactive = activeSeries.length > 1;
@@ -1163,6 +1298,7 @@ function _renderLegend(opts: {
   // Omit redundant single-series legend row when no threshold, DIN ref, status band, or shaded band is drawn.
   if (
     !interactive &&
+    !isMultiRoomBandActive &&
     !hasHouseRoomBand &&
     !hasTempGain &&
     !hasTempCooling &&
@@ -1175,6 +1311,7 @@ function _renderLegend(opts: {
   }
 
   const visibleKeys = new Set(visibleSeriesFor(activeSeries, hiddenSeries).map((s) => s.key));
+  const focusedSet = new Set(focusedRoomKeys);
   const visibleCount = visibleKeys.size;
   const densityCls = _legendDensityClass(meta);
   const liveSpread = hasHouseRoomBand ? liveHouseRoomTempSpread(meta, states, displayUnit) : null;
@@ -1190,8 +1327,23 @@ function _renderLegend(opts: {
 
   return html`
     <div class="mc-legend ${densityCls}" role="group" aria-label=${legendAriaLabel}>
+      ${
+        isMultiRoomBandActive
+          ? html`
+              <span class="mc-leg-item">
+                <span class="mc-swatch-minmax" aria-hidden="true"></span>
+                <span>${text.t("focus_band_label", { count: bandRoomCount })}</span>
+              </span>
+              <span class="mc-leg-item">
+                ${_renderLegendSwatch(METRIC_COLORS[renderMetric], "5 3")}
+                <span>${text.t("focus_mean_label")}</span>
+              </span>
+            `
+          : nothing
+      }
       ${activeSeries.map((s) => {
-        const isHidden = !visibleKeys.has(s.key);
+        const isRoomInBandMode = isMultiRoomBandActive && s.key.startsWith("room_");
+        const isHidden = isRoomInBandMode ? !focusedSet.has(s.key) : !visibleKeys.has(s.key);
         const liveVal = _asFinite(
           resolveSeriesLiveValue(s, states, meta, renderMetric, displayUnit).value,
         );
@@ -1223,7 +1375,7 @@ function _renderLegend(opts: {
           : nothing;
 
         if (interactive) {
-          const isLastVisible = !isHidden && visibleCount <= 1;
+          const isLastVisible = !isRoomInBandMode && !isHidden && visibleCount <= 1;
           return html`
             <button
               type="button"
@@ -1231,7 +1383,10 @@ function _renderLegend(opts: {
               style="--mc-leg-color:${s.color}"
               aria-pressed=${isHidden ? "false" : "true"}
               ?disabled=${isLastVisible}
-              @click=${() => onToggleSeries(s.key)}
+              @click=${() =>
+                isRoomInBandMode && onToggleFocusRoom
+                  ? onToggleFocusRoom(s.key)
+                  : onToggleSeries(s.key)}
             >
               ${_renderLegendSwatch(s.color, s.dash)}
               <span>${label}</span>
@@ -1278,7 +1433,7 @@ function _renderLegend(opts: {
           : nothing
       }
       ${
-        hasMinMax && !hasHouseRoomBand
+        hasMinMax && !hasHouseRoomBand && !isMultiRoomBandActive
           ? html`
               <span class="mc-leg-item">
                 <span class="mc-swatch-minmax" aria-hidden="true"></span>
@@ -1367,6 +1522,8 @@ function _renderPlotSvg(opts: {
   readonly uid: number;
   readonly startMs: number;
   readonly endMs: number;
+  readonly plotWidth: number;
+  readonly plotHeight: number;
   readonly yDomain: YDomain;
   readonly finiteYTicks: readonly number[];
   readonly finiteXTicks: readonly XAxisTick[];
@@ -1385,6 +1542,8 @@ function _renderPlotSvg(opts: {
     uid,
     startMs,
     endMs,
+    plotWidth,
+    plotHeight,
     yDomain,
     finiteYTicks,
     finiteXTicks,
@@ -1421,8 +1580,7 @@ function _renderPlotSvg(opts: {
   return html`
     <svg
       class="mc-plot-svg"
-      viewBox="0 0 ${PLOT_W} ${PLOT_H}"
-      preserveAspectRatio="none"
+      viewBox="0 0 ${plotWidth} ${plotHeight}"
       direction="ltr"
       aria-hidden="true"
     >
@@ -1466,11 +1624,11 @@ function _renderPlotSvg(opts: {
       }
 
       ${finiteYTicks.map((tick) => {
-        const y = yForValue(tick, yDomain).toFixed(2);
+        const y = yForValue(tick, yDomain, plotHeight).toFixed(2);
         return svg`
           <line
             x1="0"
-            x2=${PLOT_W}
+            x2=${plotWidth}
             y1=${y}
             y2=${y}
             stroke="var(--divider-color, rgba(127, 127, 127, 0.2))"
@@ -1483,13 +1641,13 @@ function _renderPlotSvg(opts: {
       ${finiteXTicks.map((tick) => {
         const frac = _clampFrac(tick.frac);
         if (frac <= 0.02 || frac >= 0.98) return nothing;
-        const x = (frac * PLOT_W).toFixed(2);
+        const x = (frac * plotWidth).toFixed(2);
         return svg`
           <line
             x1=${x}
             x2=${x}
             y1="0"
-            y2=${PLOT_H}
+            y2=${plotHeight}
             stroke="var(--divider-color, rgba(127, 127, 127, 0.14))"
             stroke-width="1"
             stroke-dasharray="2 4"
@@ -1499,13 +1657,13 @@ function _renderPlotSvg(opts: {
       })}
 
       ${finiteMidnights.map((m) => {
-        const x = (_clampFrac(m.frac) * PLOT_W).toFixed(2);
+        const x = (_clampFrac(m.frac) * plotWidth).toFixed(2);
         return svg`
           <line
             x1=${x}
             x2=${x}
             y1="0"
-            y2=${PLOT_H}
+            y2=${plotHeight}
             stroke="var(--secondary-text-color, #727272)"
             stroke-opacity="0.38"
             stroke-width="1"
@@ -1536,7 +1694,7 @@ function _renderPlotSvg(opts: {
           ? svg`
               <line
                 x1="0"
-                x2=${PLOT_W}
+                x2=${plotWidth}
                 y1=${thresholdY.toFixed(2)}
                 y2=${thresholdY.toFixed(2)}
                 stroke="var(--mc-color-threshold)"
@@ -1553,7 +1711,7 @@ function _renderPlotSvg(opts: {
         (line) => svg`
           <line
             x1="0"
-            x2=${PLOT_W}
+            x2=${plotWidth}
             y1=${line.y.toFixed(2)}
             y2=${line.y.toFixed(2)}
             stroke=${line.key === "fl" ? "var(--mv-warn-accent, #f59e0b)" : "var(--mv-recovery-accent, #10b981)"}
@@ -1566,12 +1724,12 @@ function _renderPlotSvg(opts: {
       )}
 
       ${statusBands.map((band) => {
-        const rawX0 = xForTime(band.startMs, startMs, endMs);
-        const rawX1 = xForTime(band.endMs, startMs, endMs);
-        const width = Math.min(PLOT_W, Math.max(2, rawX1 - rawX0));
-        const x0 = Math.max(0, Math.min(rawX0, PLOT_W - width));
+        const rawX0 = xForTime(band.startMs, startMs, endMs, plotWidth);
+        const rawX1 = xForTime(band.endMs, startMs, endMs, plotWidth);
+        const width = Math.min(plotWidth, Math.max(2, rawX1 - rawX0));
+        const x0 = Math.max(0, Math.min(rawX0, plotWidth - width));
         const lane = bandLaneByKind.get(band.kind) ?? 0;
-        const y = PLOT_H - 4.5 - lane * (bandHeight + bandGap);
+        const y = plotHeight - 4.5 - lane * (bandHeight + bandGap);
         return svg`
           <rect
             class="mc-status-band is-${band.kind === "cross_vent" ? "cross-vent" : band.kind}"
@@ -1616,7 +1774,7 @@ function _renderPlotSvg(opts: {
                 x1=${hoverXStr}
                 x2=${hoverXStr}
                 y1="0"
-                y2=${PLOT_H}
+                y2=${plotHeight}
                 stroke="var(--secondary-text-color, #727272)"
                 stroke-width="1"
                 stroke-dasharray="3 3"
@@ -1631,6 +1789,7 @@ function _renderPlotSvg(opts: {
 
 function _computeDinBadgeTopPcts(
   dinRefLines: readonly DinRefLineRenderItem[],
+  plotHeight: number,
 ): ReadonlyArray<{ readonly line: DinRefLineRenderItem; readonly topPct: number }> {
   const MIN_TOP_PCT = 8;
   const MAX_TOP_PCT = 84;
@@ -1638,7 +1797,7 @@ function _computeDinBadgeTopPcts(
   const items = dinRefLines
     .map((line) => ({
       line,
-      topPct: Math.max(MIN_TOP_PCT, Math.min(MAX_TOP_PCT, (line.y / PLOT_H) * 100)),
+      topPct: Math.max(MIN_TOP_PCT, Math.min(MAX_TOP_PCT, (line.y / plotHeight) * 100)),
     }))
     .sort((a, b) => a.topPct - b.topPct || (a.line.key === "nl" ? -1 : 1));
   if (items.length === 2) {
@@ -1662,7 +1821,7 @@ function _computeDinBadgeTopPcts(
 }
 
 function _renderPlotOverlays(opts: {
-  readonly finiteMidnights: readonly DayBoundaryMarker[];
+  readonly plotHeight: number;
   readonly thresholdY: number | null;
   readonly thresholdActive: boolean | null;
   readonly thresholdBadgeText: string;
@@ -1677,7 +1836,7 @@ function _renderPlotOverlays(opts: {
   readonly isNarrowPlot: boolean;
 }): TemplateResult {
   const {
-    finiteMidnights,
+    plotHeight,
     thresholdY,
     thresholdActive,
     thresholdBadgeText,
@@ -1692,25 +1851,9 @@ function _renderPlotOverlays(opts: {
     isNarrowPlot,
   } = opts;
   const isHovering = crosshair !== null && hoverXPct !== null;
-  const positionedDinBadges = !isHovering ? _computeDinBadgeTopPcts(dinRefLines) : [];
+  const positionedDinBadges = !isHovering ? _computeDinBadgeTopPcts(dinRefLines, plotHeight) : [];
 
   return html`
-    ${
-      !isHovering
-        ? finiteMidnights.map(
-            (m) => html`
-              <span
-                class="mc-midnight-lbl"
-                style="left:${(_clampFrac(m.frac) * 100).toFixed(2)}%"
-                aria-hidden="true"
-              >
-                ${m.label}
-              </span>
-            `,
-          )
-        : nothing
-    }
-
     ${
       !isHovering
         ? seriesItems.map(({ descriptor: s, lastPoint }) => {
@@ -1737,7 +1880,7 @@ function _renderPlotOverlays(opts: {
         ? html`
             <span
               class="mc-threshold-badge ${thresholdActive === false ? "is-inactive" : ""}"
-              style="top:${_clampPct((thresholdY / PLOT_H) * 100).toFixed(2)}%"
+              style="top:${_clampPct((thresholdY / plotHeight) * 100).toFixed(2)}%"
               aria-hidden="true"
             >
               <bdi dir="ltr">${thresholdBadgeText}</bdi>
@@ -1766,7 +1909,7 @@ function _renderPlotOverlays(opts: {
         ? visibleSeries.map((s) => {
             const val = crosshair.sampledByKey.get(s.key) ?? null;
             if (val === null) return nothing;
-            const topPct = _clampPct((yForValue(val, yDomain) / PLOT_H) * 100);
+            const topPct = _clampPct((yForValue(val, yDomain, plotHeight) / plotHeight) * 100);
             return html`
               <span
                 class="mc-dot-marker"
@@ -1778,7 +1921,7 @@ function _renderPlotOverlays(opts: {
         : nothing
     }
 
-    ${!isNarrowPlot && isHovering ? _renderCrosshairTooltip(crosshair, hoverXPct) : nothing}
+    ${!isNarrowPlot && isHovering ? _renderCrosshairTooltip(crosshair, hoverXPct, text) : nothing}
   `;
 }
 
@@ -1824,6 +1967,7 @@ export function renderChartPlot(opts: RenderChartPlotOptions): TemplateResult | 
     seriesRange,
     activeSeries,
     hiddenSeries,
+    focusedRoomKeys = [],
     geom,
     displayUnit,
     isNarrowPlot,
@@ -1837,12 +1981,15 @@ export function renderChartPlot(opts: RenderChartPlotOptions): TemplateResult | 
     text,
     onRetrySeries,
     onToggleSeries,
+    onToggleFocusRoom,
   } = opts;
   const lang = text.lang;
   const accent = METRIC_COLORS[renderMetric];
-  const minMaxColor = geom.showHouseRoomBand
-    ? "var(--mc-color-extract, var(--mv-extract-color, #f57c00))"
-    : (geom.visibleSeries[0]?.color ?? accent);
+  const minMaxColor = geom.isMultiRoomBandActive
+    ? accent
+    : geom.showHouseRoomBand
+      ? "var(--mc-color-extract, var(--mv-extract-color, #f57c00))"
+      : (geom.visibleSeries[0]?.color ?? accent);
 
   if (switchingTarget && hasMetaError) return nothing;
   const isSwitching = switchingTarget && !hasMetaError;
@@ -1882,6 +2029,8 @@ export function renderChartPlot(opts: RenderChartPlotOptions): TemplateResult | 
     visibleSeries,
     startMs,
     endMs,
+    plotWidth,
+    plotHeight,
     threshold,
     thresholdY,
     thresholdActive,
@@ -1902,8 +2051,8 @@ export function renderChartPlot(opts: RenderChartPlotOptions): TemplateResult | 
       ? scrub.hoverIdx
       : null;
   const hoverTimeMs = hoverIdx !== null ? _asFinite(anchorPoints[hoverIdx].t) : null;
-  const hoverX = hoverTimeMs !== null ? xForTime(hoverTimeMs, startMs, endMs) : null;
-  const hoverXPct = hoverX !== null ? _clampPct((hoverX / PLOT_W) * 100) : null;
+  const hoverX = hoverTimeMs !== null ? xForTime(hoverTimeMs, startMs, endMs, plotWidth) : null;
+  const hoverXPct = hoverX !== null ? _clampPct((hoverX / plotWidth) * 100) : null;
   const crosshair =
     hoverIdx !== null && hoverTimeMs !== null
       ? _buildCrosshairModel({
@@ -1954,7 +2103,7 @@ export function renderChartPlot(opts: RenderChartPlotOptions): TemplateResult | 
   const safeThreshold = _asFinite(threshold);
   const safeThresholdY =
     thresholdY !== null && Number.isFinite(thresholdY)
-      ? Math.max(0, Math.min(PLOT_H, thresholdY))
+      ? Math.max(0, Math.min(plotHeight, thresholdY))
       : null;
   const thresholdBadgeText =
     safeThreshold !== null
@@ -1980,10 +2129,26 @@ export function renderChartPlot(opts: RenderChartPlotOptions): TemplateResult | 
         }
         <div class="mc-chart-shell">
           <span class="mc-y-unit" aria-hidden="true"><bdi dir="ltr">${displayUnit}</bdi></span>
+          <div class="mc-plot-header" aria-hidden="true">
+            ${
+              !crosshair
+                ? finiteMidnights.map(
+                    (m) => html`
+                      <span
+                        class="mc-midnight-lbl"
+                        style="left:${(_clampFrac(m.frac) * 100).toFixed(2)}%"
+                      >
+                        ${m.label}
+                      </span>
+                    `,
+                  )
+                : nothing
+            }
+          </div>
           <div class="mc-y-axis" aria-hidden="true">
             <span class="mc-y-sizer">${widestTick}</span>
             ${finiteYTicks.map((tick, idx) => {
-              const topPct = _clampPct((yForValue(tick, yDomain) / PLOT_H) * 100);
+              const topPct = _clampPct((yForValue(tick, yDomain, plotHeight) / plotHeight) * 100);
               const posCls =
                 finiteYTicks.length > 1
                   ? idx === 0
@@ -2020,6 +2185,8 @@ export function renderChartPlot(opts: RenderChartPlotOptions): TemplateResult | 
               uid,
               startMs,
               endMs,
+              plotWidth,
+              plotHeight,
               yDomain,
               finiteYTicks,
               finiteXTicks,
@@ -2035,7 +2202,7 @@ export function renderChartPlot(opts: RenderChartPlotOptions): TemplateResult | 
               hoverX,
             })}
             ${_renderPlotOverlays({
-              finiteMidnights,
+              plotHeight,
               thresholdY: safeThresholdY,
               thresholdActive,
               thresholdBadgeText,
@@ -2064,6 +2231,9 @@ export function renderChartPlot(opts: RenderChartPlotOptions): TemplateResult | 
         seriesRange,
         activeSeries,
         hiddenSeries,
+        focusedRoomKeys,
+        isMultiRoomBandActive: geom.isMultiRoomBandActive,
+        bandRoomCount: geom.bandRoomCount,
         displayUnit,
         threshold: safeThreshold,
         thresholdActive,
@@ -2074,6 +2244,7 @@ export function renderChartPlot(opts: RenderChartPlotOptions): TemplateResult | 
         hasHouseRoomBand: geom.showHouseRoomBand && Boolean(minMaxPath),
         text,
         onToggleSeries,
+        onToggleFocusRoom,
       })}
     </div>
   `;

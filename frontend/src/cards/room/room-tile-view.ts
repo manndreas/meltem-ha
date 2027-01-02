@@ -17,6 +17,7 @@ import { dispatchMoreInfo, interpolateTemplate, navigateToLovelacePath } from ".
 import {
   type RoomRenderView,
   renderRoomCoupledSlider,
+  renderRoomHeadlineValue,
   renderRoomInlineWriteChip,
   renderRoomMeasuredNote,
   renderRoomPowerButton,
@@ -94,59 +95,11 @@ export function renderRoomTileLayout(opts: {
       ${
         headline.mode === "split"
           ? renderRoomSplitReadout(view, "tile")
-          : html`
-              <span
-                class="mv-tile-flow ${
-                  headline.mode === "unavailable" || headline.mode === "unknown" ? "is-muted" : ""
-                } ${
-                  headline.mode === "pending_balanced"
-                    ? `mv-pending-pulse${animPaused ? " is-paused" : ""}`
-                    : ""
-                }"
-              >
-                ${
-                  headline.mode === "unknown"
-                    ? html`
-                        <span aria-hidden="true">${headline.primary}</span>
-                        <span class="mv-sr-only">${common.unknown}</span>
-                      `
-                    : headline.mode === "unavailable"
-                      ? html`
-                          <span aria-hidden="true">${headline.primary}</span>
-                          ${
-                            !showModeChip
-                              ? html`
-                                  <span class="mv-sr-only">
-                                    ${
-                                      data.gateway_connected === false
-                                        ? common.gateway_offline
-                                        : isRoomInitializing(data)
-                                          ? common.initializing
-                                          : common.unavailable
-                                    }
-                                  </span>
-                                `
-                              : nothing
-                          }
-                        `
-                      : headline.mode === "pending_balanced"
-                        ? html`<bdi dir="ltr">${headline.primary}</bdi>`
-                        : html`<span>${headline.primary}</span>`
-                }
-                ${
-                  headline.secondary
-                    ? html`<span
-                        class="mv-tile-unit"
-                        aria-hidden=${
-                          headline.mode === "unavailable" || headline.mode === "unknown"
-                            ? "true"
-                            : nothing
-                        }
-                      >${headline.secondary}</span>`
-                    : nothing
-                }
-              </span>
-            `
+          : renderRoomHeadlineValue(view, {
+              variant: "tile",
+              animPaused,
+              showModeChip,
+            })
       }
       ${
         inlineWriteBadge

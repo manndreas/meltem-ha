@@ -169,6 +169,26 @@ export function moveRoomOrderItem(
   return copy;
 }
 
+const _UNAUTHORIZED_MESSAGES: ReadonlySet<string> = new Set(["unauthorized", "nicht autorisiert"]);
+
+/**
+ * Return true when an integration-settings widget error or HA user object indicates
+ * that the current viewer lacks administrator privileges required for the settings WS API.
+ */
+export function isUnauthorizedSettingsError(
+  error: string | null | undefined,
+  hass?: HomeAssistant | null,
+): boolean {
+  if (hass?.user?.is_admin === false) {
+    return true;
+  }
+  if (typeof error !== "string") {
+    return false;
+  }
+  const normalized = error.trim().toLowerCase().replace(/\.+$/, "");
+  return _UNAUTHORIZED_MESSAGES.has(normalized);
+}
+
 /** Return rooms ordered according to the current draft sort mode for live preview. */
 export function orderedDraftRooms(
   payload: IntegrationSettingsPayload,
@@ -459,7 +479,10 @@ export function computeDraftChanges(
     dirty.add("filters");
     count += 1;
   }
-  if (!_sameOptionalNumber(draft.filter_check_days, payload.filter_check_days)) {
+  if (
+    draft.filter_check_mode === "custom" &&
+    !_sameOptionalNumber(draft.filter_check_days, payload.filter_check_days)
+  ) {
     dirty.add("filters");
     count += 1;
   }
@@ -544,14 +567,16 @@ export function validateIntegrationSettingsDraft(
     }
   }
 
-  const parsedDays = parseOptionalNumber(draft.filter_check_days);
-  if (
-    typeof parsedDays !== "number" ||
-    !Number.isInteger(parsedDays) ||
-    parsedDays < MIN_FILTER_CHECK_DAYS ||
-    parsedDays > MAX_FILTER_CHECK_DAYS
-  ) {
-    errors.push({ section: "filters", field: "filter_check_days", kind: "filter_days" });
+  if (draft.filter_check_mode === "custom") {
+    const parsedDays = parseOptionalNumber(draft.filter_check_days);
+    if (
+      typeof parsedDays !== "number" ||
+      !Number.isInteger(parsedDays) ||
+      parsedDays < MIN_FILTER_CHECK_DAYS ||
+      parsedDays > MAX_FILTER_CHECK_DAYS
+    ) {
+      errors.push({ section: "filters", field: "filter_check_days", kind: "filter_days" });
+    }
   }
 
   const parsedRate = parseOptionalNumber(draft.max_requests_per_second);
@@ -648,7 +673,10 @@ export function buildSettingsPatch(
   if (draft.filter_check_mode !== payload.filter_check_mode) {
     patch.filter_check_mode = draft.filter_check_mode;
   }
-  if (!_sameOptionalNumber(draft.filter_check_days, payload.filter_check_days)) {
+  if (
+    draft.filter_check_mode === "custom" &&
+    !_sameOptionalNumber(draft.filter_check_days, payload.filter_check_days)
+  ) {
     const parsedDays = parseOptionalNumber(draft.filter_check_days);
     if (typeof parsedDays === "number" && Number.isInteger(parsedDays)) {
       patch.filter_check_days = parsedDays;
@@ -666,4 +694,142 @@ export function buildSettingsPatch(
   }
 
   return patch;
+}
+
+/**
+ * 3-way merge of an incoming backend payload (`nextPayload`) into an active
+ * local draft (`draft`) relative to the last synced baseline (`baseline`).
+ *
+ * Fields unchanged by the user (`draft === baseline`) adopt fresh backend values;
+ * user-edited fields (`draft !== baseline`) remain intact.
+ */
+export function mergeDraftWithPayload(
+  baseline: IntegrationSettingsPayload,
+  nextPayload: IntegrationSettingsPayload,
+  draft: IntegrationSettingsDraft,
+): IntegrationSettingsDraft {
+  const baseDraft = draftFromPayload(baseline);
+  const nextDraft = draftFromPayload(nextPayload);
+
+  const pickScalar = <K extends keyof IntegrationSettingsDraft>(
+    key: K,
+  ): IntegrationSettingsDraft[K] => (draft[key] === baseDraft[key] ? nextDraft[key] : draft[key]);
+
+  const orderChangedByUser =
+    draft.room_sort_mode === "custom" &&
+    (draft.room_order.length !== baseDraft.room_order.length ||
+      draft.room_order.some((k, idx) => k !== baseDraft.room_order[idx]));
+
+  let mergedOrder: readonly string[];
+  if (orderChangedByUser) {
+    const validKeys = new Set(nextPayload.rooms.map((r) => r.key));
+    const kept = draft.room_order.filter((k) => validKeys.has(k));
+    const keptSet = new Set(kept);
+    const added = nextDraft.room_order.filter((k) => !keptSet.has(k));
+    mergedOrder = [...kept, ...added];
+  } else {
+    mergedOrder = nextDraft.room_order;
+  }
+
+  const mergedVolumes: Record<string, string> = {};
+  const mergedSurfaces: Record<string, string> = {};
+  for (const room of nextPayload.rooms) {
+    const key = room.key;
+    const baseVol = ownGet(baseDraft.room_volumes_m3, key);
+    const draftVol = ownGet(draft.room_volumes_m3, key);
+    const nextVol = ownGet(nextDraft.room_volumes_m3, key) ?? "";
+    ownSet(
+      mergedVolumes,
+      key,
+      draftVol !== undefined && baseVol !== undefined && draftVol !== baseVol ? draftVol : nextVol,
+    );
+
+    if (room.has_humidity_sensor) {
+      const baseSurf = ownGet(baseDraft.surface_temperature_entities, key);
+      const draftSurf = ownGet(draft.surface_temperature_entities, key);
+      const nextSurf = ownGet(nextDraft.surface_temperature_entities, key) ?? "";
+      ownSet(
+        mergedSurfaces,
+        key,
+        draftSurf !== undefined && baseSurf !== undefined && draftSurf !== baseSurf
+          ? draftSurf
+          : nextSurf,
+      );
+    }
+  }
+
+  return {
+    show_sidebar_dashboard: pickScalar("show_sidebar_dashboard"),
+    room_sort_mode: pickScalar("room_sort_mode"),
+    room_order: mergedOrder,
+    living_area_m2: pickScalar("living_area_m2"),
+    din_insulation_level: pickScalar("din_insulation_level"),
+    planner_moisture_protection_m3h: pickScalar("planner_moisture_protection_m3h"),
+    planner_reduced_m3h: pickScalar("planner_reduced_m3h"),
+    planner_nominal_m3h: pickScalar("planner_nominal_m3h"),
+    planner_intensive_m3h: pickScalar("planner_intensive_m3h"),
+    outdoor_temperature_entity: pickScalar("outdoor_temperature_entity"),
+    room_volumes_m3: mergedVolumes,
+    surface_temperature_entities: mergedSurfaces,
+    filter_check_mode: pickScalar("filter_check_mode"),
+    filter_check_days: pickScalar("filter_check_days"),
+    filter_heating_season_hint: pickScalar("filter_heating_season_hint"),
+    max_requests_per_second: pickScalar("max_requests_per_second"),
+  };
+}
+
+/** Return true when `candidateIso` parses to an older UTC instant than `referenceIso`. */
+export function isOlderServerTimestamp(candidateIso: string, referenceIso: string): boolean {
+  const candidateMs = Date.parse(candidateIso);
+  const referenceMs = Date.parse(referenceIso);
+  if (Number.isFinite(candidateMs) && Number.isFinite(referenceMs)) {
+    return candidateMs < referenceMs;
+  }
+  return candidateIso < referenceIso;
+}
+
+export interface ParsedWorkspaceHash {
+  readonly node: string;
+  readonly subpage?: string;
+}
+
+/** Parse a Settings Workspace URL hash (`#section=physics` or `#section=room&unit=living&page=schedule`). */
+export function parseWorkspaceHash(rawHash: string | null | undefined): ParsedWorkspaceHash | null {
+  if (!rawHash) return null;
+  const trimmed = rawHash.startsWith("#") ? rawHash.slice(1).trim() : rawHash.trim();
+  if (!trimmed?.includes("section=")) return null;
+  const params = new URLSearchParams(trimmed);
+  const section = params.get("section")?.trim();
+  if (!section) return null;
+  if (section === "room") {
+    const unit = params.get("unit")?.trim();
+    if (!unit) return null;
+    const page = params.get("page")?.trim() || undefined;
+    return { node: `room:${unit}`, subpage: page };
+  }
+  if (
+    section === "dashboard" ||
+    section === "physics" ||
+    section === "filters" ||
+    section === "advanced" ||
+    section === "hub"
+  ) {
+    return { node: section };
+  }
+  return null;
+}
+
+/** Build a clean Settings Workspace URL hash for the active node and optional room subpage. */
+export function buildWorkspaceHash(node: string, subpage?: string): string {
+  if (node.startsWith("room:")) {
+    const unit = node.slice(5);
+    const params = new URLSearchParams();
+    params.set("section", "room");
+    params.set("unit", unit);
+    if (subpage) params.set("page", subpage);
+    return `#${params.toString()}`;
+  }
+  const params = new URLSearchParams();
+  params.set("section", node);
+  return `#${params.toString()}`;
 }

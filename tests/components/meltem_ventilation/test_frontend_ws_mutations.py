@@ -31,13 +31,17 @@ from custom_components.meltem_ventilation.frontend.const import (
     WS_TYPE_COMPLETE_UNIT_PAIRING,
     WS_TYPE_COPY_DEVICE_SETTINGS,
     WS_TYPE_COPY_SCHEDULE,
+    WS_TYPE_DELETE_CROSS_VENT_FAVORITE,
     WS_TYPE_DELETE_SCHEDULE_POINT,
     WS_TYPE_REBOOT_GATEWAY,
     WS_TYPE_REFRESH_SCHEDULE,
+    WS_TYPE_SAVE_CROSS_VENT_FAVORITE,
     WS_TYPE_SAVE_SCHEDULE_POINT,
     WS_TYPE_SET_UNIT_SETTINGS,
     WS_TYPE_START_SELF_TEST,
     WS_TYPE_START_UNIT_PAIRING,
+    WS_TYPE_SUBSCRIBE_CROSS_VENTILATION,
+    WS_TYPE_SUBSCRIBE_HOUSE_OVERVIEW,
     WS_TYPE_SUBSCRIBE_UNIT_SETTINGS,
     WS_TYPE_SYNC_DEVICE_SETTINGS,
     WS_TYPE_SYNC_GATEWAY_TIME_SETTINGS,
@@ -961,4 +965,163 @@ class TestWsMutations:
             handler(hass, user_conn, msg)
 
         unsub()
+        await hass.config_entries.async_unload(entry.entry_id)
+
+    async def test_cross_vent_favorites_ws_save_delete_and_live_sync(
+        self, hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(subscriptions, "_COALESCE_DELAY_SECONDS", 0.0)
+        living = RoomConfig(key="slave_2", name="Living", profile="ii_fc", slave=2)
+        bath = RoomConfig(key="slave_3", name="Bath", profile="ii_plain", slave=3)
+        entry, coord = attach_loaded_entry(
+            hass,
+            rooms=[living, bath],
+            states={
+                "slave_2": with_fresh_read_groups(
+                    RoomState(supply_air_flow=30, extract_air_flow=30), "flow", "flow_control"
+                ),
+                "slave_3": with_fresh_read_groups(
+                    RoomState(supply_air_flow=30, extract_air_flow=30), "flow", "flow_control"
+                ),
+            },
+        )
+        register_ws_commands(hass)
+        handlers = hass.data[WS_DOMAIN]
+        save_handler, save_schema = handlers[WS_TYPE_SAVE_CROSS_VENT_FAVORITE]
+        delete_handler, delete_schema = handlers[WS_TYPE_DELETE_CROSS_VENT_FAVORITE]
+
+        house_sub = FakeWsConnection(is_admin=False)
+        cv_sub = FakeWsConnection(is_admin=False)
+        _, unsub_house = ws_subscribe(hass, WS_TYPE_SUBSCRIBE_HOUSE_OVERVIEW, conn=house_sub)
+        _, unsub_cv = ws_subscribe(hass, WS_TYPE_SUBSCRIBE_CROSS_VENTILATION, conn=cv_sub)
+        assert house_sub.events[-1][1]["saved_favorites"] == []
+        assert cv_sub.events[-1][1]["saved_favorites"] == []
+
+        # Non-admin active users can save and delete cross-ventilation favorites.
+        user_conn = FakeWsConnection(is_admin=False)
+        save_handler(
+            hass,
+            user_conn,
+            save_schema(
+                {
+                    "id": 1,
+                    "type": WS_TYPE_SAVE_CROSS_VENT_FAVORITE,
+                    "name": "Summer Flush",
+                    "supply_rooms": ["Living"],
+                    "extract_rooms": ["slave_3"],
+                    "flow": 70,
+                }
+            ),
+        )
+        await hass.async_block_till_done()
+        await _flush_coalesced()
+        assert user_conn.errors == []
+        saved_res = user_conn.results[-1][1]
+        fav_id = saved_res["favorite"]["id"]
+        assert saved_res["favorite"]["name"] == "Summer Flush"
+        assert saved_res["favorite"]["supply_rooms"] == ["slave_2"]
+        assert saved_res["favorite"]["extract_rooms"] == ["slave_3"]
+        assert saved_res["favorite"]["flow"] == 70
+        assert len(saved_res["saved_favorites"]) == 1
+
+        # Both house overview and cross-ventilation subscribers received live sync updates.
+        assert len(house_sub.events[-1][1]["saved_favorites"]) == 1
+        assert len(cv_sub.events[-1][1]["saved_favorites"]) == 1
+        assert cv_sub.events[-1][1]["saved_favorites"][0]["id"] == fav_id
+
+        # Unknown room and overlapping room return expected WS errors.
+        save_handler(
+            hass,
+            user_conn,
+            save_schema(
+                {
+                    "id": 2,
+                    "type": WS_TYPE_SAVE_CROSS_VENT_FAVORITE,
+                    "name": "Bad Room",
+                    "supply_rooms": ["nonexistent"],
+                    "extract_rooms": ["slave_3"],
+                    "flow": 50,
+                }
+            ),
+        )
+        await hass.async_block_till_done()
+        assert user_conn.errors[-1][:2] == (2, "invalid_unit")
+
+        save_handler(
+            hass,
+            user_conn,
+            save_schema(
+                {
+                    "id": 3,
+                    "type": WS_TYPE_SAVE_CROSS_VENT_FAVORITE,
+                    "name": "Overlap",
+                    "supply_rooms": ["slave_2"],
+                    "extract_rooms": ["slave_2"],
+                    "flow": 50,
+                }
+            ),
+        )
+        await hass.async_block_till_done()
+        assert user_conn.errors[-1][:2] == (3, "invalid_input")
+
+        # Update by favorite_id keeps the same ID and updates values.
+        save_handler(
+            hass,
+            user_conn,
+            save_schema(
+                {
+                    "id": 4,
+                    "type": WS_TYPE_SAVE_CROSS_VENT_FAVORITE,
+                    "favorite_id": fav_id,
+                    "name": "Night Cool",
+                    "supply_rooms": ["slave_2"],
+                    "extract_rooms": ["slave_3"],
+                    "flow": 55,
+                }
+            ),
+        )
+        await hass.async_block_till_done()
+        assert user_conn.results[-1][1]["favorite"]["id"] == fav_id
+        assert user_conn.results[-1][1]["favorite"]["name"] == "Night Cool"
+        assert user_conn.results[-1][1]["favorite"]["flow"] == 55
+
+        # Delete removes the favorite and notifies subscribers.
+        delete_handler(
+            hass,
+            user_conn,
+            delete_schema(
+                {
+                    "id": 5,
+                    "type": WS_TYPE_DELETE_CROSS_VENT_FAVORITE,
+                    "favorite_id": fav_id,
+                }
+            ),
+        )
+        await hass.async_block_till_done()
+        await _flush_coalesced()
+        assert user_conn.results[-1][1] == {
+            "deleted": True,
+            "id": fav_id,
+            "saved_favorites": [],
+        }
+        assert house_sub.events[-1][1]["saved_favorites"] == []
+        assert cv_sub.events[-1][1]["saved_favorites"] == []
+
+        # Deleting a non-existent favorite returns deleted=False without error.
+        delete_handler(
+            hass,
+            user_conn,
+            delete_schema(
+                {
+                    "id": 6,
+                    "type": WS_TYPE_DELETE_CROSS_VENT_FAVORITE,
+                    "favorite_id": "missing",
+                }
+            ),
+        )
+        await hass.async_block_till_done()
+        assert user_conn.results[-1][1]["deleted"] is False
+
+        unsub_house()
+        unsub_cv()
         await hass.config_entries.async_unload(entry.entry_id)

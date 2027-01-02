@@ -111,7 +111,17 @@ export const COMMON_UI_I18N = {
     "clock_no_ntp": "No NTP",
     "clock_tz_mismatch": "Timezone mismatch",
     "clock_drift": "Clock drift",
-    "unit_address": "#{slave}"
+    "unit_address": "#{slave}",
+    "cancelling": "Cancelling…",
+    "copy_result_with_warnings": "Copied to {count} rooms with adjustments ({details})",
+    "copy_result_with_warnings_one": "Copied to 1 room with adjustments ({details})",
+    "copy_result_aborted": "Copy stopped early — {aborted} of {total} rooms aborted",
+    "copy_result_aborted_one": "Copy stopped early — 1 of {total} rooms aborted",
+    "copy_detail_clamped": "{count} clamped",
+    "copy_detail_unsupported": "{count} unsupported",
+    "copy_detail_skipped": "{count} skipped",
+    "copy_detail_warnings": "{count} warnings",
+    "copy_detail_warnings_one": "1 warning"
   },
   "de": {
     "retry": "Erneut versuchen",
@@ -211,7 +221,17 @@ export const COMMON_UI_I18N = {
     "clock_no_ntp": "Kein NTP",
     "clock_tz_mismatch": "Zeitzone weicht ab",
     "clock_drift": "Uhrabweichung",
-    "unit_address": "Nr. {slave}"
+    "unit_address": "Nr. {slave}",
+    "cancelling": "Wird abgebrochen…",
+    "copy_result_with_warnings": "Auf {count} Räume kopiert (mit Hinweisen: {details})",
+    "copy_result_with_warnings_one": "Auf 1 Raum kopiert (mit Hinweisen: {details})",
+    "copy_result_aborted": "Kopieren vorzeitig beendet – {aborted} von {total} Räumen abgebrochen",
+    "copy_result_aborted_one": "Kopieren vorzeitig beendet – 1 von {total} Räumen abgebrochen",
+    "copy_detail_clamped": "{count} begrenzt",
+    "copy_detail_unsupported": "{count} nicht unterstützt",
+    "copy_detail_skipped": "{count} übersprungen",
+    "copy_detail_warnings": "{count} Hinweise",
+    "copy_detail_warnings_one": "1 Hinweis"
   }
 } as const;
 export type CommonUiI18nKey = keyof typeof COMMON_UI_I18N.en;

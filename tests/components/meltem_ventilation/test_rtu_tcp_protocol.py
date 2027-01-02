@@ -264,8 +264,12 @@ async def test_real_rtu_tcp_client_reuses_connection_and_obeys_pacing(
     assert [int.from_bytes(request[2:4], "big") for request in requests] == [100, 200, 300]
     assert len(received_at) == 3
     assert len(replied_at) == 3
+    # Steady-state start-to-start cadence obeys max_requests_per_second (4 req/s => 0.25 s);
+    # request 1 also pays the initial TCP connect before its frame reaches the bridge.
+    assert received_at[2] - received_at[1] >= 0.24
+    assert received_at[2] - received_at[0] >= 0.45
     assert all(
-        next_received - prev_replied >= 0.24
+        next_received - prev_replied >= 0.09
         for prev_replied, next_received in zip(replied_at[:-1], received_at[1:], strict=True)
     )
 

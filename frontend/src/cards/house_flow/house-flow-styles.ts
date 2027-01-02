@@ -12,87 +12,170 @@ import { css } from "lit";
 
 export const MV_HOUSE_FLOW_STYLES = css`
   :host {
-    /* Light theme Iso Glass-Slate palette harmonized with MV_TOKENS (WCAG AA text & icon contrast) */
-    --mv-hf-supply: #0284c7;
-    --mv-hf-supply-text: #075985;
-    --mv-hf-supply-soft: color-mix(in srgb, var(--mv-supply-color) 11%, transparent);
-    --mv-hf-supply-border: color-mix(in srgb, var(--mv-supply-color) 32%, transparent);
+    /* Theme-adaptive Iso Glass Stage palette derived from MV_TOKENS & public HA variables */
+    --mv-extract-color: #c2416b;
+    --mv-extract-accent: color-mix(
+      in oklab,
+      var(--mv-extract-color) 68%,
+      var(--primary-text-color, #212121)
+    );
 
-    --mv-hf-extract: #d9480f;
-    --mv-hf-extract-text: #9a3412;
-    --mv-hf-extract-soft: color-mix(in srgb, var(--mv-extract-color) 12%, transparent);
-    --mv-hf-extract-border: color-mix(in srgb, var(--mv-extract-color) 34%, transparent);
+    --mv-hf-supply: var(--mv-supply-color, #0288d1);
+    --mv-hf-supply-text: var(--mv-supply-accent);
+    --mv-hf-supply-soft: color-mix(in oklab, var(--mv-supply-color) 13%, var(--mv-surface-card));
+    --mv-hf-supply-border: color-mix(in oklab, var(--mv-supply-color) 34%, var(--mv-surface-card));
 
-    --mv-hf-balanced-strong: #475569;
-    --mv-hf-balanced-soft: color-mix(in srgb, var(--primary-text-color, #212121) 7%, transparent);
+    --mv-hf-extract: var(--mv-extract-color);
+    --mv-hf-extract-text: var(--mv-extract-accent);
+    --mv-hf-extract-soft: color-mix(in oklab, var(--mv-extract-color) 13%, var(--mv-surface-card));
+    --mv-hf-extract-border: color-mix(
+      in oklab,
+      var(--mv-extract-color) 34%,
+      var(--mv-surface-card)
+    );
+
+    --mv-hf-balanced-strong: color-mix(
+      in oklab,
+      var(--primary-text-color, #212121) 66%,
+      var(--mv-surface-card)
+    );
+    --mv-hf-balanced-soft: var(--mv-surface-tonal);
     --mv-hf-balanced-border: var(--mv-divider);
 
-    --mv-iso-roof-a: #cbd5e1;
-    --mv-iso-roof-b: #dce4ee;
-    --mv-iso-wall-left-a: #e7edf5;
-    --mv-iso-wall-left-b: #d9e2ec;
-    --mv-iso-wall-right-a: #d5dfe9;
-    --mv-iso-wall-right-b: #c7d2e0;
-    --mv-iso-edge: rgba(15, 23, 42, 0.24);
-    --mv-iso-highlight: rgba(15, 23, 42, 0.56);
-    --mv-iso-wire-back: rgba(15, 23, 42, 0.2);
-    --mv-iso-shadow: rgba(15, 23, 42, 0.12);
+    --mv-iso-roof-a: color-mix(
+      in oklab,
+      var(--primary-text-color, #212121) 20%,
+      var(--mv-surface-card)
+    );
+    --mv-iso-roof-b: color-mix(
+      in oklab,
+      var(--primary-text-color, #212121) 14%,
+      var(--mv-surface-card)
+    );
+    --mv-iso-wall-left-a: color-mix(
+      in oklab,
+      var(--primary-text-color, #212121) 9%,
+      var(--mv-surface-card)
+    );
+    --mv-iso-wall-left-b: color-mix(
+      in oklab,
+      var(--primary-text-color, #212121) 14%,
+      var(--mv-surface-card)
+    );
+    --mv-iso-wall-right-a: color-mix(
+      in oklab,
+      var(--primary-text-color, #212121) 15%,
+      var(--mv-surface-card)
+    );
+    --mv-iso-wall-right-b: color-mix(
+      in oklab,
+      var(--primary-text-color, #212121) 22%,
+      var(--mv-surface-card)
+    );
+    --mv-iso-edge: color-mix(in oklab, var(--primary-text-color, #212121) 26%, transparent);
+    --mv-iso-highlight: color-mix(in oklab, var(--primary-text-color, #212121) 54%, transparent);
+    --mv-iso-wire-back: color-mix(in oklab, var(--primary-text-color, #212121) 22%, transparent);
+    --mv-iso-shadow: color-mix(in oklab, var(--primary-text-color, #212121) 14%, transparent);
     --mv-hf-vent-recess: var(--mv-surface-card);
 
-    --mv-hf-tree-a: #7aa899;
-    --mv-hf-tree-b: #5c8a7c;
-    --mv-hf-tree-stroke: rgba(15, 23, 42, 0.16);
-    --mv-hf-tree-trunk: #8c7b6c;
-    --mv-hf-sky-accent: rgba(100, 116, 139, 0.45);
-    --mv-hf-sky-sun: #f59e0b;
+    --mv-hf-tree-a: color-mix(in oklab, var(--mv-outdoor-color) 56%, var(--mv-surface-card));
+    --mv-hf-tree-b: color-mix(in oklab, var(--mv-outdoor-accent) 64%, var(--mv-surface-card));
+    --mv-hf-tree-stroke: color-mix(in oklab, var(--primary-text-color, #212121) 20%, transparent);
+    --mv-hf-tree-trunk: color-mix(
+      in oklab,
+      var(--primary-text-color, #212121) 46%,
+      var(--mv-surface-card)
+    );
+    --mv-hf-sky-accent: color-mix(in oklab, var(--primary-text-color, #212121) 48%, transparent);
+    --mv-hf-sky-sun: var(--warning-color, #ffa600);
 
     /* WCAG 1.4.11 >= 3.0:1 non-text contrast for pressure track, center tick, and fills */
-    --mv-hf-track-bg: color-mix(in srgb, var(--primary-text-color, #212121) 11%, var(--mv-surface-tonal));
-    --mv-hf-zero-tick: color-mix(in srgb, var(--primary-text-color, #212121) 60%, var(--mv-surface-tonal));
-    --mv-hf-bar-supply: #0369a1;
-    --mv-hf-bar-extract: #c2410c;
+    --mv-hf-track-bg: color-mix(
+      in oklab,
+      var(--primary-text-color, #212121) 12%,
+      var(--mv-surface-tonal)
+    );
+    --mv-hf-zero-tick: color-mix(
+      in oklab,
+      var(--primary-text-color, #212121) 58%,
+      var(--mv-surface-tonal)
+    );
+    --mv-hf-bar-supply: var(--mv-supply-accent);
+    --mv-hf-bar-extract: var(--mv-extract-accent);
     --mv-hf-sway-deg: 0deg;
     --mv-hf-sway-dur: 6s;
   }
 
   .is-dark {
-    --mv-hf-supply: #38bdf8;
-    --mv-hf-supply-text: #38bdf8;
-    --mv-hf-supply-soft: rgba(56, 189, 248, 0.13);
-    --mv-hf-supply-border: rgba(56, 189, 248, 0.34);
+    --mv-hf-supply: color-mix(in oklab, var(--mv-supply-color) 76%, var(--primary-text-color));
+    --mv-hf-supply-text: color-mix(
+      in oklab,
+      var(--mv-supply-color) 42%,
+      var(--primary-text-color)
+    );
+    --mv-hf-supply-soft: color-mix(in oklab, var(--mv-supply-color) 16%, var(--mv-surface-card));
+    --mv-hf-supply-border: color-mix(in oklab, var(--mv-supply-color) 40%, var(--mv-surface-card));
 
-    --mv-hf-extract: #fb923c;
-    --mv-hf-extract-text: #fb923c;
-    --mv-hf-extract-soft: rgba(251, 146, 60, 0.13);
-    --mv-hf-extract-border: rgba(251, 146, 60, 0.35);
+    --mv-hf-extract: color-mix(in oklab, var(--mv-extract-color) 74%, var(--primary-text-color));
+    --mv-hf-extract-text: var(--mv-extract-accent);
+    --mv-hf-extract-soft: color-mix(in oklab, var(--mv-extract-color) 16%, var(--mv-surface-card));
+    --mv-hf-extract-border: color-mix(
+      in oklab,
+      var(--mv-extract-color) 40%,
+      var(--mv-surface-card)
+    );
 
-    --mv-hf-balanced-strong: #cbd5e1;
-    --mv-hf-balanced-soft: rgba(148, 163, 184, 0.12);
-    --mv-hf-balanced-border: rgba(148, 163, 184, 0.24);
+    --mv-hf-balanced-strong: color-mix(
+      in oklab,
+      var(--primary-text-color) 78%,
+      var(--mv-surface-card)
+    );
+    --mv-hf-balanced-soft: var(--mv-surface-tonal);
+    --mv-hf-balanced-border: var(--mv-divider);
 
-    --mv-iso-roof-a: #363e4a;
-    --mv-iso-roof-b: #252b34;
-    --mv-iso-wall-left-a: #29303a;
-    --mv-iso-wall-left-b: #20252d;
-    --mv-iso-wall-right-a: #21262e;
-    --mv-iso-wall-right-b: #191d24;
-    --mv-iso-edge: rgba(255, 255, 255, 0.25);
-    --mv-iso-highlight: rgba(255, 255, 255, 0.62);
-    --mv-iso-wire-back: rgba(255, 255, 255, 0.18);
-    --mv-iso-shadow: rgba(0, 0, 0, 0.36);
-    --mv-hf-vent-recess: #111418;
+    --mv-iso-roof-a: color-mix(in oklab, var(--primary-text-color) 18%, var(--mv-surface-card));
+    --mv-iso-roof-b: color-mix(in oklab, var(--primary-text-color) 10%, var(--mv-surface-card));
+    --mv-iso-wall-left-a: color-mix(
+      in oklab,
+      var(--primary-text-color) 12%,
+      var(--mv-surface-card)
+    );
+    --mv-iso-wall-left-b: color-mix(
+      in oklab,
+      var(--primary-text-color) 7%,
+      var(--mv-surface-card)
+    );
+    --mv-iso-wall-right-a: color-mix(
+      in oklab,
+      var(--primary-text-color) 8%,
+      var(--mv-surface-card)
+    );
+    --mv-iso-wall-right-b: color-mix(
+      in oklab,
+      var(--primary-text-color) 4%,
+      var(--mv-surface-card)
+    );
+    --mv-iso-edge: color-mix(in oklab, var(--primary-text-color) 28%, transparent);
+    --mv-iso-highlight: color-mix(in oklab, var(--primary-text-color) 62%, transparent);
+    --mv-iso-wire-back: color-mix(in oklab, var(--primary-text-color) 20%, transparent);
+    --mv-iso-shadow: color-mix(
+      in oklab,
+      var(--primary-background-color, var(--mv-surface-card)) 68%,
+      transparent
+    );
+    --mv-hf-vent-recess: var(--mv-surface-recessed);
 
-    --mv-hf-tree-a: #3b5e58;
-    --mv-hf-tree-b: #28423e;
-    --mv-hf-tree-stroke: rgba(134, 214, 196, 0.28);
-    --mv-hf-tree-trunk: #5b534b;
-    --mv-hf-sky-accent: rgba(203, 213, 225, 0.5);
-    --mv-hf-sky-sun: #fbbf24;
+    --mv-hf-tree-a: color-mix(in oklab, var(--mv-outdoor-color) 48%, var(--mv-surface-card));
+    --mv-hf-tree-b: color-mix(in oklab, var(--mv-outdoor-color) 32%, var(--mv-surface-card));
+    --mv-hf-tree-stroke: color-mix(in oklab, var(--mv-outdoor-accent) 36%, transparent);
+    --mv-hf-tree-trunk: color-mix(in oklab, var(--primary-text-color) 34%, var(--mv-surface-card));
+    --mv-hf-sky-accent: color-mix(in oklab, var(--primary-text-color) 52%, transparent);
+    --mv-hf-sky-sun: var(--warning-color, #ffa600);
 
-    --mv-hf-track-bg: rgba(255, 255, 255, 0.1);
-    --mv-hf-zero-tick: rgba(255, 255, 255, 0.56);
-    --mv-hf-bar-supply: #38bdf8;
-    --mv-hf-bar-extract: #fb923c;
+    --mv-hf-track-bg: color-mix(in oklab, var(--primary-text-color) 14%, var(--mv-surface-card));
+    --mv-hf-zero-tick: color-mix(in oklab, var(--primary-text-color) 58%, var(--mv-surface-card));
+    --mv-hf-bar-supply: var(--mv-hf-supply);
+    --mv-hf-bar-extract: var(--mv-hf-extract);
   }
 
   /* ── Unified House Airflow Stage Canvas (Stacked <= 439px, Side-Aligned >= 440px) */

@@ -9,6 +9,7 @@ import { live } from "lit/directives/live.js";
 import type { ConfirmActionController } from "../../controllers/confirm_action.ts";
 import { ROOM_CARD_I18N } from "../../generated/i18n/room.ts";
 import type { HouseOverviewPayload } from "../../generated/ws_types.ts";
+import { isGermanLang } from "../../shared/format.ts";
 import {
   type MenuHeadingOption,
   type MenuItemOption,
@@ -33,10 +34,12 @@ import {
   HOUSE_QUICK_PRESETS,
   type HouseConfirmAction,
   type HouseCrossVentFavorite,
+  type HouseCrossVentFavoriteBlockReason,
   type HouseCrossVentFavoriteResolution,
   type HouseLabels,
   type HouseProgramModeId,
   type HouseQuickPresetSpec,
+  hasHouseFrostProtectionActive,
   hasIntensiveCapableUnits,
   hasSensorCapableUnits,
   housePresetLabel,
@@ -54,24 +57,53 @@ function _formatSignedDelta(delta: number): string {
   return rounded >= 0 ? `+${rounded}` : `\u2212${Math.abs(rounded)}`;
 }
 
+function _favoriteBlockBadge(
+  reason: HouseCrossVentFavoriteBlockReason | null | undefined,
+  lang: string,
+): string | null {
+  const de = isGermanLang(lang);
+  switch (reason) {
+    case "frost":
+      return de ? "Frostschutz" : "Frost lock";
+    case "offline":
+    case "gateway_offline":
+      return de ? "Offline" : "Offline";
+    case "capacity":
+      return de ? "Kapazität" : "Capacity";
+    case "missing_unit":
+      return de ? "Prüfen" : "Check rooms";
+    default:
+      return null;
+  }
+}
+
 export function renderHouseActionErrorBox(opts: {
   readonly actionError: string | null;
   readonly hasRetryBatch: boolean;
+  readonly retryLabel?: string;
   readonly house: HouseLabels;
   readonly common: CommonLabels;
   readonly baseDisabled: boolean;
   readonly onRetryRemaining: () => void;
   readonly onDismiss: () => void;
 }): TemplateResult {
-  const { actionError, hasRetryBatch, house, common, baseDisabled, onRetryRemaining, onDismiss } =
-    opts;
+  const {
+    actionError,
+    hasRetryBatch,
+    retryLabel,
+    house,
+    common,
+    baseDisabled,
+    onRetryRemaining,
+    onDismiss,
+  } = opts;
   return renderLiveRegion({
     content: renderActionErrorBox({
       message: actionError,
       actionsClass: "mv-house-error-actions",
       retry: hasRetryBatch
         ? {
-            label: house.retry_remaining,
+            label: retryLabel ?? house.retry_remaining,
             onRetry: onRetryRemaining,
             disabled: baseDisabled,
             extraClass: "mv-house-retry-remaining",
@@ -93,6 +125,8 @@ export function renderHouseActions(opts: {
   readonly data: HouseOverviewPayload;
   readonly cvPath: string | undefined;
   readonly cvFavorites: readonly HouseCrossVentFavorite[];
+  readonly cvFavoritesFromBackend: boolean;
+  readonly lang: string;
   readonly busy: boolean;
   readonly busyTargetCount: number;
   readonly busyDoneCount: number;
@@ -121,6 +155,10 @@ export function renderHouseActions(opts: {
     fav: HouseCrossVentFavorite,
     resolved: HouseCrossVentFavoriteResolution,
   ) => void;
+  readonly onBlockedCvFavorite: (
+    fav: HouseCrossVentFavorite,
+    resolved: HouseCrossVentFavoriteResolution,
+  ) => void;
   readonly onToggleCustomSlider: () => void;
   readonly onToggleConfirmAllOff: () => void;
 }): TemplateResult {
@@ -129,6 +167,8 @@ export function renderHouseActions(opts: {
     data,
     cvPath,
     cvFavorites,
+    cvFavoritesFromBackend,
+    lang,
     busy,
     busyTargetCount,
     busyDoneCount,
@@ -154,6 +194,7 @@ export function renderHouseActions(opts: {
     onApplyProgramMode,
     onIntensiveClick,
     onApplyCvFavorite,
+    onBlockedCvFavorite,
     onToggleCustomSlider,
     onToggleConfirmAllOff,
   } = opts;
@@ -318,28 +359,40 @@ export function renderHouseActions(opts: {
         ? "is-partial"
         : "";
 
-  // Cross-ventilation menu items when >= 1 local favorite exists.
+  // Cross-ventilation menu items when >= 1 saved favorite exists.
   const cvMenuItems: Array<MenuItemOption | "divider"> = cvFavorites.map((fav) => {
     const resolved = resolveHouseCrossVentFavorite(fav, data);
     const baseMeta = `${fav.supply_units.length}→${fav.extract_units.length} · ${fav.airflow}\u00a0${common.m3h_unit}`;
-    const meta = fav.balance_airflow
-      ? baseMeta
-      : `${baseMeta} · ${house.cross_vent_unbalanced_badge}`;
+    const blockBadge = resolved.canInvoke ? null : _favoriteBlockBadge(resolved.blockReason, lang);
+    const metaParts = [baseMeta];
+    if (!fav.balance_airflow) metaParts.push(house.cross_vent_unbalanced_badge);
+    if (blockBadge) metaParts.push(blockBadge);
+    const meta = metaParts.join(" · ");
     const canRunDirect = resolved.canInvoke && !baseDisabled;
     const canFallbackStudio = Boolean(cvPath);
+    const extraClasses = [
+      !fav.balance_airflow ? "mv-house-fav-unbalanced" : "",
+      !resolved.canInvoke ? "mv-house-fav-blocked" : "",
+    ]
+      .filter(Boolean)
+      .join(" ");
     return {
       label: fav.name,
-      icon: "mdi:star-outline",
+      icon: resolved.canInvoke
+        ? "mdi:star-outline"
+        : resolved.blockReason === "frost"
+          ? "mdi:snowflake-alert"
+          : "mdi:alert-circle-outline",
       meta,
-      extraClass: fav.balance_airflow ? undefined : "mv-house-fav-unbalanced",
+      extraClass: extraClasses || undefined,
       disabled: busy || (!canRunDirect && !canFallbackStudio),
       role: "menuitem",
       onSelect: () => {
         onCloseCvMenu();
         if (canRunDirect) {
           onApplyCvFavorite(fav, resolved);
-        } else if (cvPath) {
-          navigateToLovelacePath(cvPath, { host });
+        } else {
+          onBlockedCvFavorite(fav, resolved);
         }
       },
     };
@@ -493,7 +546,9 @@ export function renderHouseActions(opts: {
                       ariaLabel: house.cross_vent_favorites_heading,
                       align: "start",
                       extraClass: "mv-house-fav-menu",
-                      footer: html`<span>${house.cross_vent_browser_local}</span>`,
+                      footer: cvFavoritesFromBackend
+                        ? undefined
+                        : html`<span>${house.cross_vent_browser_local}</span>`,
                       onClose: () => onCloseCvMenu(true),
                       restoreFocusTo: host.shadowRoot?.querySelector<HTMLElement>(".mv-preset-cv"),
                     })}
@@ -607,11 +662,13 @@ export function renderHouseCustomPanel(opts: {
   if (!customOpen) return nothing;
   const roomLabels = resolveCardLabels(ROOM_CARD_I18N, lang);
   const cap = resolveHouseAirflowCap(data);
+  const frostSplitLocked = hasHouseFrostProtectionActive(data);
+  const effectiveCoupled = customCoupled || frostSplitLocked;
   const committedSupply = clampHouseAirflow(customSupply, cap);
-  const committedExtract = clampHouseAirflow(customCoupled ? customSupply : customExtract, cap);
+  const committedExtract = clampHouseAirflow(effectiveCoupled ? customSupply : customExtract, cap);
   const displaySupply = clampHouseAirflow(customSupplyPreview ?? committedSupply, cap);
   const displayExtract = clampHouseAirflow(
-    customCoupled
+    effectiveCoupled
       ? (customSupplyPreview ?? committedSupply)
       : (customExtractPreview ?? committedExtract),
     cap,
@@ -630,7 +687,7 @@ export function renderHouseCustomPanel(opts: {
     >
       <div class="mv-custom-head">
         <span class="mv-custom-link-status">
-          ${common.airflow} · ${customCoupled ? roomLabels.coupled_label : roomLabels.uncoupled_label}
+          ${common.airflow} · ${effectiveCoupled ? roomLabels.coupled_label : roomLabels.uncoupled_label}
         </span>
         <span class="mv-custom-headline">
           ${
@@ -645,23 +702,32 @@ export function renderHouseCustomPanel(opts: {
         role: "alert",
         politeness: "assertive",
         extraClass: "mv-custom-warn-live",
-        content: isCustomImbalanced
+        content: frostSplitLocked
           ? renderAlertRow({
-              severity: "warning",
-              icon: "mdi:alert-outline",
-              title: interpolateTemplate(house.custom_imbalance_warning, {
-                delta: _formatSignedDelta(displaySupply - displayExtract),
-              }),
+              severity: "info",
+              icon: "mdi:snowflake-alert",
+              title: roomLabels.frost_split_blocked,
             })
-          : nothing,
+          : isCustomImbalanced
+            ? renderAlertRow({
+                severity: "warning",
+                icon: "mdi:alert-outline",
+                title: interpolateTemplate(house.custom_imbalance_warning, {
+                  delta: _formatSignedDelta(displaySupply - displayExtract),
+                }),
+              })
+            : nothing,
       })}
 
       <div class="mv-custom-sliders">
         ${renderCouplingBracket({
-          linked: customCoupled,
+          linked: effectiveCoupled,
           disabled: controlsDisabled,
+          locked: frostSplitLocked,
           ariaLabel: roomLabels.link_toggle_aria,
-          title: `${customCoupled ? roomLabels.coupled_label : roomLabels.uncoupled_label} — ${roomLabels.link_toggle_aria}`,
+          title: frostSplitLocked
+            ? roomLabels.frost_split_blocked
+            : `${effectiveCoupled ? roomLabels.coupled_label : roomLabels.uncoupled_label} — ${roomLabels.link_toggle_aria}`,
           extraClass: "mv-custom-bracket",
           onClick: () => onToggleCustomCoupled(cap),
         })}
@@ -729,7 +795,7 @@ export function renderHouseCustomPanel(opts: {
           <button
             type="button"
             class="mv-btn-tonal"
-            ?disabled=${controlsDisabled || isZeroCustom}
+            ?disabled=${controlsDisabled || isZeroCustom || (frostSplitLocked && isCustomImbalanced)}
             aria-busy=${busy ? "true" : nothing}
             @click=${() => onApplyCustom(displaySupply, displayExtract)}
           >

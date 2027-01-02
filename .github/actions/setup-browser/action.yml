@@ -1,0 +1,49 @@
+name: Set up Chromium Browser Test Environment
+description: Install Node.js, npm dependencies, cached Playwright Chromium headless shell, and deterministic Linux fonts.
+
+inputs:
+  node-version:
+    description: Node.js version to configure
+    required: false
+    default: "26"
+
+runs:
+  using: composite
+  steps:
+    - name: Set up Node.js
+      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version: ${{ inputs.node-version }}
+        cache: "npm"
+
+    - name: Install frontend dependencies
+      shell: bash
+      run: npm ci
+
+    - name: Resolve Playwright version
+      id: pw-ver
+      shell: bash
+      run: python3 -m tools.ci_helpers playwright-version
+
+    - name: Cache Playwright Chromium headless shell
+      id: playwright-cache
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/ms-playwright
+        key: ${{ runner.os }}-${{ runner.arch }}-playwright-shell-${{ steps.pw-ver.outputs.version }}
+
+    - name: Install Playwright Chromium headless shell
+      if: ${{ steps.playwright-cache.outputs.cache-hit != 'true' }}
+      shell: bash
+      run: ./node_modules/.bin/playwright install --only-shell chromium
+
+    - name: Install deterministic Linux fonts
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+          fonts-liberation \
+          fonts-noto-core
+        if command -v fc-cache >/dev/null 2>&1; then
+          sudo fc-cache -f
+        fi

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from collections.abc import Callable, Coroutine, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Final
@@ -78,6 +79,7 @@ __all__ = [
     "ATTR_UNIT",
     "ATTR_VIEW",
     "SERVICE_ACKNOWLEDGE_FILTER_CHECK",
+    "SERVICE_CANCEL_SELF_TEST",
     "SERVICE_CLEAR_SCHEDULE",
     "SERVICE_COPY_DEVICE_SETTINGS",
     "SERVICE_COPY_SCHEDULE",
@@ -98,6 +100,7 @@ SERVICE_SET_AIRFLOW: Final = "set_airflow"
 SERVICE_SET_CROSS_VENTILATION: Final = "set_cross_ventilation"
 SERVICE_EXPORT_DASHBOARD_CONFIG: Final = "export_dashboard_config"
 SERVICE_RUN_SELF_TEST: Final = "run_self_test"
+SERVICE_CANCEL_SELF_TEST: Final = "cancel_self_test"
 SERVICE_ACKNOWLEDGE_FILTER_CHECK: Final = "acknowledge_filter_check"
 SERVICE_SYNC_DEVICE_SETTINGS: Final = "sync_device_settings"
 SERVICE_COPY_DEVICE_SETTINGS: Final = "copy_device_settings"
@@ -160,6 +163,7 @@ _EXPORT_VIEWS: Final = (
 )
 _MAX_CROSS_VENTILATION_DEVICES: Final = 128
 _MAX_IDENTIFIER_LENGTH: Final = 256
+_LOGGER = logging.getLogger(__name__)
 
 
 def _bounded_text(max_length: int) -> Callable[[Any], str]:
@@ -218,11 +222,13 @@ _EXPORT_DASHBOARD_CONFIG_FIELDS: VolDictType = {
     vol.Optional(ATTR_LANGUAGE): vol.In(_EXPORT_LANGUAGES),
     vol.Optional(ATTR_VIEW): vol.In(_EXPORT_VIEWS),
     vol.Optional(ATTR_UNIT): _bounded_service_string,
+    vol.Optional(ATTR_ENTRY_ID): _bounded_service_string,
 }
 _EXPORT_DASHBOARD_CONFIG_SCHEMA: Final = vol.Schema(_EXPORT_DASHBOARD_CONFIG_FIELDS)
 
 _RUN_SELF_TEST_FIELDS: VolDictType = {
     vol.Optional(ATTR_UNIT): _bounded_service_string,
+    vol.Optional(ATTR_ENTRY_ID): _bounded_service_string,
 }
 _RUN_SELF_TEST_SCHEMA: Final = vol.Schema(_RUN_SELF_TEST_FIELDS)
 
@@ -242,6 +248,7 @@ _ACKNOWLEDGE_FILTER_CHECK_SCHEMA: Final = vol.Schema(_ACKNOWLEDGE_FILTER_CHECK_F
 _SYNC_DEVICE_SETTINGS_FIELDS: VolDictType = {
     vol.Optional(ATTR_UNIT): _bounded_service_string,
     vol.Optional(ATTR_INCLUDE_SCHEDULE, default=True): cv.boolean,
+    vol.Optional(ATTR_ENTRY_ID): _bounded_service_string,
 }
 _SYNC_DEVICE_SETTINGS_SCHEMA: Final = vol.Schema(_SYNC_DEVICE_SETTINGS_FIELDS)
 
@@ -257,6 +264,7 @@ _COPY_DEVICE_SETTINGS_FIELDS: VolDictType = {
         vol.Length(min=1, max=len(_DEVICE_SETTING_GROUPS)),
         [vol.In(_DEVICE_SETTING_GROUPS)],
     ),
+    vol.Optional(ATTR_ENTRY_ID): _bounded_service_string,
 }
 _COPY_DEVICE_SETTINGS_SCHEMA: Final = vol.Schema(_COPY_DEVICE_SETTINGS_FIELDS)
 
@@ -306,12 +314,14 @@ _COPY_SCHEDULE_FIELDS: VolDictType = {
         vol.Length(max=_MAX_CROSS_VENTILATION_DEVICES),
         [_bounded_service_string],
     ),
+    vol.Optional(ATTR_ENTRY_ID): _bounded_service_string,
 }
 _COPY_SCHEDULE_SCHEMA: Final = vol.Schema(_COPY_SCHEDULE_FIELDS)
 
 _GATEWAY_ENTRY_FIELDS: VolDictType = {
     vol.Optional(ATTR_ENTRY_ID): _bounded_service_string,
 }
+_CANCEL_SELF_TEST_SCHEMA: Final = vol.Schema(_GATEWAY_ENTRY_FIELDS)
 _REBOOT_GATEWAY_SCHEMA: Final = vol.Schema(_GATEWAY_ENTRY_FIELDS)
 _SYNC_GATEWAY_TIME_SETTINGS_SCHEMA: Final = vol.Schema(_GATEWAY_ENTRY_FIELDS)
 
@@ -564,6 +574,48 @@ def _distribute_airflow(total: int, capacities: list[int]) -> list[int]:
     return flows
 
 
+def _ensure_frost_protection_allows_split(unit: _ResolvedUnit) -> None:
+    """Reject unbalanced airflow writes while frost protection is active.
+
+    Fail-safe: if the last known frost-protection reading is ``True`` (even if
+    the status group later became stale), block split writes until a fresh
+    status read confirms frost protection has cleared.
+    """
+
+    state = unit.coordinator.safe_data.get(unit.room.key, EMPTY_ROOM_STATE)
+    if state.frost_protection_active is True:
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="cross_ventilation_frost_protection",
+            translation_placeholders={"unit": unit.display_name},
+        )
+
+
+def _ensure_unit_online(unit: _ResolvedUnit) -> None:
+    """Reject cross-ventilation before any write when a participating unit is offline."""
+
+    if not unit.coordinator.last_update_success or not unit.coordinator.room_available(
+        unit.room.key
+    ):
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="invalid_unit_device",
+            translation_placeholders={"device": unit.display_name},
+        )
+
+
+def _snapshot_previous_airflow(unit: _ResolvedUnit) -> tuple[int, int]:
+    """Capture a unit's pre-cross-ventilation airflow for best-effort rollback."""
+
+    supply, extract = unit.coordinator.effective_levels(unit.room.key)
+    state = unit.coordinator.safe_data.get(unit.room.key, EMPTY_ROOM_STATE)
+    resolved_supply = supply if supply is not None else state.supply_air_flow
+    resolved_extract = extract if extract is not None else state.extract_air_flow
+    if resolved_supply is not None and resolved_extract is not None:
+        return (resolved_supply, resolved_extract)
+    return (0, 0)
+
+
 async def _async_apply_airflow_writes(writes: list[tuple[_ResolvedUnit, int, int]]) -> None:
     """Apply sequential airflow writes and report earlier updates on partial failure."""
 
@@ -585,14 +637,57 @@ async def _async_apply_airflow_writes(writes: list[tuple[_ResolvedUnit, int, int
         updated.append(unit.display_name)
 
 
+async def _async_apply_cross_ventilation_writes(
+    writes: list[tuple[_ResolvedUnit, int, int]],
+) -> None:
+    """Apply cross-ventilation writes with best-effort rollback on partial failure."""
+
+    applied: list[tuple[_ResolvedUnit, tuple[int, int]]] = []
+    for unit, supply_airflow, extract_airflow in writes:
+        previous = _snapshot_previous_airflow(unit)
+        try:
+            await unit.coordinator.async_set_airflow(unit.room.key, supply_airflow, extract_airflow)
+        except HomeAssistantError as err:
+            if not applied:
+                raise
+            unreverted: list[str] = []
+            for prev_unit, (prev_supply, prev_extract) in reversed(applied):
+                try:
+                    await prev_unit.coordinator.async_set_airflow(
+                        prev_unit.room.key, prev_supply, prev_extract
+                    )
+                except HomeAssistantError as rollback_err:
+                    _LOGGER.warning(
+                        "Failed to roll back cross-ventilation write on %s: %s",
+                        prev_unit.display_name,
+                        rollback_err,
+                    )
+                    unreverted.append(prev_unit.display_name)
+            if unreverted:
+                unreverted.reverse()
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN,
+                    translation_key="partial_write_failed",
+                    translation_placeholders={
+                        "unit": unit.display_name,
+                        "updated_units": ", ".join(unreverted),
+                    },
+                ) from err
+            raise
+        applied.append((unit, previous))
+
+
 async def _async_handle_set_airflow(hass: HomeAssistant, call: ServiceCall) -> None:
     units = _resolve_target_units(hass, call)
     supply_airflow: int = call.data[ATTR_SUPPLY_AIRFLOW]
     extract_airflow: int = call.data[ATTR_EXTRACT_AIRFLOW]
+    is_split = supply_airflow != extract_airflow
 
     for unit in units:
         _validate_airflow_range(unit, supply_airflow, minimum=0)
         _validate_airflow_range(unit, extract_airflow, minimum=0)
+        if is_split:
+            _ensure_frost_protection_allows_split(unit)
 
     await _async_apply_airflow_writes([(unit, supply_airflow, extract_airflow) for unit in units])
 
@@ -618,16 +713,8 @@ async def _async_handle_set_cross_ventilation(hass: HomeAssistant, call: Service
         _validate_airflow_range(supply_units[0], airflow, minimum=1)
 
     for unit in (*supply_units, *extract_units):
-        state = unit.coordinator.safe_data.get(unit.room.key, EMPTY_ROOM_STATE)
-        if (
-            unit.coordinator.read_group_available(unit.room.key, "status")
-            and state.frost_protection_active is True
-        ):
-            raise ServiceValidationError(
-                translation_domain=DOMAIN,
-                translation_key="cross_ventilation_frost_protection",
-                translation_placeholders={"unit": unit.display_name},
-            )
+        _ensure_unit_online(unit)
+        _ensure_frost_protection_allows_split(unit)
 
     if balance_airflow:
         total_flow = max(len(supply_units), len(extract_units)) * airflow
@@ -647,7 +734,7 @@ async def _async_handle_set_cross_ventilation(hass: HomeAssistant, call: Service
     ):
         _validate_airflow_range(unit, flow, minimum=1)
 
-    await _async_apply_airflow_writes(
+    await _async_apply_cross_ventilation_writes(
         [
             *((unit, flow, 0) for unit, flow in zip(supply_units, supply_flows, strict=True)),
             *((unit, 0, flow) for unit, flow in zip(extract_units, extract_flows, strict=True)),
@@ -661,6 +748,70 @@ async def _async_require_admin_user(hass: HomeAssistant, context: Context) -> No
     await async_require_admin_user(hass, context)
 
 
+def _resolve_optional_entry_coordinator(
+    hass: HomeAssistant, call: ServiceCall
+) -> MeltemDataUpdateCoordinator | None:
+    """Resolve an explicit ``entry_id`` when provided, or return ``None`` if omitted."""
+
+    if ATTR_ENTRY_ID not in call.data:
+        return None
+    entry_id = opt_str(call.data[ATTR_ENTRY_ID])
+    coordinator = _loaded_coordinators(hass).get(entry_id) if entry_id is not None else None
+    if coordinator is None:
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="gateway_not_loaded",
+        )
+    return coordinator
+
+
+def _resolve_entry_id_for_export(
+    hass: HomeAssistant,
+    scoped: MeltemDataUpdateCoordinator | None,
+) -> str | None:
+    """Return the single target entry_id for a whole-dashboard or non-room view export."""
+
+    if scoped is not None:
+        return scoped.entry_id
+    loaded = _loaded_coordinators(hass)
+    if len(loaded) > 1:
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="gateway_entry_id_required",
+        )
+    return next(iter(loaded)) if loaded else None
+
+
+def _resolve_room_or_raise(
+    hass: HomeAssistant,
+    coordinator: MeltemDataUpdateCoordinator,
+    unit: str,
+) -> RoomConfig:
+    room = resolve_room(hass, coordinator, unit=unit)
+    if room is None:
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="invalid_unit_device",
+            translation_placeholders={"device": unit},
+        )
+    return room
+
+
+def _resolve_single_loaded_coordinator(hass: HomeAssistant) -> MeltemDataUpdateCoordinator:
+    loaded = _loaded_coordinators(hass)
+    if not loaded:
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="no_valid_units",
+        )
+    if len(loaded) > 1:
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="gateway_entry_id_required",
+        )
+    return next(iter(loaded.values()))
+
+
 async def _async_handle_export_dashboard_config(
     hass: HomeAssistant, call: ServiceCall
 ) -> ServiceResponse:
@@ -672,13 +823,15 @@ async def _async_handle_export_dashboard_config(
     resolved_lang = normalize_language(language_arg or hass.config.language)
     view_arg = call.data.get(ATTR_VIEW)
     unit = opt_str(call.data.get(ATTR_UNIT))
+    scoped = _resolve_optional_entry_coordinator(hass, call)
 
     if isinstance(view_arg, str):
         resolved_room_key: str | None = None
-        resolved_entry_id: str | None = None
         slug = view_arg
         if view_arg == "room":
-            coordinator = resolve_loaded_coordinator(hass, unit=unit)
+            coordinator = (
+                scoped if scoped is not None else resolve_loaded_coordinator(hass, unit=unit)
+            )
             room = resolve_room(hass, coordinator, unit=unit) if coordinator is not None else None
             if coordinator is None or room is None:
                 raise ServiceValidationError(
@@ -686,8 +839,10 @@ async def _async_handle_export_dashboard_config(
                     translation_key="no_valid_units",
                 )
             resolved_room_key = room.key
-            resolved_entry_id = coordinator.entry_id
+            resolved_entry_id: str | None = coordinator.entry_id
             slug = room_view_path(room.key, rooms=coordinator.rooms, slave=room.slave)
+        else:
+            resolved_entry_id = _resolve_entry_id_for_export(hass, scoped)
         config = build_view_config(
             hass,
             view=view_arg,
@@ -697,7 +852,8 @@ async def _async_handle_export_dashboard_config(
         )
         stem = f"meltem-ventilation-{slug}"
     else:
-        config = build_dashboard_config(hass, language=resolved_lang)
+        resolved_entry_id = _resolve_entry_id_for_export(hass, scoped)
+        config = build_dashboard_config(hass, entry_id=resolved_entry_id, language=resolved_lang)
         stem = "meltem-ventilation-dashboard"
 
     if export_format == "json":
@@ -720,24 +876,25 @@ async def _async_handle_run_self_test(hass: HomeAssistant, call: ServiceCall) ->
     """Run a sequential airflow self-test on one or all configured Meltem units."""
 
     await _async_require_admin_user(hass, call.context)
+    scoped = _resolve_optional_entry_coordinator(hass, call)
     unit = opt_str(call.data.get(ATTR_UNIT))
-    coordinator = resolve_loaded_coordinator(hass, unit=unit)
-    if coordinator is None:
-        raise ServiceValidationError(
-            translation_domain=DOMAIN,
-            translation_key="no_valid_units",
+
+    if scoped is not None:
+        coordinator = scoped
+        room_keys: list[str] | None = (
+            [_resolve_room_or_raise(hass, coordinator, unit).key] if unit is not None else None
         )
-    room_keys: list[str] | None
-    if unit is not None:
-        room = resolve_room(hass, coordinator, unit=unit)
-        if room is None:
+    elif unit is not None:
+        coordinator_opt = resolve_loaded_coordinator(hass, unit=unit)
+        if coordinator_opt is None:
             raise ServiceValidationError(
                 translation_domain=DOMAIN,
-                translation_key="invalid_unit_device",
-                translation_placeholders={"device": unit},
+                translation_key="no_valid_units",
             )
-        room_keys = [room.key]
+        coordinator = coordinator_opt
+        room_keys = [_resolve_room_or_raise(hass, coordinator, unit).key]
     else:
+        coordinator = _resolve_single_loaded_coordinator(hass)
         room_keys = None
 
     snapshot = await coordinator.self_test.async_run(room_keys)
@@ -747,6 +904,19 @@ async def _async_handle_run_self_test(hass: HomeAssistant, call: ServiceCall) ->
         snapshot,
         redact_error=lambda message: redact_error(message, secrets),
     )
+
+
+async def _async_handle_cancel_self_test(hass: HomeAssistant, call: ServiceCall) -> ServiceResponse:
+    """Request cooperative cancellation of an active unit self-test on a gateway."""
+
+    await _async_require_admin_user(hass, call.context)
+    coordinator = _resolve_gateway_coordinator(hass, call)
+    cancelled = coordinator.self_test.cancel()
+    return {
+        "entry_id": coordinator.entry_id,
+        "cancelled": cancelled,
+        "status": coordinator.self_test.snapshot().status,
+    }
 
 
 def _resolve_single_unit(
@@ -874,52 +1044,60 @@ async def _async_handle_acknowledge_filter_check(hass: HomeAssistant, call: Serv
     await coordinator.async_acknowledge_filter_check(room.key)
 
 
+def _resolve_copy_source_and_targets(
+    hass: HomeAssistant, call: ServiceCall
+) -> tuple[_ResolvedUnit, list[_ResolvedUnit]]:
+    """Resolve source and target units for copy services, honoring optional ``entry_id``."""
+
+    scoped = _resolve_optional_entry_coordinator(hass, call)
+    if scoped is not None:
+        source_raw = opt_str(call.data[ATTR_SOURCE_UNIT])
+        if source_raw is None:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="no_valid_units",
+            )
+        source_room = _resolve_room_or_raise(hass, scoped, source_raw)
+        source_coord = scoped
+    else:
+        source_coord, source_room = _resolve_single_unit(hass, call.data[ATTR_SOURCE_UNIT])
+    source = _ResolvedUnit.from_room(source_coord, source_room)
+    targets = _resolve_unit_list(hass, call.data[ATTR_TARGET_UNITS], source=source)
+    return source, targets
+
+
 async def _async_handle_sync_device_settings(
     hass: HomeAssistant, call: ServiceCall
 ) -> ServiceResponse:
     """Queue and run a paced device-settings (and optional schedule) sync."""
 
     await _async_require_admin_user(hass, call.context)
+    scoped = _resolve_optional_entry_coordinator(hass, call)
     unit = opt_str(call.data.get(ATTR_UNIT))
     include_schedule: bool = call.data[ATTR_INCLUDE_SCHEDULE]
 
-    if unit is not None:
+    if scoped is not None:
+        coordinator = scoped
+        target_unit: str | None = (
+            _resolve_room_or_raise(hass, coordinator, unit).key if unit is not None else None
+        )
+    elif unit is not None:
         coordinator, room = _resolve_single_unit(hass, unit)
-        raw = await coordinator.async_sync_device_settings(
-            unit=room.key, include_schedule=include_schedule
-        )
-        rooms, tags, schedules = _extract_sync_counts(raw)
-        return {
-            "synced_rooms": list[JsonValueType](rooms),
-            "synced_tags": tags,
-            "synced_schedules": schedules,
-            "errors": _redact_sync_errors(hass, coordinator.entry_id, raw.get("errors")),
-        }
+        target_unit = room.key
+    else:
+        coordinator = _resolve_single_loaded_coordinator(hass)
+        target_unit = None
 
-    coordinators = list(_loaded_coordinators(hass).values())
-    if not coordinators:
-        raise ServiceValidationError(
-            translation_domain=DOMAIN,
-            translation_key="no_valid_units",
-        )
-    synced_rooms: list[str] = []
-    synced_tags = 0
-    synced_schedules = 0
-    errors: dict[str, JsonValueType] = {}
-    for coordinator in coordinators:
-        raw = await coordinator.async_sync_device_settings(
-            unit=None, include_schedule=include_schedule
-        )
-        rooms, tags, schedules = _extract_sync_counts(raw)
-        synced_rooms.extend(rooms)
-        synced_tags += tags
-        synced_schedules += schedules
-        errors.update(_redact_sync_errors(hass, coordinator.entry_id, raw.get("errors")))
+    raw = await coordinator.async_sync_device_settings(
+        unit=target_unit, include_schedule=include_schedule
+    )
+    rooms, tags, schedules = _extract_sync_counts(raw)
+    synced_rooms = rooms if target_unit is not None else sorted(dict.fromkeys(rooms))
     return {
-        "synced_rooms": list[JsonValueType](sorted(dict.fromkeys(synced_rooms))),
-        "synced_tags": synced_tags,
-        "synced_schedules": synced_schedules,
-        "errors": errors,
+        "synced_rooms": list[JsonValueType](synced_rooms),
+        "synced_tags": tags,
+        "synced_schedules": schedules,
+        "errors": _redact_sync_errors(hass, coordinator.entry_id, raw.get("errors")),
     }
 
 
@@ -929,9 +1107,9 @@ async def _async_handle_copy_device_settings(
     """Copy persistent device settings from one unit to one or more target units."""
 
     await _async_require_admin_user(hass, call.context)
-    source_coord, source_room = _resolve_single_unit(hass, call.data[ATTR_SOURCE_UNIT])
-    source = _ResolvedUnit.from_room(source_coord, source_room)
-    targets = _resolve_unit_list(hass, call.data[ATTR_TARGET_UNITS], source=source)
+    source, targets = _resolve_copy_source_and_targets(hass, call)
+    source_coord = source.coordinator
+    source_room = source.room
 
     groups: list[str] | None = call.data.get(ATTR_GROUPS)
     setting_keys: list[str] | None = None
@@ -1088,9 +1266,9 @@ async def _async_handle_copy_schedule(hass: HomeAssistant, call: ServiceCall) ->
     """Copy a unit's weekly schedule to one or more target units."""
 
     await _async_require_admin_user(hass, call.context)
-    source_coord, source_room = _resolve_single_unit(hass, call.data[ATTR_SOURCE_UNIT])
-    source = _ResolvedUnit.from_room(source_coord, source_room)
-    targets = _resolve_unit_list(hass, call.data[ATTR_TARGET_UNITS], source=source)
+    source, targets = _resolve_copy_source_and_targets(hass, call)
+    source_coord = source.coordinator
+    source_room = source.room
 
     results = await source_coord.async_copy_schedule(
         source_room.key, [target.room.key for target in targets]
@@ -1194,6 +1372,12 @@ _SERVICE_REGISTRATIONS: Final[tuple[_ServiceRegistration, ...]] = (
         SERVICE_RUN_SELF_TEST,
         _async_handle_run_self_test,
         _RUN_SELF_TEST_SCHEMA,
+        SupportsResponse.OPTIONAL,
+    ),
+    _ServiceRegistration(
+        SERVICE_CANCEL_SELF_TEST,
+        _async_handle_cancel_self_test,
+        _CANCEL_SELF_TEST_SCHEMA,
         SupportsResponse.OPTIONAL,
     ),
     _ServiceRegistration(

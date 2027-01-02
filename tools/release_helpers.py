@@ -22,6 +22,13 @@ from pathlib import Path
 from typing import Final, Literal
 
 from tools._atomic_io import write_bytes_atomic, write_text_atomic
+from tools._gh_actions import (
+    SHA_RE,
+    resolve_env_path,
+    validate_repo,
+    validate_sha,
+)
+from tools._gh_actions import emit_github_outputs as _emit_github_outputs
 
 REPO_ROOT: Final = Path(__file__).resolve().parent.parent
 MANIFEST_REL_PATH: Final = Path("custom_components/meltem_ventilation/manifest.json")
@@ -74,8 +81,6 @@ SEMVER_TAG_RE: Final = re.compile(
     re.ASCII,
 )
 STABLE_TAG_RE: Final = re.compile(rf"^v{_SEMVER_CORE_PATTERN}$", re.ASCII)
-SHA_RE: Final = re.compile(r"^[0-9a-f]{40}$")
-REPO_RE: Final = re.compile(r"^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$")
 
 
 class ReleaseError(RuntimeError):
@@ -119,45 +124,25 @@ class DryRunSummary:
     archive: ArchiveResult
     notes: str | None
     output_dir: Path | None
+    git_ref: str | None = None
+    working_tree_dirty: bool = False
 
 
 def _resolve_github_output(explicit: str | None) -> Path | None:
-    raw = os.environ.get("GITHUB_OUTPUT", "") if explicit is None else explicit
-    cleaned = raw.strip()
-    return Path(cleaned) if cleaned else None
+    return resolve_env_path(explicit)
 
 
 def emit_github_outputs(entries: Mapping[str, str], github_output: Path | None) -> None:
     """Write ``key=value`` lines to ``GITHUB_OUTPUT`` when configured and echo to stdout."""
-    lines: list[str] = []
-    for key, value in entries.items():
-        if "\n" in key or "\r" in key or "\n" in value or "\r" in value:
-            raise ReleaseError(f"Invalid newline in GitHub output entry {key!r}.")
-        lines.append(f"{key}={value}")
-
-    if github_output is not None:
-        try:
-            with github_output.open("a", encoding="utf-8") as handle:
-                handle.write("\n".join(lines) + "\n")
-        except OSError as exc:
-            raise ReleaseError(f"Failed to write GITHUB_OUTPUT ({github_output}): {exc}") from exc
-
-    for line in lines:
-        print(line)
+    _emit_github_outputs(entries, github_output, error_type=ReleaseError)
 
 
 def _validate_repo(repo: str) -> str:
-    cleaned = repo.strip()
-    if not REPO_RE.fullmatch(cleaned) or ".." in cleaned:
-        raise ReleaseError(f"Invalid GitHub repository {repo!r}; expected 'owner/name'.")
-    return cleaned
+    return validate_repo(repo, error_type=ReleaseError)
 
 
 def _validate_sha(sha: str) -> str:
-    cleaned = sha.strip()
-    if not SHA_RE.fullmatch(cleaned):
-        raise ReleaseError(f"Unexpected commit SHA {sha!r}; expected 40 lowercase hex characters.")
-    return cleaned
+    return validate_sha(sha, error_type=ReleaseError)
 
 
 def _validate_tag(tag_name: str) -> str:
@@ -815,13 +800,37 @@ def extract_release_notes(
     return None
 
 
+def _working_tree_is_dirty(repo_root: Path) -> bool:
+    """Return True when ``repo_root`` is a git repository with uncommitted changes."""
+    try:
+        proc = subprocess.run(
+            ["git", "status", "--porcelain"],
+            cwd=repo_root,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+        )
+    except OSError:
+        return False
+    return proc.returncode == 0 and bool(proc.stdout.strip())
+
+
 def run_dry_run(
     *,
     tag: str | None = None,
     output_dir: Path | None = None,
     repo_root: Path = REPO_ROOT,
+    git_ref: str | None = "HEAD",
+    working_tree: bool = False,
 ) -> DryRunSummary:
-    """Rehearse tag validation, manifest check, archive build, and notes extraction locally."""
+    """Rehearse tag validation, manifest check, archive build, and notes extraction locally.
+
+    By default packages ``git_ref`` (``HEAD``) via ``git archive`` to match the release
+    workflow. Pass ``working_tree=True`` (or ``git_ref=None``) to package the local
+    working tree instead.
+    """
     manifest_path = repo_root / MANIFEST_REL_PATH
     changelog_path = repo_root / CHANGELOG_REL_PATH
     resolved_tag = f"v{read_manifest_version(manifest_path)}" if tag is None else tag
@@ -832,6 +841,8 @@ def run_dry_run(
         manifest_path=manifest_path,
         hacs_path=repo_root / HACS_REL_PATH,
     )
+    effective_git_ref = None if working_tree else git_ref
+    dirty = _working_tree_is_dirty(repo_root)
 
     with contextlib.ExitStack() as stack:
         if output_dir is None:
@@ -845,7 +856,11 @@ def run_dry_run(
                     f"Failed to create dry-run output directory {work_dir}: {exc}"
                 ) from exc
 
-        archive = build_archive(output_path=work_dir / meta.zip_name, repo_root=repo_root)
+        archive = build_archive(
+            output_path=work_dir / meta.zip_name,
+            repo_root=repo_root,
+            git_ref=effective_git_ref,
+        )
         notes = extract_release_notes(
             meta.tag_name,
             changelog_path=changelog_path,
@@ -858,6 +873,8 @@ def run_dry_run(
         archive=archive,
         notes=notes,
         output_dir=output_dir,
+        git_ref=effective_git_ref,
+        working_tree_dirty=dirty,
     )
 
 
@@ -1060,6 +1077,17 @@ def _build_parser() -> argparse.ArgumentParser:
         default=REPO_ROOT,
         help="Repository root directory.",
     )
+    dry_run_source = dry_run_parser.add_mutually_exclusive_group()
+    dry_run_source.add_argument(
+        "--git-ref",
+        default=None,
+        help="Git commit SHA or ref to package via 'git archive' (default: HEAD).",
+    )
+    dry_run_source.add_argument(
+        "--working-tree",
+        action="store_true",
+        help="Package the local working tree instead of running 'git archive HEAD'.",
+    )
     return parser
 
 
@@ -1103,7 +1131,13 @@ def _handle_extract_notes(args: argparse.Namespace) -> int:
 
 
 def _handle_dry_run(args: argparse.Namespace) -> int:
-    summary = run_dry_run(tag=args.tag, output_dir=args.output_dir, repo_root=args.repo_root)
+    summary = run_dry_run(
+        tag=args.tag,
+        output_dir=args.output_dir,
+        repo_root=args.repo_root,
+        git_ref="HEAD" if args.git_ref is None else str(args.git_ref),
+        working_tree=bool(args.working_tree),
+    )
     year, month, day, hour, minute, second = summary.archive.date_time
     zip_mtime = f"{year:04d}-{month:02d}-{day:02d} {hour:02d}:{minute:02d}:{second:02d} UTC"
     if summary.notes is not None:
@@ -1112,11 +1146,29 @@ def _handle_dry_run(args: argparse.Namespace) -> int:
     else:
         notes_status = "not found in CHANGELOG.md (would fall back to --generate-notes)"
 
+    if summary.working_tree_dirty:
+        if summary.git_ref is not None:
+            print(
+                f"WARNING: Working tree has uncommitted changes; 'git archive {summary.git_ref}' "
+                "matches release CI and omits them (pass --working-tree to include local edits).",
+                file=sys.stderr,
+            )
+        else:
+            print(
+                "WARNING: Working tree has uncommitted changes; packaging local working tree "
+                "(release CI packages committed files via 'git archive').",
+                file=sys.stderr,
+            )
+
+    source_desc = (
+        f"git archive ({summary.git_ref})" if summary.git_ref is not None else "working tree"
+    )
     print("Release dry-run succeeded:")
     print(
         f"  Tag:           {summary.metadata.tag_name} "
         f"(prerelease: {'true' if summary.metadata.prerelease else 'false'})"
     )
+    print(f"  Source:        {source_desc}")
     print(f"  Manifest:      {summary.manifest_version} (domain: {EXPECTED_DOMAIN})")
     print(
         f"  Archive:       {summary.metadata.zip_name} "

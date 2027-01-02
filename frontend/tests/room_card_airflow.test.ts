@@ -499,6 +499,46 @@ describe("<meltem-room-card> airflow controls & split mode", () => {
     expect(queryRequired(card, ".mv-frost-lock-chip").textContent).toContain(
       "Frost protection active — unbalanced airflow is disabled.",
     );
+
+    // When a unit_frost alert banner is already visible, omit the duplicate inline frost lock chip.
+    push(
+      makeRoomPayload({
+        frost_protection_active: true,
+        airflow_linked: true,
+        supply_level: 40,
+        extract_level: 40,
+        supply_measured: 40,
+        extract_measured: 40,
+        alerts: [
+          {
+            code: "unit_frost",
+            severity: "warning",
+            unit_key: "slave_2",
+            title: "Living Room: Frost protection active",
+            detail: "Unbalanced ventilation paused.",
+            entity_id: "binary_sensor.living_frost",
+            navigation_path: null,
+          },
+        ],
+      }),
+    );
+    await card.updateComplete;
+    expect(shadowOf(card).querySelector(".mv-alert-row")?.textContent).toContain(
+      "Frost protection active",
+    );
+    expect(shadowOf(card).querySelector(".mv-frost-lock-chip")).toBeNull();
+
+    push(
+      makeRoomPayload({
+        frost_protection_active: true,
+        airflow_linked: true,
+        supply_level: 40,
+        extract_level: 40,
+        supply_measured: 40,
+        extract_measured: 40,
+      }),
+    );
+    await card.updateComplete;
     linkBtn.click();
     await settle(card);
     expect(callService).not.toHaveBeenCalled();

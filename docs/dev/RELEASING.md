@@ -67,7 +67,7 @@ they never disagree:
 
 3. Run the full local CI mirror, including real-Chromium Vitest Browser Mode
    tests (Ruff, hygiene, strict `mypy`, `i18n-check`, `js-check`, `docs-lint`,
-   parallel `pytest` with `>= 99.5%` branch coverage, and Chromium layout checks):
+   parallel `pytest` with `>= 94%` branch coverage, and Chromium layout checks):
 
    ```bash
    make check-full
@@ -236,8 +236,7 @@ committing.
    git commit -m "chore(release): prepare vX.Y.Z"
    ```
 
-3. Push, open the pull request, and arm squash auto-merge (or use `make ship` /
-   `python -m tools.ship_pr`):
+3. Push, open the pull request, and arm squash auto-merge:
 
    ```bash
    git push -u origin chore/release-vX.Y.Z

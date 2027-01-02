@@ -6,6 +6,7 @@
 import { expect } from "vitest";
 
 import { houseCrossVentFavoritesStorageKey } from "../../src/cards/house/house-logic.ts";
+import { CARD_METAS, type CardTagName } from "../../src/cards/meta.ts";
 import type { MeltemAirflowSlider } from "../../src/components/airflow_slider.ts";
 import {
   makeFilterHistoryEntry,
@@ -23,6 +24,7 @@ import {
 } from "../helpers/fixtures.ts";
 import { type CardAuditSpec, computeAccessibleName, queryRequired } from "./a11y_wcag_helpers.ts";
 import {
+  type BrowserCardTag,
   makeBrowserChartMeta,
   makeBrowserCrossVentPayload,
   makeBrowserDeviceConfigHubPayload,
@@ -40,8 +42,32 @@ import {
   TEST_NOW_MS,
 } from "./browser_helpers.ts";
 
-// All 11 Card Fixture Builders (rich interactive & secondary states)
+// All Registered Card Fixture Builders (rich interactive & secondary states)
 // ---------------------------------------------------------------------------
+
+export const BROWSER_TAG_TO_CARD_TAG: Readonly<Record<BrowserCardTag, CardTagName>> = {
+  "mv-browser-room-card": "meltem-room-card",
+  "mv-browser-house-card": "meltem-house-control-card",
+  "mv-browser-cross-vent-card": "meltem-cross-ventilation-card",
+  "mv-browser-hrv-card": "meltem-heat-recovery-card",
+  "mv-browser-climate-chart-card": "meltem-climate-chart-card",
+  "mv-browser-climate-matrix-card": "meltem-climate-matrix-card",
+  "mv-browser-unit-settings-card": "meltem-unit-settings-card",
+  "mv-browser-schedule-card": "meltem-schedule-card",
+  "mv-browser-device-config-hub-card": "meltem-device-config-hub-card",
+  "mv-browser-integration-settings-card": "meltem-integration-settings-card",
+  "mv-browser-filter-maintenance-card": "meltem-filter-maintenance-card",
+  "mv-browser-system-health-card": "meltem-system-health-card",
+};
+
+/** Assert that ``specs`` cover every card registered in ``CARD_METAS`` (100% completeness). */
+export function assertCoversAllRegisteredCards(
+  specs: ReadonlyArray<{ readonly tag: BrowserCardTag }>,
+): void {
+  const covered = [...new Set(specs.map((spec) => BROWSER_TAG_TO_CARD_TAG[spec.tag]))].sort();
+  const registered = CARD_METAS.map((meta) => meta.tagName).sort();
+  expect(covered).toEqual(registered);
+}
 
 export function makeSampleChartHistory(): Record<string, Array<{ s: string; lu: number }>> {
   const t0 = (TEST_NOW_MS - 3_600_000) / 1000;
@@ -305,7 +331,7 @@ export function makeExpandedFilterMaintenancePayload() {
   });
 }
 
-export function buildAllElevenCardSpecs(): readonly CardAuditSpec[] {
+export function buildAllCardSpecs(): readonly CardAuditSpec[] {
   const chartMeta = makeBrowserChartMeta({
     humidity_starting_point: 55,
     co2_starting_point: 900,
@@ -980,6 +1006,14 @@ export function buildSecondaryVariantSpecs(): readonly CardAuditSpec[] {
       afterMount: async (card) => {
         const root = requireShadowRoot(card, "system_health_selftest_running");
         expect(root.querySelector(".sh-selftest-cancel")).not.toBeNull();
+        const reportTrigger = queryRequired<HTMLButtonElement>(
+          root,
+          ".sh-report-issue-trigger",
+          "system_health_selftest_running",
+        );
+        reportTrigger.click();
+        await card.updateComplete;
+        expect(root.querySelector("#sh-issue-report-panel")).not.toBeNull();
         expect(root.querySelector("a.sh-report-issue-link")).not.toBeNull();
       },
     },
@@ -1004,6 +1038,14 @@ export function buildSecondaryVariantSpecs(): readonly CardAuditSpec[] {
           await card.updateComplete;
         }
         expect(root.querySelector("table.sh-selftest-table")).not.toBeNull();
+        const reportTrigger = queryRequired<HTMLButtonElement>(
+          root,
+          ".sh-report-issue-trigger",
+          "system_health_selftest_results",
+        );
+        reportTrigger.click();
+        await card.updateComplete;
+        expect(root.querySelector("#sh-issue-report-panel")).not.toBeNull();
         expect(root.querySelector("a.sh-report-issue-link")).not.toBeNull();
       },
     },
@@ -1067,6 +1109,15 @@ export function buildSecondaryVariantSpecs(): readonly CardAuditSpec[] {
           "system_health_gateway_offline",
         );
         techToggle.click();
+        // Gateway outage keeps offline room drawers collapsed by default; expand the unit to audit its read groups.
+        const unitSummary = queryRequired<HTMLButtonElement>(
+          root,
+          ".sh-unit-summary",
+          "system_health_gateway_offline",
+        );
+        expect(unitSummary.getAttribute("aria-expanded")).toBe("false");
+        unitSummary.click();
+        await card.updateComplete;
         const groupToggle = queryRequired<HTMLButtonElement>(
           root,
           ".sh-groups-toggle",

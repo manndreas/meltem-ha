@@ -33,6 +33,7 @@ from custom_components.meltem_ventilation.frontend.const import (
     WS_TYPE_COPY_SCHEDULE,
     WS_TYPE_CROSS_VENTILATION,
     WS_TYPE_DASHBOARD_CONFIG,
+    WS_TYPE_DELETE_CROSS_VENT_FAVORITE,
     WS_TYPE_DELETE_SCHEDULE_POINT,
     WS_TYPE_DEVICE_CONFIG_HUB,
     WS_TYPE_FILTER_MAINTENANCE,
@@ -41,6 +42,7 @@ from custom_components.meltem_ventilation.frontend.const import (
     WS_TYPE_REBOOT_GATEWAY,
     WS_TYPE_REFRESH_SCHEDULE,
     WS_TYPE_ROOM_OVERVIEW,
+    WS_TYPE_SAVE_CROSS_VENT_FAVORITE,
     WS_TYPE_SAVE_SCHEDULE_POINT,
     WS_TYPE_SET_INTEGRATION_SETTINGS,
     WS_TYPE_SET_UNIT_SETTINGS,
@@ -65,13 +67,24 @@ from custom_components.meltem_ventilation.frontend.const import (
     WS_TYPE_UNIT_SETTINGS,
 )
 from custom_components.meltem_ventilation.frontend.subscriptions import (
+    ALL_SUBSCRIPTION_TOPICS,
+    FRONTEND_TOPIC_CLIMATE,
     FRONTEND_TOPIC_CONFIG,
     FRONTEND_TOPIC_DIAGNOSTICS,
+    FRONTEND_TOPIC_FILTERS,
+    FRONTEND_TOPIC_FLOW,
+    FRONTEND_TOPIC_GATEWAY,
+    FRONTEND_TOPIC_HEALTH,
     FRONTEND_TOPIC_ROOM,
+    FRONTEND_TOPIC_SCHEDULE,
+    FRONTEND_TOPIC_SETTINGS,
+    get_frontend_broker,
 )
 from custom_components.meltem_ventilation.frontend.widgets import resolve_unit_entity_ids
 from custom_components.meltem_ventilation.frontend.ws_api import (
+    STATIC_WS_COMMANDS,
     WIDGET_COMMAND_SPECS,
+    AccessLevel,
     register_ws_commands,
 )
 from custom_components.meltem_ventilation.models import (
@@ -720,6 +733,290 @@ class TestSubscriptions:
         unsub_meta()
         _assert_no_subscription_leaks(hass, stop_listeners_before)
 
+    async def test_fine_grained_topics_isolate_ten_second_airflow_polls(
+        self, hass: HomeAssistant
+    ) -> None:
+        stop_listeners_before = _stop_listener_count(hass)
+        # At least 10 of 11 widget specs must use narrowed topic sets instead of ALL_SUBSCRIPTION_TOPICS.
+        narrowed = [spec for spec in WIDGET_COMMAND_SPECS if spec.topics != ALL_SUBSCRIPTION_TOPICS]
+        assert len(narrowed) >= 10
+
+        non_flow_widgets = {
+            WS_TYPE_SYSTEM_HEALTH,
+            WS_TYPE_INTEGRATION_SETTINGS,
+            WS_TYPE_UNIT_SETTINGS,
+            WS_TYPE_UNIT_SCHEDULE,
+            WS_TYPE_DEVICE_CONFIG_HUB,
+            WS_TYPE_FILTER_MAINTENANCE,
+        }
+        for spec in WIDGET_COMMAND_SPECS:
+            if spec.ws_type in non_flow_widgets:
+                assert FRONTEND_TOPIC_FLOW not in spec.topics, spec.ws_type
+
+        living = RoomConfig(key="slave_2", name="Living", profile="ii_fc", slave=2)
+        state = with_fresh_read_groups(
+            RoomState(
+                supply_air_flow=40,
+                extract_air_flow=40,
+                days_until_filter_change=120,
+                humidity_starting_point=55,
+                error_status=False,
+            ),
+            "flow",
+            "status",
+            "filter",
+            "control_settings",
+        )
+        transport_diag: dict[str, float | int | None] = {"seconds_since_any_answer": 2.0}
+        entry, coord = attach_loaded_entry(
+            hass,
+            rooms=[living],
+            states={"slave_2": state},
+            transport_diag=transport_diag,
+        )
+
+        # Subscribe to airflow-dependent AND airflow-isolated widgets.
+        house_conn, unsub_house = ws_subscribe(hass, WS_TYPE_SUBSCRIBE_HOUSE_OVERVIEW, msg_id=1)
+        health_conn, unsub_health = ws_subscribe(
+            hass, WS_TYPE_SUBSCRIBE_SYSTEM_HEALTH, conn=FakeWsConnection(is_admin=True), msg_id=2
+        )
+        int_conn, unsub_int = ws_subscribe(
+            hass,
+            WS_TYPE_SUBSCRIBE_INTEGRATION_SETTINGS,
+            conn=FakeWsConnection(is_admin=True),
+            msg_id=3,
+        )
+        settings_conn, unsub_settings = ws_subscribe(
+            hass, WS_TYPE_SUBSCRIBE_UNIT_SETTINGS, msg_id=4, unit="slave_2"
+        )
+        sched_conn, unsub_sched = ws_subscribe(
+            hass, WS_TYPE_SUBSCRIBE_UNIT_SCHEDULE, msg_id=5, unit="slave_2"
+        )
+        hub_conn, unsub_hub = ws_subscribe(hass, WS_TYPE_SUBSCRIBE_DEVICE_CONFIG_HUB, msg_id=6)
+        filter_conn, unsub_filter = ws_subscribe(
+            hass, WS_TYPE_SUBSCRIBE_FILTER_MAINTENANCE, msg_id=7
+        )
+
+        # Mutate state across domains, then emit ONLY a 10 s FLOW poll signal.
+        coord.data["slave_2"] = replace(
+            state,
+            supply_air_flow=60,
+            extract_air_flow=60,
+            days_until_filter_change=90,
+            humidity_starting_point=65,
+            error_status=True,
+        )
+        coord.device_config.store.set_tag("slave_2", "intensive_airflow", 90, debounce=False)
+        coord.device_config.store.set_schedule("slave_2", (), debounce=False)
+        async_notify_frontend_update(
+            hass, entry_id=entry.entry_id, room_key="slave_2", topic=FRONTEND_TOPIC_FLOW
+        )
+        await _flush_coalesced()
+
+        assert len(house_conn.events) == 2
+        assert len(health_conn.events) == 1
+        assert len(int_conn.events) == 1
+        assert len(settings_conn.events) == 1
+        assert len(sched_conn.events) == 1
+        assert len(hub_conn.events) == 1
+        assert len(filter_conn.events) == 1
+
+        # FILTERS signal wakes filter_maintenance (and house), NOT settings/schedule/health.
+        async_notify_frontend_update(
+            hass, entry_id=entry.entry_id, room_key="slave_2", topic=FRONTEND_TOPIC_FILTERS
+        )
+        await _flush_coalesced()
+        assert len(filter_conn.events) == 2
+        assert len(settings_conn.events) == 1
+        assert len(sched_conn.events) == 1
+        assert len(health_conn.events) == 1
+
+        # SETTINGS signal wakes unit_settings & device_config_hub, NOT schedule or health.
+        async_notify_frontend_update(
+            hass, entry_id=entry.entry_id, room_key="slave_2", topic=FRONTEND_TOPIC_SETTINGS
+        )
+        await _flush_coalesced()
+        assert len(settings_conn.events) == 2
+        assert len(hub_conn.events) == 2
+        assert len(sched_conn.events) == 1
+        assert len(health_conn.events) == 1
+
+        # SCHEDULE signal wakes unit_schedule without waking health.
+        async_notify_frontend_update(
+            hass, entry_id=entry.entry_id, room_key="slave_2", topic=FRONTEND_TOPIC_SCHEDULE
+        )
+        await _flush_coalesced()
+        assert len(sched_conn.events) == 2
+        assert len(health_conn.events) == 1
+
+        # HEALTH signal wakes system_health and integration_settings.
+        async_notify_frontend_update(
+            hass, entry_id=entry.entry_id, room_key="slave_2", topic=FRONTEND_TOPIC_HEALTH
+        )
+        await _flush_coalesced()
+        assert len(health_conn.events) == 2
+        assert len(int_conn.events) == 1  # Semantic digest unchanged on integration_settings.
+
+        # GATEWAY signal reaches every widget when gateway state changes.
+        assert FRONTEND_TOPIC_CLIMATE not in health_conn.events[-1][1]
+        assert FRONTEND_TOPIC_GATEWAY in next(
+            spec.topics for spec in WIDGET_COMMAND_SPECS if spec.ws_type == WS_TYPE_SYSTEM_HEALTH
+        )
+        assert FRONTEND_TOPIC_SCHEDULE in next(
+            spec.topics for spec in WIDGET_COMMAND_SPECS if spec.ws_type == WS_TYPE_UNIT_SCHEDULE
+        )
+
+        for unsub in (
+            unsub_house,
+            unsub_health,
+            unsub_int,
+            unsub_settings,
+            unsub_sched,
+            unsub_hub,
+            unsub_filter,
+        ):
+            unsub()
+        _assert_no_subscription_leaks(hass, stop_listeners_before)
+
+    async def test_frontend_broker_coalesces_cross_client_builds_and_isolates_admin_roles(
+        self, hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        stop_listeners_before = _stop_listener_count(hass)
+        living = RoomConfig(key="slave_2", name="Living", profile="ii_fc", slave=2)
+        state = with_fresh_read_groups(
+            RoomState(supply_air_flow=40, extract_air_flow=40), "flow", "status"
+        )
+        transport_diag: dict[str, float | int | None] = {"seconds_since_any_answer": 2.0}
+        entry, coord = attach_loaded_entry(
+            hass,
+            rooms=[living],
+            states={"slave_2": state},
+            transport_diag=transport_diag,
+        )
+        coord._last_job_error = None
+
+        # Spy on build_system_health_response via the registered spec builder.
+        health_spec = next(
+            spec for spec in WIDGET_COMMAND_SPECS if spec.ws_type == WS_TYPE_SYSTEM_HEALTH
+        )
+        original_builder = health_spec.builder
+        build_calls: list[tuple[bool, str | None]] = []
+
+        def _counting_builder(hass_arg: HomeAssistant, **kwargs: Any) -> dict[str, Any]:
+            build_calls.append((bool(kwargs.get("is_admin")), kwargs.get("language")))
+            return cast(dict[str, Any], original_builder(hass_arg, **kwargs))
+
+        patched_specs = tuple(
+            replace(spec, builder=_counting_builder)
+            if spec.ws_type == WS_TYPE_SYSTEM_HEALTH
+            else spec
+            for spec in WIDGET_COMMAND_SPECS
+        )
+        monkeypatch.setattr(
+            "custom_components.meltem_ventilation.frontend.ws_api.WIDGET_COMMAND_SPECS",
+            patched_specs,
+        )
+        hass.data.get(WS_DOMAIN, {}).pop(WS_TYPE_SUBSCRIBE_SYSTEM_HEALTH, None)
+
+        # 3 non-admin EN tabs + 2 admin EN tabs + 1 non-admin DE tab = 6 clients, 3 shared streams!
+        user_en_1, unsub_u1 = ws_subscribe(
+            hass,
+            WS_TYPE_SUBSCRIBE_SYSTEM_HEALTH,
+            conn=FakeWsConnection(is_admin=False),
+            msg_id=1,
+            language="en",
+        )
+        user_en_2, unsub_u2 = ws_subscribe(
+            hass,
+            WS_TYPE_SUBSCRIBE_SYSTEM_HEALTH,
+            conn=FakeWsConnection(is_admin=False),
+            msg_id=2,
+            language="en",
+        )
+        user_en_3, unsub_u3 = ws_subscribe(
+            hass,
+            WS_TYPE_SUBSCRIBE_SYSTEM_HEALTH,
+            conn=FakeWsConnection(is_admin=False),
+            msg_id=3,
+            language="en",
+        )
+        admin_en_1, unsub_a1 = ws_subscribe(
+            hass,
+            WS_TYPE_SUBSCRIBE_SYSTEM_HEALTH,
+            conn=FakeWsConnection(is_admin=True),
+            msg_id=4,
+            language="en",
+        )
+        admin_en_2, unsub_a2 = ws_subscribe(
+            hass,
+            WS_TYPE_SUBSCRIBE_SYSTEM_HEALTH,
+            conn=FakeWsConnection(is_admin=True),
+            msg_id=5,
+            language="en",
+        )
+        user_de_1, unsub_de = ws_subscribe(
+            hass,
+            WS_TYPE_SUBSCRIBE_SYSTEM_HEALTH,
+            conn=FakeWsConnection(is_admin=False),
+            msg_id=6,
+            language="de",
+        )
+
+        broker = get_frontend_broker(hass, entry.entry_id)
+        assert broker.entry_id == entry.entry_id
+        assert broker.subscriber_count == 6
+        assert broker.stream_count == 3
+
+        # Mutate state and fire a single HEALTH broadcast -> builds ONCE per unique stream (3, not 6!).
+        build_calls.clear()
+        coord.data["slave_2"] = replace(state, error_status=True)
+        async_notify_frontend_update(
+            hass, entry_id=entry.entry_id, room_key="slave_2", topic=FRONTEND_TOPIC_HEALTH
+        )
+        await _flush_coalesced()
+
+        assert len(build_calls) == 3
+        assert build_calls.count((False, "en")) == 1
+        assert build_calls.count((True, "en")) == 1
+        assert build_calls.count((False, "de")) == 1
+
+        # All 6 tabs received the push with strict admin vs non-admin separation.
+        for conn in (user_en_1, user_en_2, user_en_3, user_de_1):
+            assert len(conn.events) == 2
+            assert conn.events[-1][1]["integration_url"] is None
+            assert conn.events[-1][1]["can_manage_gateway"] is False
+        for conn in (admin_en_1, admin_en_2):
+            assert len(conn.events) == 2
+            assert conn.events[-1][1]["integration_url"] is not None
+            assert conn.events[-1][1]["can_manage_gateway"] is True
+
+        # Revoking admin on admin_en_1 migrates ONLY admin_en_1 to the non-admin stream.
+        admin_en_1.user.is_admin = False
+        coord.data["slave_2"] = replace(state, error_status=False)
+        async_notify_frontend_update(
+            hass, entry_id=entry.entry_id, room_key="slave_2", topic=FRONTEND_TOPIC_HEALTH
+        )
+        await _flush_coalesced()
+        assert admin_en_1.events[-1][1]["can_manage_gateway"] is False
+        assert admin_en_2.events[-1][1]["can_manage_gateway"] is True
+        assert broker.stream_count == 3
+
+        # Dead socket auto-unsubscribes after repeated send failures without harming sibling tabs.
+        user_en_3._fail_send = True
+        for idx in range(subscriptions._MAX_CONSECUTIVE_SEND_FAILURES):
+            transport_diag["consecutive_timeouts"] = idx + 1
+            async_notify_frontend_update(
+                hass, entry_id=entry.entry_id, room_key="slave_2", topic=FRONTEND_TOPIC_HEALTH
+            )
+            await _flush_coalesced()
+        assert 3 not in user_en_3.subscriptions
+        assert broker.subscriber_count == 5
+        assert len(user_en_1.events) > 2
+
+        for unsub in (unsub_u1, unsub_u2, unsub_u3, unsub_a1, unsub_a2, unsub_de):
+            unsub()
+        _assert_no_subscription_leaks(hass, stop_listeners_before)
+
 
 class TestWsCommandsAndSchemas:
     async def test_all_ws_commands_registered_and_removed_commands_absent(
@@ -729,6 +1026,8 @@ class TestWsCommandsAndSchemas:
         ws_handlers = hass.data[WS_DOMAIN]
         expected_commands = {
             WS_TYPE_DASHBOARD_CONFIG,
+            WS_TYPE_SAVE_CROSS_VENT_FAVORITE,
+            WS_TYPE_DELETE_CROSS_VENT_FAVORITE,
             WS_TYPE_START_SELF_TEST,
             WS_TYPE_CANCEL_SELF_TEST,
             WS_TYPE_START_UNIT_PAIRING,
@@ -783,6 +1082,8 @@ class TestWsCommandsAndSchemas:
         ws_handlers = hass.data[WS_DOMAIN]
         seen_commands = {
             WS_TYPE_DASHBOARD_CONFIG,
+            WS_TYPE_SAVE_CROSS_VENT_FAVORITE,
+            WS_TYPE_DELETE_CROSS_VENT_FAVORITE,
             WS_TYPE_START_SELF_TEST,
             WS_TYPE_CANCEL_SELF_TEST,
             WS_TYPE_START_UNIT_PAIRING,
@@ -855,6 +1156,12 @@ class TestWsCommandsAndSchemas:
             dash_schema({"id": 1, "type": WS_TYPE_DASHBOARD_CONFIG, "unknown": "x"})
         with pytest.raises(vol.Invalid):
             dash_schema({"id": 1, "type": WS_TYPE_DASHBOARD_CONFIG, "language": 123})
+
+        # Verify declarative AccessLevel specs align with require_admin property.
+        for static_spec in STATIC_WS_COMMANDS:
+            assert static_spec.require_admin is (static_spec.access_level is AccessLevel.ADMIN)
+        for widget_spec in WIDGET_COMMAND_SPECS:
+            assert widget_spec.require_admin is (widget_spec.access_level is AccessLevel.ADMIN)
 
         for spec in WIDGET_COMMAND_SPECS:
             assert spec.ws_type not in seen_commands

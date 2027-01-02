@@ -84,6 +84,7 @@ from custom_components.meltem_ventilation.frontend.const import (
     WS_TYPE_COPY_SCHEDULE,
     WS_TYPE_CROSS_VENTILATION,
     WS_TYPE_DASHBOARD_CONFIG,
+    WS_TYPE_DELETE_CROSS_VENT_FAVORITE,
     WS_TYPE_DELETE_SCHEDULE_POINT,
     WS_TYPE_DEVICE_CONFIG_HUB,
     WS_TYPE_FILTER_MAINTENANCE,
@@ -92,10 +93,15 @@ from custom_components.meltem_ventilation.frontend.const import (
     WS_TYPE_REBOOT_GATEWAY,
     WS_TYPE_REFRESH_SCHEDULE,
     WS_TYPE_ROOM_OVERVIEW,
+    WS_TYPE_SAVE_CROSS_VENT_FAVORITE,
     WS_TYPE_SAVE_SCHEDULE_POINT,
+    WS_TYPE_SET_INTEGRATION_SETTINGS,
     WS_TYPE_SET_UNIT_SETTINGS,
     WS_TYPE_START_SELF_TEST,
     WS_TYPE_START_UNIT_PAIRING,
+    WS_TYPE_SUBSCRIBE_CLIMATE_HISTORY_META,
+    WS_TYPE_SUBSCRIBE_CLIMATE_MATRIX,
+    WS_TYPE_SUBSCRIBE_CROSS_VENTILATION,
     WS_TYPE_SUBSCRIBE_DEVICE_CONFIG_HUB,
     WS_TYPE_SUBSCRIBE_FILTER_MAINTENANCE,
     WS_TYPE_SUBSCRIBE_HOUSE_OVERVIEW,
@@ -142,15 +148,35 @@ from custom_components.meltem_ventilation.number import (
 from custom_components.meltem_ventilation.self_test import SelfTestRunner
 from custom_components.meltem_ventilation.services import (
     ATTR_AIRFLOW,
+    ATTR_DAYS,
     ATTR_EXTRACT_AIRFLOW,
     ATTR_EXTRACT_DEVICES,
     ATTR_FORMAT,
+    ATTR_HOUR,
+    ATTR_MINUTE,
+    ATTR_MODE,
+    ATTR_REFRESH,
+    ATTR_SLOT,
+    ATTR_SOURCE_UNIT,
     ATTR_SUPPLY_AIRFLOW,
     ATTR_SUPPLY_DEVICES,
+    ATTR_TARGET_UNITS,
     ATTR_UNIT,
+    SERVICE_ACKNOWLEDGE_FILTER_CHECK,
+    SERVICE_CANCEL_SELF_TEST,
+    SERVICE_CLEAR_SCHEDULE,
+    SERVICE_COPY_DEVICE_SETTINGS,
+    SERVICE_COPY_SCHEDULE,
+    SERVICE_DELETE_SCHEDULE_POINT,
     SERVICE_EXPORT_DASHBOARD_CONFIG,
+    SERVICE_GET_SCHEDULE,
+    SERVICE_REBOOT_GATEWAY,
+    SERVICE_RUN_SELF_TEST,
     SERVICE_SET_AIRFLOW,
     SERVICE_SET_CROSS_VENTILATION,
+    SERVICE_SET_SCHEDULE_POINT,
+    SERVICE_SYNC_DEVICE_SETTINGS,
+    SERVICE_SYNC_GATEWAY_TIME_SETTINGS,
 )
 from custom_components.meltem_ventilation.system_health import system_health_info
 from custom_components.meltem_ventilation.units import unit_subentry_data
@@ -413,7 +439,10 @@ class TestWebSocketSecuritySurface:
         register_ws_commands(hass)
         ws_handlers = hass.data[WS_DOMAIN]
         meltem_cmds = {cmd for cmd in ws_handlers if cmd.startswith(f"{DOMAIN}/")}
-        assert len(meltem_cmds) == 41
+        expected_widget_cmds = {
+            cmd for spec in WIDGET_COMMAND_SPECS for cmd in (spec.ws_type, spec.subscribe_type)
+        }
+        assert meltem_cmds >= expected_widget_cmds | {WS_TYPE_DASHBOARD_CONFIG}
 
         # Every command rejects oversized strings and ASCII control characters in all string fields.
         for cmd in meltem_cmds:
@@ -711,15 +740,30 @@ class TestWebSocketSecuritySurface:
         assert revoked_health["pairing"] is None
         assert revoked_health["gateway"]["device_url"] is None
         assert revoked_health["gateway"]["last_job_error"] is None
+        assert revoked_health["gateway"]["last_job_error_kind"] is None
+        assert revoked_health["gateway"]["model_id"] is None
+        assert revoked_health["gateway"]["sw_version"] is None
+        assert revoked_health["gateway"]["sw_build_date"] is None
+        assert revoked_health["gateway"]["clock_status"] == "unknown"
+        assert revoked_health["gateway"]["free_slaves"] == []
+        assert revoked_health["gateway"]["free_slot_count"] == 0
         assert revoked_health["cumulative"]["reset_button_entity_id"] is None
         unit_health = revoked_health["units"][0]
+        assert unit_health["slave"] == -1
         assert unit_health["device_url"] is None
         assert unit_health["last_room_error"] is None
+        assert unit_health["last_room_error_kind"] is None
         assert all(g["last_error"] is None for g in unit_health["read_groups"])
         assert all(w["last_error"] is None for w in unit_health["recent_writes"])
+        assert all(
+            not w["write_key"].startswith(
+                ("device_setting:", "control_setting:", "external_input:")
+            )
+            for w in unit_health["recent_writes"]
+        )
 
-        # Verify unit_schedule, device_config_hub, and integration_settings also fail closed
-        # when admin is revoked.
+        # Verify unit_schedule and device_config_hub fail closed when admin is revoked, and
+        # admin-only subscribe_integration_settings terminates without pushing further payloads.
         sched_conn = FakeWsConnection(is_admin=True)
         _, unsub_sched = ws_subscribe(
             hass, WS_TYPE_SUBSCRIBE_UNIT_SCHEDULE, conn=sched_conn, msg_id=12, unit="slave_2"
@@ -739,6 +783,7 @@ class TestWebSocketSecuritySurface:
         assert settings_conn.events[-1][1]["integration_url"] is not None
         assert settings_conn.events[-1][1]["gateway_device_url"] is not None
         assert settings_conn.events[-1][1]["rooms"][0]["device_url"] is not None
+        assert len(settings_conn.events) == 1
         sched_conn.user.is_admin = False
         hub_conn.user.is_admin = False
         settings_conn.user.is_admin = False
@@ -746,12 +791,8 @@ class TestWebSocketSecuritySurface:
         await _flush_coalesced()
         assert sched_conn.events[-1][1]["can_manage"] is False
         assert hub_conn.events[-1][1]["can_manage"] is False
-        revoked_settings = settings_conn.events[-1][1]
-        assert revoked_settings["can_manage"] is False
-        assert revoked_settings["pairing"] is None
-        assert revoked_settings["integration_url"] is None
-        assert revoked_settings["gateway_device_url"] is None
-        assert revoked_settings["rooms"][0]["device_url"] is None
+        assert len(settings_conn.events) == 1
+        assert 14 not in settings_conn.subscriptions
 
         unsub_settings()
         unsub_sched()
@@ -793,6 +834,11 @@ class TestWebSocketSecuritySurface:
             (WS_TYPE_DEVICE_CONFIG_HUB, {}),
             (WS_TYPE_SYSTEM_HEALTH, {}),
         )
+        register_ws_commands(hass)
+        expected_public_reads = {WS_TYPE_DASHBOARD_CONFIG} | {
+            spec.ws_type for spec in WIDGET_COMMAND_SPECS if not spec.require_admin
+        }
+        assert {cmd for cmd, _params in calls} == expected_public_reads
         for cmd, params in calls:
             payload = ws_call(hass, cmd, conn=non_admin, **params)
             if cmd in {
@@ -807,12 +853,258 @@ class TestWebSocketSecuritySurface:
                 assert payload["can_manage_gateway"] is False
                 assert payload["self_test"] is None
                 assert payload["pairing"] is None
+                assert payload["gateway"]["model_id"] is None
+                assert payload["gateway"]["sw_version"] is None
+                assert payload["gateway"]["sw_build_date"] is None
+                assert payload["gateway"]["clock_status"] == "unknown"
+                assert payload["gateway"]["free_slaves"] == []
+                assert payload["gateway"]["free_slot_count"] == 0
+                assert payload["gateway"]["last_job_error_kind"] is None
+                assert all(u["slave"] == -1 for u in payload["units"])
+                assert all(u["last_room_error_kind"] is None for u in payload["units"])
                 assert "gateway_mac" not in payload["gateway"]
             serialized = json.dumps(payload, cls=ExtendedJSONEncoder)
             assert "usb-secret-bridge" not in serialized, cmd
             assert "R00BEEF" not in serialized, cmd
             assert "/config/" not in serialized, cmd
             assert "Fatal" not in serialized, cmd
+
+    async def test_integration_settings_ws_commands_require_admin_and_fail_closed(
+        self, hass: HomeAssistant
+    ) -> None:
+        living = RoomConfig(key="slave_2", name="Living", profile="ii_fc", slave=2)
+        attach_loaded_entry(
+            hass,
+            rooms=[living],
+            states={"slave_2": RoomState(supply_air_flow=40, extract_air_flow=40)},
+            options={
+                "surface_temperature_entities": {"slave_2": "sensor.secret_wall_temp"},
+                "max_requests_per_second": 2.5,
+            },
+        )
+        register_ws_commands(hass)
+        ws_handlers = hass.data[WS_DOMAIN]
+
+        admin_only_cases: tuple[tuple[str, dict[str, Any]], ...] = (
+            (WS_TYPE_INTEGRATION_SETTINGS, {}),
+            (WS_TYPE_SUBSCRIBE_INTEGRATION_SETTINGS, {}),
+            (WS_TYPE_SET_INTEGRATION_SETTINGS, {"settings": {"room_sort_mode": "name"}}),
+        )
+        for cmd_type, payload in admin_only_cases:
+            handler, schema = ws_handlers[cmd_type]
+            for blocked_user in (SimpleNamespace(is_admin=False), None):
+                conn = FakeWsConnection(user=blocked_user)
+                with pytest.raises(Unauthorized):
+                    handler(hass, conn, schema({"id": 1, "type": cmd_type, **payload}))
+                assert conn.results == []
+                assert conn.events == []
+                assert conn.subscriptions == {}
+
+            # Spoofed non-bool truthy is_admin and deactivated admin accounts both fail closed.
+            for rejected_user in (
+                SimpleNamespace(is_admin="yes"),
+                SimpleNamespace(is_admin=True, is_active=False),
+            ):
+                conn = FakeWsConnection(user=rejected_user)
+                handler(hass, conn, schema({"id": 2, "type": cmd_type, **payload}))
+                await hass.async_block_till_done()
+                assert conn.results == []
+                assert conn.events == []
+                assert conn.subscriptions == {}
+                assert conn.errors == [(2, "unauthorized", "Unauthorized")]
+
+        # Active admin succeeds cleanly for read and subscribe.
+        admin_payload = ws_call(hass, WS_TYPE_INTEGRATION_SETTINGS, is_admin=True)
+        assert admin_payload["found"] is True
+        assert admin_payload["can_manage"] is True
+        assert admin_payload["rooms"][0]["surface_temperature_entity"] == "sensor.secret_wall_temp"
+        sub_conn, unsub = ws_subscribe(hass, WS_TYPE_SUBSCRIBE_INTEGRATION_SETTINGS, msg_id=9)
+        assert len(sub_conn.events) == 1
+        assert sub_conn.events[0][1]["can_manage"] is True
+        unsub()
+
+    async def test_all_registered_ws_commands_match_dynamic_admin_public_policy(
+        self, hass: HomeAssistant
+    ) -> None:
+        """Every registered Meltem WS command must be dynamically classified and verified."""
+
+        living = RoomConfig(
+            key="slave_2",
+            name="Living",
+            profile="ii_fc",
+            slave=2,
+            app_setup_code="R00BEEF",
+        )
+        bath = RoomConfig(key="slave_3", name="Bath", profile="s_plain", slave=3)
+        _entry, coord = attach_loaded_entry(
+            hass,
+            rooms=[living, bath],
+            states={
+                "slave_2": RoomState(supply_air_flow=40, extract_air_flow=40),
+                "slave_3": RoomState(supply_air_flow=30, extract_air_flow=30),
+            },
+            port="/dev/serial/by-id/usb-secret-policy",
+            options={
+                CONF_SURFACE_TEMPERATURE_ENTITIES: {"slave_2": "sensor.secret_wall_policy"},
+            },
+            transport_diag={"seconds_since_any_answer": 1.0},
+        )
+        coord._last_job_error = MeltemModbusError("Fatal /dev/serial/by-id/usb-secret-policy")
+        register_ws_commands(hass)
+        ws_handlers = hass.data[WS_DOMAIN]
+        registered_cmds = {cmd for cmd in ws_handlers if cmd.startswith(f"{DOMAIN}/")}
+        assert registered_cmds
+
+        admin_only_payloads: dict[str, dict[str, Any]] = {
+            WS_TYPE_INTEGRATION_SETTINGS: {},
+            WS_TYPE_SUBSCRIBE_INTEGRATION_SETTINGS: {},
+            WS_TYPE_SET_INTEGRATION_SETTINGS: {"settings": {"room_sort_mode": "name"}},
+            WS_TYPE_START_SELF_TEST: {},
+            WS_TYPE_CANCEL_SELF_TEST: {},
+            WS_TYPE_START_UNIT_PAIRING: {"mode": "broadcast"},
+            WS_TYPE_CANCEL_UNIT_PAIRING: {},
+            WS_TYPE_COMPLETE_UNIT_PAIRING: {"name": "Office", "profile": "ii_plain"},
+            WS_TYPE_UNBIND_UNIT: {"slave": 2, "remove_from_ha": False},
+            WS_TYPE_SYNC_GATEWAY_TIME_SETTINGS: {},
+            WS_TYPE_REBOOT_GATEWAY: {},
+            WS_TYPE_ACKNOWLEDGE_FILTER_CHECK: {"unit": "slave_2"},
+            WS_TYPE_SET_UNIT_SETTINGS: {
+                "unit": "slave_2",
+                "settings": {"keypad_low_airflow": 20},
+            },
+            WS_TYPE_SYNC_DEVICE_SETTINGS: {"include_schedule": False},
+            WS_TYPE_COPY_DEVICE_SETTINGS: {
+                "source_unit": "slave_2",
+                "target_units": ["slave_3"],
+            },
+            WS_TYPE_REFRESH_SCHEDULE: {"unit": "slave_2"},
+            WS_TYPE_SAVE_SCHEDULE_POINT: {
+                "unit": "slave_2",
+                "days": [0],
+                "hour": 7,
+                "minute": 0,
+                "mode": "low",
+            },
+            WS_TYPE_DELETE_SCHEDULE_POINT: {"unit": "slave_2", "slot": 0},
+            WS_TYPE_CLEAR_SCHEDULE: {"unit": "slave_2"},
+            WS_TYPE_COPY_SCHEDULE: {
+                "source_unit": "slave_2",
+                "target_units": ["slave_3"],
+            },
+        }
+        public_read_payloads: dict[str, dict[str, Any]] = {
+            WS_TYPE_DASHBOARD_CONFIG: {},
+            WS_TYPE_HOUSE_OVERVIEW: {},
+            WS_TYPE_ROOM_OVERVIEW: {"unit": "slave_2"},
+            WS_TYPE_CROSS_VENTILATION: {},
+            WS_TYPE_CLIMATE_HISTORY_META: {"scope": "room", "unit": "slave_2"},
+            WS_TYPE_CLIMATE_MATRIX: {},
+            WS_TYPE_UNIT_SETTINGS: {"unit": "slave_2"},
+            WS_TYPE_UNIT_SCHEDULE: {"unit": "slave_2"},
+            WS_TYPE_DEVICE_CONFIG_HUB: {},
+            WS_TYPE_FILTER_MAINTENANCE: {},
+            WS_TYPE_SYSTEM_HEALTH: {},
+        }
+        public_subscribe_payloads: dict[str, dict[str, Any]] = {
+            WS_TYPE_SUBSCRIBE_HOUSE_OVERVIEW: {},
+            WS_TYPE_SUBSCRIBE_ROOM_OVERVIEW: {"unit": "slave_2"},
+            WS_TYPE_SUBSCRIBE_CROSS_VENTILATION: {},
+            WS_TYPE_SUBSCRIBE_CLIMATE_HISTORY_META: {"scope": "room", "unit": "slave_2"},
+            WS_TYPE_SUBSCRIBE_CLIMATE_MATRIX: {},
+            WS_TYPE_SUBSCRIBE_UNIT_SETTINGS: {"unit": "slave_2"},
+            WS_TYPE_SUBSCRIBE_UNIT_SCHEDULE: {"unit": "slave_2"},
+            WS_TYPE_SUBSCRIBE_DEVICE_CONFIG_HUB: {},
+            WS_TYPE_SUBSCRIBE_FILTER_MAINTENANCE: {},
+            WS_TYPE_SUBSCRIBE_SYSTEM_HEALTH: {},
+        }
+
+        public_mutation_payloads: dict[str, dict[str, Any]] = {
+            WS_TYPE_SAVE_CROSS_VENT_FAVORITE: {
+                "name": "Night cool",
+                "supply_rooms": ["slave_2"],
+                "extract_rooms": ["slave_3"],
+                "flow": 40,
+            },
+            WS_TYPE_DELETE_CROSS_VENT_FAVORITE: {
+                "favorite_id": "nonexistent",
+            },
+        }
+
+        admin_set = set(admin_only_payloads)
+        read_set = set(public_read_payloads)
+        sub_set = set(public_subscribe_payloads)
+        mut_set = set(public_mutation_payloads)
+        assert admin_set.isdisjoint(read_set)
+        assert admin_set.isdisjoint(sub_set)
+        assert admin_set.isdisjoint(mut_set)
+        assert read_set.isdisjoint(sub_set)
+        assert read_set.isdisjoint(mut_set)
+        assert sub_set.isdisjoint(mut_set)
+        classified_ws = admin_set | read_set | sub_set | mut_set
+        assert classified_ws == registered_cmds, (
+            "Unclassified or removed WS commands: "
+            f"missing={sorted(registered_cmds - classified_ws)}, "
+            f"extra={sorted(classified_ws - registered_cmds)}"
+        )
+
+        # Keep WIDGET_COMMAND_SPECS require_admin flags aligned with the policy buckets.
+        for spec in WIDGET_COMMAND_SPECS:
+            if spec.require_admin:
+                assert spec.ws_type in admin_set and spec.subscribe_type in admin_set
+            else:
+                assert spec.ws_type in read_set and spec.subscribe_type in sub_set
+
+        # Every admin-only command rejects non-admin, None, spoofed, and inactive users.
+        for cmd_type, params in admin_only_payloads.items():
+            handler, schema = ws_handlers[cmd_type]
+            for blocked_user in (SimpleNamespace(is_admin=False), None):
+                conn = FakeWsConnection(user=blocked_user)
+                with pytest.raises(Unauthorized):
+                    handler(hass, conn, schema({"id": 1, "type": cmd_type, **params}))
+                assert conn.results == [] and conn.events == [] and conn.subscriptions == {}
+            for rejected_user in (
+                SimpleNamespace(is_admin="yes"),
+                SimpleNamespace(is_admin=True, is_active=False),
+            ):
+                conn = FakeWsConnection(user=rejected_user)
+                handler(hass, conn, schema({"id": 2, "type": cmd_type, **params}))
+                await hass.async_block_till_done()
+                assert conn.results == [] and conn.events == [] and conn.subscriptions == {}
+                assert conn.errors == [(2, "unauthorized", "Unauthorized")]
+
+        # Every public/role-aware read and subscribe command allows non-admin with zero secret leaks.
+        for cmd_type, params in public_read_payloads.items():
+            payload = ws_call(hass, cmd_type, is_admin=False, **params)
+            if "can_manage" in payload:
+                assert payload["can_manage"] is False, cmd_type
+            if "can_manage_gateway" in payload:
+                assert payload["can_manage_gateway"] is False, cmd_type
+            serialized = json.dumps(payload, cls=ExtendedJSONEncoder)
+            for forbidden in ("usb-secret-policy", "R00BEEF", "sensor.secret_wall_policy", "Fatal"):
+                assert forbidden not in serialized, f"{cmd_type} leaked {forbidden}"
+
+        for cmd_type, params in public_mutation_payloads.items():
+            handler, schema = ws_handlers[cmd_type]
+            for blocked_user in (None, SimpleNamespace(is_admin=False, is_active=False)):
+                conn = FakeWsConnection(user=blocked_user)
+                handler(hass, conn, schema({"id": 3, "type": cmd_type, **params}))
+                await hass.async_block_till_done()
+                assert conn.results == []
+                assert conn.errors == [(3, "unauthorized", "Unauthorized")]
+            conn = FakeWsConnection(user=SimpleNamespace(is_admin=False, is_active=True))
+            handler(hass, conn, schema({"id": 4, "type": cmd_type, **params}))
+            await hass.async_block_till_done()
+            assert len(conn.results) == 1 and conn.errors == []
+
+        for cmd_type, params in public_subscribe_payloads.items():
+            conn = FakeWsConnection(is_admin=False)
+            _, unsub = ws_subscribe(hass, cmd_type, conn=conn, msg_id=1, **params)
+            assert len(conn.events) == 1, cmd_type
+            serialized = json.dumps(conn.events[0][1], cls=ExtendedJSONEncoder)
+            for forbidden in ("usb-secret-policy", "R00BEEF", "sensor.secret_wall_policy", "Fatal"):
+                assert forbidden not in serialized, f"{cmd_type} leaked {forbidden}"
+            unsub()
+        assert SIGNAL_FRONTEND_UPDATE not in hass.data.get(DATA_DISPATCHER, {})
 
     async def test_device_config_and_schedule_ws_mutations_require_admin_and_fail_closed(
         self, hass: HomeAssistant
@@ -1698,6 +1990,125 @@ class TestAuthorizationAndServiceHardening:
                     return_response=True,
                 )
 
+    async def test_all_registered_services_match_dynamic_admin_public_policy(
+        self,
+        hass: HomeAssistant,
+        loaded_security_entry: tuple[MockConfigEntry, Any, dict[str, AsyncMock]],
+    ) -> None:
+        """Every registered Meltem service must be dynamically classified and auth-verified."""
+
+        entry, _coordinator, _mocks = loaded_security_entry
+        _admin_ctx, regular_ctx, unknown_ctx, _auto_ctx = await _create_auth_contexts(hass)
+        dev_reg = dr.async_get(hass)
+        dev_1 = dev_reg.async_get_device_by_identifier(room_identifier("unit_1"), entry.entry_id)
+        dev_2 = dev_reg.async_get_device_by_identifier(room_identifier("unit_2"), entry.entry_id)
+        assert dev_1 is not None and dev_2 is not None
+
+        registered = set(hass.services.async_services_for_domain(DOMAIN))
+        assert registered
+
+        public_service_calls: dict[str, tuple[dict[str, Any], dict[str, Any] | None]] = {
+            SERVICE_SET_AIRFLOW: (
+                {ATTR_SUPPLY_AIRFLOW: 40, ATTR_EXTRACT_AIRFLOW: 40},
+                {"device_id": dev_1.id},
+            ),
+            SERVICE_SET_CROSS_VENTILATION: (
+                {
+                    ATTR_SUPPLY_DEVICES: [dev_1.id],
+                    ATTR_EXTRACT_DEVICES: [dev_2.id],
+                    ATTR_AIRFLOW: 40,
+                },
+                None,
+            ),
+        }
+        conditional_admin_services: set[str] = {SERVICE_GET_SCHEDULE}
+        admin_only_service_calls: dict[str, tuple[dict[str, Any], bool]] = {
+            SERVICE_EXPORT_DASHBOARD_CONFIG: ({ATTR_FORMAT: "yaml"}, True),
+            SERVICE_RUN_SELF_TEST: ({ATTR_UNIT: "unit_1"}, True),
+            SERVICE_CANCEL_SELF_TEST: ({}, True),
+            SERVICE_ACKNOWLEDGE_FILTER_CHECK: ({ATTR_UNIT: "unit_1"}, False),
+            SERVICE_SYNC_DEVICE_SETTINGS: ({ATTR_UNIT: "unit_1"}, False),
+            SERVICE_COPY_DEVICE_SETTINGS: (
+                {ATTR_SOURCE_UNIT: "unit_1", ATTR_TARGET_UNITS: ["unit_2"]},
+                False,
+            ),
+            SERVICE_SET_SCHEDULE_POINT: (
+                {
+                    ATTR_UNIT: "unit_1",
+                    ATTR_DAYS: [0],
+                    ATTR_HOUR: 7,
+                    ATTR_MINUTE: 0,
+                    ATTR_MODE: "low",
+                },
+                False,
+            ),
+            SERVICE_DELETE_SCHEDULE_POINT: ({ATTR_UNIT: "unit_1", ATTR_SLOT: 0}, False),
+            SERVICE_CLEAR_SCHEDULE: ({ATTR_UNIT: "unit_1"}, False),
+            SERVICE_COPY_SCHEDULE: (
+                {ATTR_SOURCE_UNIT: "unit_1", ATTR_TARGET_UNITS: ["unit_2"]},
+                False,
+            ),
+            SERVICE_REBOOT_GATEWAY: ({}, False),
+            SERVICE_SYNC_GATEWAY_TIME_SETTINGS: ({}, False),
+        }
+
+        public_set = set(public_service_calls)
+        admin_set = set(admin_only_service_calls)
+        assert public_set.isdisjoint(admin_set)
+        assert public_set.isdisjoint(conditional_admin_services)
+        assert admin_set.isdisjoint(conditional_admin_services)
+        classified = public_set | conditional_admin_services | admin_set
+        assert classified == registered, (
+            "Unclassified or removed Meltem services: "
+            f"missing={sorted(registered - classified)}, "
+            f"extra={sorted(classified - registered)}"
+        )
+
+        # Every admin-only service must reject regular and unknown users with Unauthorized.
+        for service_name, (payload, return_response) in admin_only_service_calls.items():
+            for blocked_ctx in (regular_ctx, unknown_ctx):
+                with pytest.raises(Unauthorized):
+                    await hass.services.async_call(
+                        DOMAIN,
+                        service_name,
+                        payload,
+                        blocking=True,
+                        return_response=return_response,
+                        context=blocked_ctx,
+                    )
+
+        # get_schedule permits cached read (refresh=False) for non-admin, requires admin on refresh.
+        cached = await hass.services.async_call(
+            DOMAIN,
+            SERVICE_GET_SCHEDULE,
+            {ATTR_UNIT: "unit_1", ATTR_REFRESH: False},
+            blocking=True,
+            return_response=True,
+            context=regular_ctx,
+        )
+        assert isinstance(cached, dict) and cached["unit"] == "unit_1"
+        for blocked_ctx in (regular_ctx, unknown_ctx):
+            with pytest.raises(Unauthorized):
+                await hass.services.async_call(
+                    DOMAIN,
+                    SERVICE_GET_SCHEDULE,
+                    {ATTR_UNIT: "unit_1", ATTR_REFRESH: True},
+                    blocking=True,
+                    return_response=True,
+                    context=blocked_ctx,
+                )
+
+        # Public day-to-day ventilation services succeed for regular users.
+        for service_name, (payload, target) in public_service_calls.items():
+            await hass.services.async_call(
+                DOMAIN,
+                service_name,
+                payload,
+                target=target,
+                blocking=True,
+                context=regular_ctx,
+            )
+
 
 class TestPanelSecurityInvariants:
     async def test_static_paths_expose_only_bundle_entry_and_chunks(
@@ -2230,3 +2641,25 @@ class TestFrontendRenderingSecurityGuard:
 
         assert scanned > 20
         assert not violations, "Forbidden DOM/script sinks found:\n" + "\n".join(violations)
+
+    def test_frontend_source_has_no_unsanitized_payload_href_bindings(self) -> None:
+        raw_payload_href = re.compile(r"\bhref\s*=\s*\$\{\s*(?:payload|data)\.")
+        violations: list[str] = []
+
+        for dirpath, dirnames, filenames in _FRONTEND_SRC_DIR.walk(follow_symlinks=False):
+            dirnames[:] = sorted(
+                name
+                for name in dirnames
+                if (dirpath / name) != _FRONTEND_GENERATED_DIR and not (dirpath / name).is_symlink()
+            )
+            for filename in sorted(filenames):
+                path = dirpath / filename
+                if path.suffix not in _FRONTEND_SOURCE_EXTS or path.is_symlink():
+                    continue
+                text = path.read_text(encoding="utf-8")
+                rel = path.relative_to(REPO_ROOT).as_posix()
+                for match in raw_payload_href.finditer(text):
+                    line_no = text.count("\n", 0, match.start()) + 1
+                    violations.append(f"{rel}:{line_no}")
+
+        assert not violations, "Unsanitized payload href bindings found:\n" + "\n".join(violations)

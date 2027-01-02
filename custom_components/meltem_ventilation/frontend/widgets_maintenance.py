@@ -165,6 +165,11 @@ _SYSTEM_HEALTH_GATEWAY_ENTITY_KEYS: Final[tuple[str, ...]] = (
 
 _INTEGRATION_URL: Final = f"/config/integrations/integration/{DOMAIN}"
 _REPAIRS_URL: Final = "/config/repairs"
+_ADMIN_ONLY_WRITE_PREFIXES: Final[tuple[str, ...]] = (
+    DEVICE_SETTING_WRITE_PREFIX,
+    CONTROL_SETTING_WRITE_PREFIX,
+    EXTERNAL_INPUT_WRITE_PREFIX,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -541,12 +546,15 @@ def _build_unit_recent_writes(
     lang: str,
     secret: SecretTarget,
     include_errors: bool,
+    include_admin_writes: bool = True,
 ) -> list[SystemHealthWriteItemPayload]:
     room_writes = coordinator.write_confirmations.for_room(room_key)
     if not room_writes:
         return []
     recent_writes: list[SystemHealthWriteItemPayload] = []
     for write_key, confirmation in room_writes.items():
+        if not include_admin_writes and write_key.startswith(_ADMIN_ONLY_WRITE_PREFIXES):
+            continue
         status = write_status_wire(
             confirmation_status(confirmation, now=now, now_monotonic=now_monotonic)
         )
@@ -688,19 +696,25 @@ def _build_system_health_gateway(
     is_admin: bool,
 ) -> SystemHealthGatewayPayload:
     telemetry = _gateway_optional_telemetry(coordinator, gw_entities)
-    identity = gateway_identity_fields(coordinator)
-    raw_clock = getattr(coordinator, "gateway_clock_status", None)
-    cached_clock = raw_clock if isinstance(raw_clock, GatewayClockStatus) else None
-    raw_clock_sampled = getattr(coordinator, "gateway_clock_read_at_utc", None)
-    cached_clock_sampled = raw_clock_sampled if isinstance(raw_clock_sampled, datetime) else None
-    clock_state, *_ = build_gateway_clock_summary(
-        hass,
-        cached_clock,
-        now_utc=now_utc,
-        sampled_at_utc=cached_clock_sampled,
-    )
-    free_slaves = gateway_free_slaves(coordinator)
-    last_job_err = _resolved_gateway_job_error(coordinator)
+    identity = gateway_identity_fields(coordinator) if is_admin else None
+    if is_admin:
+        raw_clock = getattr(coordinator, "gateway_clock_status", None)
+        cached_clock = raw_clock if isinstance(raw_clock, GatewayClockStatus) else None
+        raw_clock_sampled = getattr(coordinator, "gateway_clock_read_at_utc", None)
+        cached_clock_sampled = (
+            raw_clock_sampled if isinstance(raw_clock_sampled, datetime) else None
+        )
+        clock_state, *_ = build_gateway_clock_summary(
+            hass,
+            cached_clock,
+            now_utc=now_utc,
+            sampled_at_utc=cached_clock_sampled,
+        )
+        free_slaves = gateway_free_slaves(coordinator)
+    else:
+        clock_state = "unknown"
+        free_slaves = []
+    last_job_err = _resolved_gateway_job_error(coordinator) if is_admin else None
     return {
         "connected": gw_connected,
         "initializing": coordinator.startup_in_progress,
@@ -718,18 +732,22 @@ def _build_system_health_gateway(
             if is_admin and last_job_err is not None
             else None
         ),
-        "last_job_error_kind": classify_transport_error(
-            last_job_err,
-            connection_type=connection_type,
-            is_unit_scope=gw_connected is True and bool(coordinator.rooms),
-            gateway_disconnected=gw_connected is False,
+        "last_job_error_kind": (
+            classify_transport_error(
+                last_job_err,
+                connection_type=connection_type,
+                is_unit_scope=gw_connected is True and bool(coordinator.rooms),
+                gateway_disconnected=gw_connected is False,
+            )
+            if is_admin
+            else None
         ),
         "uptime_days": telemetry.uptime_days,
         "rf_load_current_hour": telemetry.rf_load_current_hour,
         "rf_messages_current_hour": telemetry.rf_messages_current_hour,
-        "model_id": identity.model_id,
-        "sw_version": identity.sw_version,
-        "sw_build_date": identity.sw_build_date,
+        "model_id": identity.model_id if identity is not None else None,
+        "sw_version": identity.sw_version if identity is not None else None,
+        "sw_build_date": identity.sw_build_date if identity is not None else None,
         "clock_status": clock_state,
         "free_slot_count": len(free_slaves),
         "free_slaves": free_slaves,
@@ -827,7 +845,8 @@ def _build_system_health_unit(
         "key": room.key,
         "name": coordinator.unit_display_name(room),
         "profile_label": profile_label(room.profile),
-        "slave": room.slave,
+        # Redact Modbus slave addresses from non-admin payloads (-1 hides the UI badge cleanly).
+        "slave": room.slave if is_admin else -1,
         "device_url": device_url(device_id, is_admin=is_admin),
         "navigation_path": room_view_path(room.key, rooms=coordinator.rooms, slave=room.slave),
         "available": available,
@@ -842,11 +861,15 @@ def _build_system_health_unit(
             secret,
             include_errors=is_admin,
         ),
-        "last_room_error_kind": classify_transport_error(
-            room_err_msg,
-            connection_type=connection_type,
-            is_unit_scope=True,
-            gateway_disconnected=gateway_disconnected,
+        "last_room_error_kind": (
+            classify_transport_error(
+                room_err_msg,
+                connection_type=connection_type,
+                is_unit_scope=True,
+                gateway_disconnected=gateway_disconnected,
+            )
+            if is_admin
+            else None
         ),
         "rf_signal_strength": optional_room_value(
             coordinator,
@@ -905,6 +928,7 @@ def _build_system_health_unit(
             lang=lang,
             secret=secret,
             include_errors=is_admin,
+            include_admin_writes=is_admin,
         ),
         "entities": {
             key: room_entities[key]

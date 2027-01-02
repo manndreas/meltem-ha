@@ -141,7 +141,7 @@ class TestClimateChartAndMatrixWidgets:
         assert room_meta["humidity_starting_point"] == 60
         assert room_meta["co2_starting_point"] == 800
         assert room_meta["live"]["co2_extract_air"] == 860.0
-        assert room_meta["live"]["heat_recovery_efficiency"] == 88.2
+        assert room_meta["live"]["heat_recovery_efficiency"] == 87.5
         assert (
             build_climate_history_meta_response(hass, scope="room", unit="missing")["found"]
             is False

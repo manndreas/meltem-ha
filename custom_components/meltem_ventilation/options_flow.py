@@ -15,6 +15,7 @@ from homeassistant.config_entries import (
     ConfigSubentry,
 )
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.selector import (
     BooleanSelector,
     EntitySelector,
@@ -73,6 +74,7 @@ from .flow_helpers import (
 )
 from .frontend.panel import async_sync_sidebar_dashboard
 from .gateway_connection import gateway_connection_from_data
+from .integration_settings import apply_integration_settings_patch
 from .modbus_helpers import MeltemModbusError
 from .models import RoomConfig, UnitProbeResult
 from .units import (
@@ -104,7 +106,6 @@ from .ventilation_concept import (
     MIN_ROOM_VOLUME_M3,
     DinInsulationLevel,
     VentilationConceptConfig,
-    validate_ventilation_concept_config,
 )
 
 __all__ = [
@@ -265,6 +266,19 @@ class MeltemVentilationOptionsFlow(config_entries.OptionsFlow):
     def _existing_rooms(self) -> dict[int, dict[str, Any]]:
         return unit_rooms(self.config_entry)
 
+    def _configured_rooms(self) -> list[RoomConfig]:
+        """Return configured rooms derived from subentries for shared option validation."""
+
+        return [
+            RoomConfig(
+                key=str(room[CONF_UNIT_KEY]),
+                name=str(room.get("name") or f"Unit {slave}"),
+                profile=str(room.get(CONF_PROFILE) or ""),
+                slave=slave,
+            )
+            for slave, room in sorted(self._existing_rooms.items())
+        ]
+
     @property
     def _coordinator(self) -> MeltemDataUpdateCoordinator | None:
         """Return the running coordinator, or ``None`` if setup never completed."""
@@ -292,13 +306,18 @@ class MeltemVentilationOptionsFlow(config_entries.OptionsFlow):
 
         cfg = FilterCheckConfig.from_options(self.config_entry.options)
         if user_input is not None:
-            options = self._options_payload()
-            options[CONF_FILTER_CHECK_MODE] = str(user_input[CONF_FILTER_CHECK_MODE])
-            options[CONF_FILTER_CHECK_DAYS] = int(user_input[CONF_FILTER_CHECK_DAYS])
-            options[CONF_FILTER_HEATING_SEASON_HINT] = bool(
-                user_input[CONF_FILTER_HEATING_SEASON_HINT]
+            result = apply_integration_settings_patch(
+                self.config_entry.options,
+                {
+                    CONF_FILTER_CHECK_MODE: str(user_input[CONF_FILTER_CHECK_MODE]),
+                    CONF_FILTER_CHECK_DAYS: int(user_input[CONF_FILTER_CHECK_DAYS]),
+                    CONF_FILTER_HEATING_SEASON_HINT: bool(
+                        user_input[CONF_FILTER_HEATING_SEASON_HINT]
+                    ),
+                },
+                rooms=self._configured_rooms(),
             )
-            return self.async_create_entry(title="", data=options)
+            return self.async_create_entry(title="", data=result.options)
 
         return self.async_show_form(
             step_id="maintenance_settings",
@@ -361,30 +380,20 @@ class MeltemVentilationOptionsFlow(config_entries.OptionsFlow):
                 raw_level = planner_input.get(key)
                 suggested_planner[key] = float(raw_level) if raw_level is not None else None
 
-            candidate_config = VentilationConceptConfig(
-                living_area_m2=suggested_living_area,
-                insulation_level=selected_insulation,
-                planner_moisture_protection_m3h=suggested_planner[CONF_PLANNER_MOISTURE_PROTECTION],
-                planner_reduced_m3h=suggested_planner[CONF_PLANNER_REDUCED],
-                planner_nominal_m3h=suggested_planner[CONF_PLANNER_NOMINAL],
-                planner_intensive_m3h=suggested_planner[CONF_PLANNER_INTENSIVE],
-            )
-            validation_error = validate_ventilation_concept_config(candidate_config)
-            if validation_error is not None:
-                errors["base"] = validation_error
+            try:
+                result = apply_integration_settings_patch(
+                    self.config_entry.options,
+                    {
+                        CONF_LIVING_AREA_M2: suggested_living_area,
+                        CONF_DIN_INSULATION_LEVEL: selected_insulation,
+                        **suggested_planner,
+                    },
+                    rooms=self._configured_rooms(),
+                )
+            except ServiceValidationError as err:
+                errors["base"] = err.translation_key or "invalid_integration_settings"
             else:
-                options = self._options_payload()
-                if suggested_living_area is not None:
-                    options[CONF_LIVING_AREA_M2] = suggested_living_area
-                else:
-                    options.pop(CONF_LIVING_AREA_M2, None)
-                options[CONF_DIN_INSULATION_LEVEL] = selected_insulation
-                for key in _PLANNER_OPTION_KEYS:
-                    if (level := suggested_planner[key]) is not None:
-                        options[key] = level
-                    else:
-                        options.pop(key, None)
-                return self.async_create_entry(title="", data=options)
+                return self.async_create_entry(title="", data=result.options)
 
         planner_schema = vol.Schema(
             {
@@ -445,34 +454,37 @@ class MeltemVentilationOptionsFlow(config_entries.OptionsFlow):
         )
         rooms_sorted = [(cfg.slave, existing_by_slave[cfg.slave]) for cfg in ordered_configs]
         if user_input is not None:
-            options = self._options_payload()
             raw_outdoor = user_input.get(CONF_OUTDOOR_TEMPERATURE_ENTITY)
-            if isinstance(raw_outdoor, str) and raw_outdoor.strip():
-                options[CONF_OUTDOOR_TEMPERATURE_ENTITY] = raw_outdoor.strip()
-            else:
-                options.pop(CONF_OUTDOOR_TEMPERATURE_ENTITY, None)
-            room_volumes: dict[str, float] = {}
-            surface_entities: dict[str, str] = {}
+            outdoor_entity = (
+                raw_outdoor.strip()
+                if isinstance(raw_outdoor, str) and raw_outdoor.strip()
+                else None
+            )
+            room_volumes: dict[str, float | None] = {}
+            surface_entities: dict[str, str | None] = {}
             for slave, room in rooms_sorted:
                 room_key = str(room[CONF_UNIT_KEY])
                 raw_section = user_input.get(f"room_slave_{slave}")
                 section_input = raw_section if isinstance(raw_section, dict) else {}
                 raw_volume = section_input.get("room_volume")
-                if raw_volume is not None:
-                    room_volumes[room_key] = float(raw_volume)
+                room_volumes[room_key] = float(raw_volume) if raw_volume is not None else None
                 if room.get(CONF_PROFILE) in HUMIDITY_PROFILES:
                     raw_entity = section_input.get("surface_temperature_entity")
-                    if isinstance(raw_entity, str) and raw_entity.strip():
-                        surface_entities[room_key] = raw_entity.strip()
-            if room_volumes:
-                options[CONF_ROOM_VOLUMES] = room_volumes
-            else:
-                options.pop(CONF_ROOM_VOLUMES, None)
-            if surface_entities:
-                options[CONF_SURFACE_TEMPERATURE_ENTITIES] = surface_entities
-            else:
-                options.pop(CONF_SURFACE_TEMPERATURE_ENTITIES, None)
-            return self.async_create_entry(title="", data=options)
+                    surface_entities[room_key] = (
+                        raw_entity.strip()
+                        if isinstance(raw_entity, str) and raw_entity.strip()
+                        else None
+                    )
+            result = apply_integration_settings_patch(
+                self.config_entry.options,
+                {
+                    CONF_OUTDOOR_TEMPERATURE_ENTITY: outdoor_entity,
+                    CONF_ROOM_VOLUMES: room_volumes,
+                    CONF_SURFACE_TEMPERATURE_ENTITIES: surface_entities,
+                },
+                rooms=ordered_configs,
+            )
+            return self.async_create_entry(title="", data=result.options)
 
         concept = VentilationConceptConfig.from_options(self.config_entry.options)
         display_names = _room_physics_display_names(
@@ -519,18 +531,22 @@ class MeltemVentilationOptionsFlow(config_entries.OptionsFlow):
         """Configure the built-in Meltem Lovelace sidebar dashboard."""
 
         if user_input is not None:
-            show_sidebar = bool(user_input[CONF_SHOW_SIDEBAR_DASHBOARD])
-            sort_mode = parse_room_sort_mode(
-                user_input.get(CONF_ROOM_SORT_MODE, self._room_sort_mode)
-            )
-            options = self._options_payload(
-                show_sidebar_dashboard=show_sidebar,
-                room_sort_mode=sort_mode,
+            result = apply_integration_settings_patch(
+                self.config_entry.options,
+                {
+                    CONF_SHOW_SIDEBAR_DASHBOARD: bool(user_input[CONF_SHOW_SIDEBAR_DASHBOARD]),
+                    CONF_ROOM_SORT_MODE: parse_room_sort_mode(
+                        user_input.get(CONF_ROOM_SORT_MODE, self._room_sort_mode)
+                    ),
+                },
+                rooms=self._configured_rooms(),
             )
             if self._coordinator is None:
-                self.hass.config_entries.async_update_entry(self.config_entry, options=options)
+                self.hass.config_entries.async_update_entry(
+                    self.config_entry, options=result.options
+                )
                 await async_sync_sidebar_dashboard(self.hass)
-            return self.async_create_entry(title="", data=options)
+            return self.async_create_entry(title="", data=result.options)
 
         return self.async_show_form(
             step_id="dashboard_settings",
@@ -555,15 +571,21 @@ class MeltemVentilationOptionsFlow(config_entries.OptionsFlow):
 
         if user_input is not None:
             request_rate = float(user_input[CONF_MAX_REQUESTS_PER_SECOND])
-            options = self._options_payload(request_rate)
+            result = apply_integration_settings_patch(
+                self.config_entry.options,
+                {CONF_MAX_REQUESTS_PER_SECOND: request_rate},
+                rooms=self._configured_rooms(),
+            )
             if (coordinator := self._coordinator) is not None:
                 coordinator.update_request_rate(request_rate)
             else:
                 # An entry that never finished setup has no scheduler to retune;
                 # its setup reads the rate, so store it before scheduling a reload.
-                self.hass.config_entries.async_update_entry(self.config_entry, options=options)
+                self.hass.config_entries.async_update_entry(
+                    self.config_entry, options=result.options
+                )
                 self.hass.config_entries.async_schedule_reload(self.config_entry.entry_id)
-            return self.async_create_entry(title="", data=options)
+            return self.async_create_entry(title="", data=result.options)
 
         return self.async_show_form(
             step_id="edit_request_rate",

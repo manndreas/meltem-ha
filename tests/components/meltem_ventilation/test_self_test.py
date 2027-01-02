@@ -78,6 +78,7 @@ class FakeCoordinator:
         self.preset_writes: list[tuple[str, str]] = []
         self.mode_writes: list[tuple[str, str]] = []
         self.time_program_writes: list[tuple[str, bool]] = []
+        self.time_program_verify_flags: list[bool] = []
         self.write_time_program_hook: Callable[[str, bool], Coroutine[Any, Any, None]] | None = None
         self.refresh_calls: list[str] = []
 
@@ -133,8 +134,11 @@ class FakeCoordinator:
         if self.write_mode_hook is not None:
             await self.write_mode_hook(room_key, operation_mode)
 
-    async def async_set_time_program(self, room_key: str, enabled: bool) -> None:
+    async def async_set_time_program(
+        self, room_key: str, enabled: bool, *, verify_non_empty: bool = True
+    ) -> None:
         self.time_program_writes.append((room_key, enabled))
+        self.time_program_verify_flags.append(verify_non_empty)
         if self.write_time_program_hook is not None:
             await self.write_time_program_hook(room_key, enabled)
 
@@ -1481,3 +1485,248 @@ async def test_midpoint_write_retry_failure_aborts_and_restores() -> None:
     assert report.steps[-1].detail == "write_failed"
     assert report.restored is True
     assert coord.preset_writes == [(room.key, "low")]
+
+
+async def test_foreground_async_run_tracks_task_so_shutdown_waits_for_restore() -> None:
+    """Shutdown waits for an active foreground async_run() call to finish restoring."""
+    room = _room()
+    coord = FakeCoordinator([room])
+    coord.refresh_queues[room.key] = [_healthy_state(preset_mode="high")]
+    sleep_entered = asyncio.Event()
+    never = asyncio.Event()
+
+    async def _blocked_sleep(_seconds: float) -> None:
+        sleep_entered.set()
+        await never.wait()
+
+    runner = SelfTestRunner(
+        coord,
+        sleep=_blocked_sleep,
+        monotonic=FakeClock().monotonic,
+        utcnow=FakeClock().utcnow,
+    )
+    fg_task = asyncio.create_task(runner.async_run())
+    await asyncio.wait_for(sleep_entered.wait(), 5)
+
+    # Shutdown waits until the foreground task finishes its restore before returning.
+    await runner.async_shutdown()
+    assert coord.preset_writes == [(room.key, "high")]
+    snapshot = await asyncio.wait_for(fg_task, 5)
+    assert snapshot.status == "cancelled"
+    assert snapshot.units[0].restored is True
+    assert runner._task is None
+
+
+async def test_mid_restore_cancellation_is_shielded_and_bounded() -> None:
+    """Cancelling the self-test task while restore is in flight completes the restore write."""
+    room = _room()
+    coord = FakeCoordinator([room])
+    coord.refresh_queues[room.key] = [
+        _healthy_state(preset_mode="medium"),
+        _healthy_state(supply=20, extract=20),
+        _healthy_state(supply=50, extract=50),
+        _healthy_state(supply=80, extract=80),
+    ]
+    restore_started = asyncio.Event()
+    release_restore = asyncio.Event()
+    restore_finished = False
+
+    async def _slow_restore(_room_key: str, _preset: str) -> None:
+        nonlocal restore_finished
+        restore_started.set()
+        await release_restore.wait()
+        restore_finished = True
+
+    coord.write_preset_hook = _slow_restore
+    runner = _make_runner(coord, FakeClock(), restore_timeout_seconds=5.0)
+    task = asyncio.create_task(runner.async_run())
+    await asyncio.wait_for(restore_started.wait(), 5)
+
+    # Cancel twice while restore is actively awaiting the Modbus write.
+    task.cancel()
+    await asyncio.sleep(0)
+    task.cancel()
+    assert restore_finished is False
+
+    release_restore.set()
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(task, 5)
+    assert restore_finished is True
+    assert coord.preset_writes == [(room.key, "medium")]
+    assert not runner.is_running
+    assert runner.snapshot().status == "cancelled"
+
+
+async def test_stale_or_failed_refresh_never_returns_cached_values_in_real_coordinator(
+    hass: HomeAssistant, entry: MockConfigEntry, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Swallowed read failures or read quarantine abort/skip instead of trusting stale cache."""
+    from .common import FakeCoordinatorClient
+
+    room = _room("unit_1", "Living", slave=2, profile="ii_plain")
+    client = FakeCoordinatorClient(allow_writes=True)
+    client.next_read_state = _healthy_state(supply=40, extract=40, preset_mode="medium")
+    coordinator = MeltemDataUpdateCoordinator(
+        hass,
+        config_entry=entry,
+        client=client,
+        rooms=[room],
+        max_requests_per_second=10.0,
+    )
+    monkeypatch.setattr(
+        "custom_components.meltem_ventilation.write_controller.WRITE_SETTLE_SECONDS", 0.0
+    )
+    coordinator.self_test._initial_settle_seconds = 0.0
+    coordinator.self_test._poll_interval_seconds = 0.0
+    try:
+        # Seed healthy live data first so room_available() stays True on a single failure.
+        seeded = await coordinator.async_refresh_room_for_self_test(room.key)
+        assert seeded is not None
+        assert coordinator.room_available(room.key)
+
+        # 1) Preflight with a failed refresh skips as unit_unavailable without writing.
+        client.fail_rooms.add(room.key)
+        snap_preflight_fail = await coordinator.self_test.async_run([room.key])
+        assert snap_preflight_fail.units[0].verdict == "skipped"
+        assert snap_preflight_fail.units[0].skip_reason == "unit_unavailable"
+        assert client.write_level_calls == []
+
+        # 2) Mid-step read failure aborts with read_failed (not passing on stale 20/20 cache!).
+        client.fail_rooms.clear()
+        client.next_read_state = _healthy_state(supply=20, extract=20, preset_mode="low")
+        await coordinator.async_refresh_room_for_self_test(room.key)
+
+        orig_read_room = client.read_room
+        read_count = 0
+
+        async def _fail_on_step_read(*args: Any, **kwargs: Any) -> Any:
+            nonlocal read_count
+            read_count += 1
+            if read_count >= 2:
+                raise MeltemModbusError("transient timeout")
+            return await orig_read_room(*args, **kwargs)
+
+        monkeypatch.setattr(client, "read_room", _fail_on_step_read)
+        snap_step_fail = await coordinator.self_test.async_run([room.key])
+        assert snap_step_fail.units[0].verdict == "aborted"
+        assert snap_step_fail.units[0].abort_reason == "read_failed"
+        assert snap_step_fail.units[0].restored is True
+
+        # 3) Quarantined read returning untouched previous state is rejected as read_failed.
+        monkeypatch.setattr(client, "read_room", orig_read_room)
+        await coordinator.async_refresh_room_for_self_test(room.key)
+        quarantined = False
+
+        def _read_quarantined(_slave: int) -> bool:
+            return quarantined
+
+        monkeypatch.setattr(client, "read_quarantined", _read_quarantined)
+        orig_set_airflow = coordinator.async_set_airflow
+
+        async def _quarantine_after_write(rk: str, sup: int, ext: int) -> None:
+            nonlocal quarantined
+            await orig_set_airflow(rk, sup, ext)
+            quarantined = True
+
+        monkeypatch.setattr(coordinator, "async_set_airflow", _quarantine_after_write)
+        snap_quarantined = await coordinator.self_test.async_run([room.key])
+        assert snap_quarantined.units[0].verdict == "aborted"
+        assert snap_quarantined.units[0].abort_reason == "read_failed"
+
+        # 4) Untouched cached RoomState (identity unchanged) is also rejected as stale.
+        quarantined = False
+        monkeypatch.setattr(coordinator, "async_set_airflow", orig_set_airflow)
+        cached = await coordinator.async_refresh_room_for_self_test(room.key)
+        assert cached is not None
+        monkeypatch.setattr(
+            coordinator,
+            "async_refresh_room_for_self_test",
+            lambda _rk: asyncio.sleep(0, result=cached),
+        )
+        snap_same_obj = await coordinator.self_test.async_run([room.key])
+        assert snap_same_obj.units[0].verdict == "skipped"
+        assert snap_same_obj.units[0].skip_reason == "unit_unavailable"
+    finally:
+        await coordinator.async_shutdown()
+
+
+async def test_restore_edge_safety_guards_and_exclusive_blocks() -> None:
+    """Verify stale preset gating, jitter balancing, frost-safe restore, and exclusivity."""
+    from custom_components.meltem_ventilation.coordinator import gateway_management
+
+    room = _room()
+
+    # 1) External override skips in preflight with zero writes.
+    coord_ext = FakeCoordinator([room])
+    coord_ext.refresh_queues[room.key] = [
+        replace(_healthy_state(supply=40, extract=40), external_override_active=True)
+    ]
+    snap_ext = await _make_runner(coord_ext, FakeClock()).async_run()
+    assert snap_ext.units[0].verdict == "skipped"
+    assert snap_ext.units[0].skip_reason == "intensive_active"
+    assert coord_ext.airflow_writes == []
+
+    # 2) Stale flow_control ignores preset_mode and 1 m³/h jitter restores balanced airflow.
+    coord_stale = FakeCoordinator([room])
+    coord_stale.fresh_groups[(room.key, "flow_control")] = False
+    coord_stale.effective_levels_by_room[room.key] = (30, 31)
+    coord_stale.refresh_queues[room.key] = [
+        _healthy_state(preset_mode="high", supply=30, extract=31),
+        _healthy_state(supply=20, extract=20),
+        _healthy_state(supply=50, extract=50),
+        _healthy_state(supply=80, extract=80),
+    ]
+    snap_stale = await _make_runner(coord_stale, FakeClock()).async_run()
+    assert snap_stale.units[0].verdict == "pass"
+    assert coord_stale.preset_writes == []
+    assert coord_stale.airflow_writes[-1] == (room.key, 30, 30)
+
+    # 3) Mid-test frost abort converts unbalanced split pre-test state to balanced restore.
+    coord_frost = FakeCoordinator([room])
+    coord_frost.effective_levels_by_room[room.key] = (60, 0)
+    coord_frost.refresh_queues[room.key] = [
+        _healthy_state(operation_mode=OPERATION_MODE_UNBALANCED, supply=60, extract=0),
+        _healthy_state(supply=20, extract=20, frost=True),
+    ]
+    snap_frost = await _make_runner(coord_frost, FakeClock()).async_run()
+    assert snap_frost.units[0].verdict == "aborted"
+    assert snap_frost.units[0].abort_reason == "frost_protection_active"
+    assert coord_frost.airflow_writes[-1] == (room.key, 30, 30)
+
+    # 4) Time-program restore skips redundant slot-0 probe (verify_non_empty=False).
+    coord_tp = FakeCoordinator([room])
+    coord_tp.refresh_queues[room.key] = [
+        replace(
+            _healthy_state(supply=30, extract=30),
+            time_program_active=True,
+            mode_status_raw=(3, 60, 0, 0, 0, 0, 1),
+        ),
+        _healthy_state(supply=20, extract=20),
+        _healthy_state(supply=50, extract=50),
+        _healthy_state(supply=80, extract=80),
+    ]
+    snap_tp = await _make_runner(coord_tp, FakeClock()).async_run()
+    assert snap_tp.units[0].verdict == "pass"
+    assert coord_tp.time_program_writes == [(room.key, True)]
+    assert coord_tp.time_program_verify_flags == [False]
+
+    # 5) awaiting_completion pairing and active soft-reboot both block self-test start.
+    coord_busy = FakeCoordinator([room])
+    setattr(
+        coord_busy,
+        "pairing",
+        MagicMock(is_running=False, snapshot=MagicMock(status="awaiting_completion")),
+    )
+    runner_busy = _make_runner(coord_busy, FakeClock())
+    with pytest.raises(HomeAssistantError) as pair_err:
+        await runner_busy.async_run()
+    assert pair_err.value.translation_key == "pairing_already_running"
+
+    setattr(coord_busy, "pairing", MagicMock(is_running=False, snapshot=MagicMock(status="idle")))
+    setattr(coord_busy, "maintenance_state", gateway_management.GatewayMaintenanceState.SOFT_REBOOT)
+    try:
+        with pytest.raises(HomeAssistantError) as reboot_err:
+            await runner_busy.async_run()
+        assert reboot_err.value.translation_key == "gateway_communication_failed"
+    finally:
+        setattr(coord_busy, "maintenance_state", gateway_management.GatewayMaintenanceState.IDLE)

@@ -147,9 +147,18 @@ describe("MeltemSystemHealthCard updates, lifecycle & accessibility", () => {
     await vi.waitFor(() => {
       expect(query(card, ".mv-icon-badge.is-error")).not.toBeNull();
     });
-    // Gateway outage keeps KPI tiles calm/muted instead of red cascade.
+    // Gateway outage keeps KPI tiles calm/muted and avoids auto-expanding every offline room drawer.
     expect(mustQuery(card, ".sh-kpi-grid .mv-kpi-tile").classList.contains("is-error")).toBe(false);
-    // Newly offline unit auto-expands when the user had not manually toggled it.
+    expect(mustQuery(card, ".sh-unit-summary").getAttribute("aria-expanded")).toBe("false");
+
+    // When the gateway reconnects, an individually offline unit DOES auto-expand for triage.
+    push(
+      makePayload({
+        gateway: makeSystemHealthGateway({ connected: true, available_unit_count: 0 }),
+        units: [makeUnit({ connectivity: false, available: false })],
+      }),
+    );
+    await card.updateComplete;
     expect(mustQuery(card, ".sh-unit-summary").getAttribute("aria-expanded")).toBe("true");
 
     card.remove();

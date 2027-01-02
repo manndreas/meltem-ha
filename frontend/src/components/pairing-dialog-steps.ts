@@ -3,8 +3,9 @@
  */
 
 import { html, nothing, type TemplateResult } from "lit";
+import { live } from "lit/directives/live.js";
 
-import { chipToneClass, renderAlertRow } from "../cards/chrome.ts";
+import { chipToneClass, renderAlertRow, renderLiveRegion } from "../cards/chrome.ts";
 import {
   isPairingActive,
   type ParsedPairingCodeResult,
@@ -158,195 +159,199 @@ export function renderPairingStep1(opts: PairingStep1Options): TemplateResult {
 
   return html`
     <form class="mv-pd-body" @submit=${opts.onSubmit}>
-      ${
-        retryPowerCycleS
-          ? renderAlertRow({
-              severity: "warning",
-              icon: "mdi:power-cycle",
-              title: text.t("pairing_power_retry_s_title"),
-              detail: text.t("pairing_power_retry_s_body"),
-            })
-          : nothing
-      }
-      <div class="mv-pd-field">
-        <span class="mv-pd-label" id="mv-pd-mode-label">${text.t("pairing_mode_label")}</span>
-        <div
-          class="mv-segmented mv-pd-mode-group"
-          role="group"
-          aria-labelledby="mv-pd-mode-label"
-        >
-          <button
-            type="button"
-            class="mv-seg-btn ${mode === "p2p" ? "is-active" : ""}"
-            aria-pressed=${mode === "p2p" ? "true" : "false"}
-            @click=${() => opts.onSelectMode("p2p")}
+      <div class="mv-dialog-body mv-pd-scroll">
+        ${
+          retryPowerCycleS
+            ? renderAlertRow({
+                severity: "warning",
+                icon: "mdi:power-cycle",
+                title: text.t("pairing_power_retry_s_title"),
+                detail: text.t("pairing_power_retry_s_body"),
+              })
+            : nothing
+        }
+        <div class="mv-pd-field">
+          <span class="mv-pd-label" id="mv-pd-mode-label">${text.t("pairing_mode_label")}</span>
+          <div
+            class="mv-segmented mv-pd-mode-group"
+            role="group"
+            aria-labelledby="mv-pd-mode-label"
           >
-            <ha-icon icon="mdi:qrcode-scan" aria-hidden="true"></ha-icon>
-            <span>${text.t("pairing_mode_p2p")}</span>
-          </button>
-          <button
-            type="button"
-            class="mv-seg-btn ${mode === "broadcast" ? "is-active" : ""}"
-            aria-pressed=${mode === "broadcast" ? "true" : "false"}
-            @click=${() => opts.onSelectMode("broadcast")}
-          >
-            <ha-icon icon="mdi:broadcast" aria-hidden="true"></ha-icon>
-            <span>${text.t("pairing_mode_broadcast")}</span>
-          </button>
+            <button
+              type="button"
+              class="mv-seg-btn ${mode === "p2p" ? "is-active" : ""}"
+              aria-pressed=${mode === "p2p" ? "true" : "false"}
+              @click=${() => opts.onSelectMode("p2p")}
+            >
+              <ha-icon icon="mdi:qrcode-scan" aria-hidden="true"></ha-icon>
+              <span>${text.t("pairing_mode_p2p")}</span>
+            </button>
+            <button
+              type="button"
+              class="mv-seg-btn ${mode === "broadcast" ? "is-active" : ""}"
+              aria-pressed=${mode === "broadcast" ? "true" : "false"}
+              @click=${() => opts.onSelectMode("broadcast")}
+            >
+              <ha-icon icon="mdi:broadcast" aria-hidden="true"></ha-icon>
+              <span>${text.t("pairing_mode_broadcast")}</span>
+            </button>
+          </div>
+          <p class="mv-pd-hint">
+            ${text.t(mode === "p2p" ? "pairing_mode_p2p_hint" : "pairing_mode_broadcast_hint")}
+          </p>
         </div>
-        <p class="mv-pd-hint">
-          ${text.t(mode === "p2p" ? "pairing_mode_p2p_hint" : "pairing_mode_broadcast_hint")}
-        </p>
+
+        ${
+          mode === "p2p"
+            ? html`
+                <div class="mv-pd-field">
+                  <label class="mv-pd-label" for="mv-pd-code">
+                    ${text.t("pairing_code_label")}
+                  </label>
+                  <input
+                    id="mv-pd-code"
+                    class="mv-pd-input is-code"
+                    type="text"
+                    dir="ltr"
+                    autocomplete="off"
+                    autocorrect="off"
+                    autocapitalize="off"
+                    spellcheck="false"
+                    enterkeyhint="next"
+                    placeholder=${text.t("pairing_code_placeholder")}
+                    .value=${live(codeInput)}
+                    aria-invalid=${hasError ? "true" : "false"}
+                    aria-describedby=${parsed ? "mv-pd-code-feedback" : nothing}
+                    @input=${(ev: Event) => {
+                      opts.onCodeInput((ev.currentTarget as HTMLInputElement).value);
+                    }}
+                    @blur=${opts.onCodeBlur}
+                  />
+                  ${renderLiveRegion({
+                    content: parsed
+                      ? html`
+                          <div id="mv-pd-code-feedback" class="mv-pd-chip-row">
+                            ${
+                              parsed.ok
+                                ? html`
+                                    <span class="mv-chip is-compact is-ok">
+                                      <ha-icon icon="mdi:check-circle-outline" aria-hidden="true"></ha-icon>
+                                      <span>
+                                        ${
+                                          seriesLabel
+                                            ? text.t("pairing_code_valid_series", {
+                                                series: seriesLabel,
+                                                code: parsed.appSetupCode,
+                                              })
+                                            : text.t("pairing_code_valid_generic", {
+                                                code: parsed.appSetupCode,
+                                              })
+                                        }
+                                      </span>
+                                    </span>
+                                  `
+                                : html`
+                                    <span class="mv-chip is-compact is-error">
+                                      <ha-icon icon="mdi:alert-circle-outline" aria-hidden="true"></ha-icon>
+                                      <span>${text.t(pairingCodeErrorLabelKey(parsed.errorCode))}</span>
+                                    </span>
+                                  `
+                            }
+                          </div>
+                        `
+                      : nothing,
+                    role: "status",
+                    politeness: "polite",
+                  })}
+                </div>
+              `
+            : nothing
+        }
+
+        <button
+          type="button"
+          class="mv-btn-secondary mv-pd-advanced-btn"
+          aria-expanded=${advancedOpen ? "true" : "false"}
+          aria-controls="mv-pd-advanced-panel"
+          @click=${opts.onToggleAdvanced}
+        >
+          <ha-icon icon="mdi:tune" aria-hidden="true"></ha-icon>
+          <span>${text.t("pairing_advanced_toggle")}</span>
+          <ha-icon
+            class="mv-pd-chevron ${advancedOpen ? "is-open" : ""}"
+            icon="mdi:chevron-down"
+            aria-hidden="true"
+          ></ha-icon>
+        </button>
+
+        ${
+          advancedOpen
+            ? html`
+                <div id="mv-pd-advanced-panel" class="mv-pd-advanced-panel">
+                  <div class="mv-pd-field">
+                    <label class="mv-pd-label" for="mv-pd-series">
+                      ${text.t("pairing_series_label")}
+                    </label>
+                    <select
+                      id="mv-pd-series"
+                      class="mv-select mv-pd-select"
+                      .value=${series}
+                      @change=${(ev: Event) => {
+                        opts.onSeriesChange(
+                          (ev.currentTarget as HTMLSelectElement).value as PairingSeriesKind,
+                        );
+                      }}
+                    >
+                      <option value="auto" ?selected=${series === "auto"}>
+                        ${text.t("pairing_series_auto")}
+                      </option>
+                      <option value="m_wrg_ii" ?selected=${series === "m_wrg_ii"}>
+                        ${text.t("pairing_series_ii")}
+                      </option>
+                      <option value="m_wrg_s" ?selected=${series === "m_wrg_s"}>
+                        ${text.t("pairing_series_s")}
+                      </option>
+                    </select>
+                  </div>
+
+                  <div class="mv-pd-field">
+                    <label class="mv-pd-label" for="mv-pd-slave">
+                      ${text.t("pairing_slave_label")}
+                    </label>
+                    <select
+                      id="mv-pd-slave"
+                      class="mv-select mv-pd-select"
+                      .value=${targetSlave}
+                      @change=${(ev: Event) => {
+                        opts.onTargetSlaveChange((ev.currentTarget as HTMLSelectElement).value);
+                      }}
+                    >
+                      <option value="" ?selected=${targetSlave === ""}>
+                        ${text.t("pairing_slave_auto")}
+                      </option>
+                      ${freeSlaves.map(
+                        (slave) => html`
+                          <option
+                            value=${String(slave)}
+                            ?selected=${targetSlave === String(slave)}
+                          >
+                            ${text.t("pairing_slave_option", {
+                              address: text.common("unit_address", {
+                                slave: formatInteger(slave, text.lang),
+                              }),
+                            })}
+                          </option>
+                        `,
+                      )}
+                    </select>
+                  </div>
+                </div>
+              `
+            : nothing
+        }
       </div>
 
-      ${
-        mode === "p2p"
-          ? html`
-              <div class="mv-pd-field">
-                <label class="mv-pd-label" for="mv-pd-code">
-                  ${text.t("pairing_code_label")}
-                </label>
-                <input
-                  id="mv-pd-code"
-                  class="mv-pd-input is-code"
-                  type="text"
-                  dir="ltr"
-                  autocomplete="off"
-                  autocorrect="off"
-                  autocapitalize="off"
-                  spellcheck="false"
-                  enterkeyhint="next"
-                  placeholder=${text.t("pairing_code_placeholder")}
-                  .value=${codeInput}
-                  aria-invalid=${hasError ? "true" : "false"}
-                  aria-describedby=${parsed ? "mv-pd-code-feedback" : nothing}
-                  @input=${(ev: Event) => {
-                    opts.onCodeInput((ev.currentTarget as HTMLInputElement).value);
-                  }}
-                  @blur=${opts.onCodeBlur}
-                />
-                ${
-                  parsed
-                    ? html`
-                        <div id="mv-pd-code-feedback" class="mv-pd-chip-row" role="status" aria-live="polite">
-                          ${
-                            parsed.ok
-                              ? html`
-                                  <span class="mv-chip is-compact is-ok">
-                                    <ha-icon icon="mdi:check-circle-outline" aria-hidden="true"></ha-icon>
-                                    <span>
-                                      ${
-                                        seriesLabel
-                                          ? text.t("pairing_code_valid_series", {
-                                              series: seriesLabel,
-                                              code: parsed.appSetupCode,
-                                            })
-                                          : text.t("pairing_code_valid_generic", {
-                                              code: parsed.appSetupCode,
-                                            })
-                                      }
-                                    </span>
-                                  </span>
-                                `
-                              : html`
-                                  <span class="mv-chip is-compact is-error">
-                                    <ha-icon icon="mdi:alert-circle-outline" aria-hidden="true"></ha-icon>
-                                    <span>${text.t(pairingCodeErrorLabelKey(parsed.errorCode))}</span>
-                                  </span>
-                                `
-                          }
-                        </div>
-                      `
-                    : nothing
-                }
-              </div>
-            `
-          : nothing
-      }
-
-      <button
-        type="button"
-        class="mv-btn-secondary mv-pd-advanced-btn"
-        aria-expanded=${advancedOpen ? "true" : "false"}
-        aria-controls="mv-pd-advanced-panel"
-        @click=${opts.onToggleAdvanced}
-      >
-        <ha-icon icon="mdi:tune" aria-hidden="true"></ha-icon>
-        <span>${text.t("pairing_advanced_toggle")}</span>
-        <ha-icon
-          class="mv-pd-chevron ${advancedOpen ? "is-open" : ""}"
-          icon="mdi:chevron-down"
-          aria-hidden="true"
-        ></ha-icon>
-      </button>
-
-      ${
-        advancedOpen
-          ? html`
-              <div id="mv-pd-advanced-panel" class="mv-pd-advanced-panel">
-                <div class="mv-pd-field">
-                  <label class="mv-pd-label" for="mv-pd-series">
-                    ${text.t("pairing_series_label")}
-                  </label>
-                  <select
-                    id="mv-pd-series"
-                    class="mv-select mv-pd-select"
-                    .value=${series}
-                    @change=${(ev: Event) => {
-                      opts.onSeriesChange(
-                        (ev.currentTarget as HTMLSelectElement).value as PairingSeriesKind,
-                      );
-                    }}
-                  >
-                    <option value="auto" ?selected=${series === "auto"}>
-                      ${text.t("pairing_series_auto")}
-                    </option>
-                    <option value="m_wrg_ii" ?selected=${series === "m_wrg_ii"}>
-                      ${text.t("pairing_series_ii")}
-                    </option>
-                    <option value="m_wrg_s" ?selected=${series === "m_wrg_s"}>
-                      ${text.t("pairing_series_s")}
-                    </option>
-                  </select>
-                </div>
-
-                <div class="mv-pd-field">
-                  <label class="mv-pd-label" for="mv-pd-slave">
-                    ${text.t("pairing_slave_label")}
-                  </label>
-                  <select
-                    id="mv-pd-slave"
-                    class="mv-select mv-pd-select"
-                    .value=${targetSlave}
-                    @change=${(ev: Event) => {
-                      opts.onTargetSlaveChange((ev.currentTarget as HTMLSelectElement).value);
-                    }}
-                  >
-                    <option value="" ?selected=${targetSlave === ""}>
-                      ${text.t("pairing_slave_auto")}
-                    </option>
-                    ${freeSlaves.map(
-                      (slave) => html`
-                        <option
-                          value=${String(slave)}
-                          ?selected=${targetSlave === String(slave)}
-                        >
-                          ${text.t("pairing_slave_option", {
-                            address: text.common("unit_address", {
-                              slave: formatInteger(slave, text.lang),
-                            }),
-                          })}
-                        </option>
-                      `,
-                    )}
-                  </select>
-                </div>
-              </div>
-            `
-          : nothing
-      }
-
-      <div class="mv-dialog-actions">
+      <div class="mv-dialog-actions mv-dialog-footer">
         <button type="button" class="mv-btn-secondary" @click=${opts.onCancel}>
           ${text.common("cancel")}
         </button>
@@ -363,25 +368,27 @@ export function renderPairingStep2(opts: PairingStep2Options): TemplateResult {
   const { retryPowerCycleS, submitting, text } = opts;
   return html`
     <div class="mv-pd-body">
-      ${
-        retryPowerCycleS
-          ? renderAlertRow({
-              severity: "warning",
-              icon: "mdi:power-cycle",
-              title: text.t("pairing_power_retry_s_title"),
-              detail: text.t("pairing_power_retry_s_body"),
-            })
-          : html`
-              <h2 class="mv-pd-subheading">${text.t("pairing_power_title")}</h2>
-              <ol class="mv-pd-instructions">
-                <li>${text.t("pairing_power_step_1")}</li>
-                <li>${text.t("pairing_power_step_2")}</li>
-                <li>${text.t("pairing_power_step_3")}</li>
-              </ol>
-            `
-      }
+      <div class="mv-dialog-body mv-pd-scroll">
+        ${
+          retryPowerCycleS
+            ? renderAlertRow({
+                severity: "warning",
+                icon: "mdi:power-cycle",
+                title: text.t("pairing_power_retry_s_title"),
+                detail: text.t("pairing_power_retry_s_body"),
+              })
+            : html`
+                <h2 class="mv-pd-subheading">${text.t("pairing_power_title")}</h2>
+                <ol class="mv-pd-instructions">
+                  <li>${text.t("pairing_power_step_1")}</li>
+                  <li>${text.t("pairing_power_step_2")}</li>
+                  <li>${text.t("pairing_power_step_3")}</li>
+                </ol>
+              `
+        }
+      </div>
 
-      <div class="mv-dialog-actions mv-pd-actions-split">
+      <div class="mv-dialog-actions mv-dialog-footer mv-pd-actions-split">
         <button
           type="button"
           class="mv-btn-secondary"
@@ -434,63 +441,68 @@ export function renderPairingStep3(opts: PairingStep3Options): TemplateResult {
 
   return html`
     <div class="mv-pd-body">
-      <div class="mv-pd-status-row">
-        <span class="mv-chip${chipToneClass(statusTone)}">
-          <ha-icon
-            icon=${active ? "mdi:radio-tower" : status === "failed" ? "mdi:alert-circle-outline" : "mdi:cancel"}
-            aria-hidden="true"
-          ></ha-icon>
-          <span>${statusLabel}</span>
-        </span>
+      <div class="mv-dialog-body mv-pd-scroll">
+        <div class="mv-pd-status-row">
+          <span class="mv-chip${chipToneClass(statusTone)}">
+            <ha-icon
+              icon=${active ? "mdi:radio-tower" : status === "failed" ? "mdi:alert-circle-outline" : "mdi:cancel"}
+              aria-hidden="true"
+            ></ha-icon>
+            <span>${statusLabel}</span>
+          </span>
+          ${
+            countdown?.remainingSeconds !== null && countdown?.remainingSeconds !== undefined
+              ? html`
+                  <span class="mv-pd-countdown">
+                    ${text.t("pairing_countdown", {
+                      seconds: formatInteger(countdown.remainingSeconds, text.lang),
+                    })}
+                  </span>
+                `
+              : nothing
+          }
+        </div>
+
+        ${renderLiveRegion({
+          content:
+            active && p
+              ? html`<p class="mv-pd-hint">${describePairingActivePass(p, text)}</p>`
+              : nothing,
+          role: "status",
+          politeness: "polite",
+        })}
+
         ${
-          countdown?.remainingSeconds !== null && countdown?.remainingSeconds !== undefined
-            ? html`
-                <span class="mv-pd-countdown">
-                  ${text.t("pairing_countdown", {
-                    seconds: formatInteger(countdown.remainingSeconds, text.lang),
-                  })}
-                </span>
-              `
+          active && p
+            ? countdown?.progressValue !== null && countdown?.progressValue !== undefined
+              ? html`
+                  <progress
+                    max=${countdown.progressMax}
+                    value=${countdown.progressValue}
+                    aria-label=${describePairingActivePass(p, text)}
+                  ></progress>
+                `
+              : html`<progress aria-label=${describePairingActivePass(p, text)}></progress>`
             : nothing
         }
+
+        ${renderLiveRegion({
+          content:
+            status === "failed" && p
+              ? renderAlertRow({
+                  severity: "error",
+                  icon: "mdi:alert-circle-outline",
+                  title: text.t("pairing_status_failed"),
+                  detail: pairingErrorMessage(p.error_code, text.lang),
+                  role: null,
+                })
+              : nothing,
+          role: "alert",
+          politeness: "assertive",
+        })}
       </div>
 
-      ${
-        active && p
-          ? html`
-              <p class="mv-pd-hint" role="status" aria-live="polite">
-                ${describePairingActivePass(p, text)}
-              </p>
-              ${
-                countdown?.progressValue !== null && countdown?.progressValue !== undefined
-                  ? html`
-                      <progress
-                        max=${countdown.progressMax}
-                        value=${countdown.progressValue}
-                        aria-label=${describePairingActivePass(p, text)}
-                      ></progress>
-                    `
-                  : html`
-                      <progress aria-label=${describePairingActivePass(p, text)}></progress>
-                    `
-              }
-            `
-          : nothing
-      }
-
-      ${
-        status === "failed" && p
-          ? renderAlertRow({
-              severity: "error",
-              icon: "mdi:alert-circle-outline",
-              title: text.t("pairing_status_failed"),
-              detail: pairingErrorMessage(p.error_code, text.lang),
-              role: "alert",
-            })
-          : nothing
-      }
-
-      <div class="mv-dialog-actions mv-pd-actions-split">
+      <div class="mv-dialog-actions mv-dialog-footer mv-pd-actions-split">
         ${
           active
             ? html`
@@ -563,95 +575,99 @@ export function renderPairingStep4(opts: PairingStep4Options): TemplateResult {
 
   return html`
     <form class="mv-pd-body" @submit=${opts.onSubmit}>
-      <h2 class="mv-pd-subheading">
-        ${text.t("pairing_finish_title", { address: slaveAddress })}
-      </h2>
+      <div class="mv-dialog-body mv-pd-scroll">
+        <h2 class="mv-pd-subheading">
+          ${text.t("pairing_finish_title", { address: slaveAddress })}
+        </h2>
 
-      <div class="mv-pd-chip-row">
-        ${
-          detectedSeriesLabel
-            ? html`
-                <span class="mv-chip is-compact is-ok">
-                  <ha-icon icon="mdi:check-circle-outline" aria-hidden="true"></ha-icon>
-                  <span>${text.t("pairing_finish_meta_series", { series: detectedSeriesLabel })}</span>
-                </span>
-              `
-            : nothing
-        }
-        ${
-          typeof p?.sw_version === "number"
-            ? html`
-                <span class="mv-chip is-compact">
-                  <ha-icon icon="mdi:chip" aria-hidden="true"></ha-icon>
-                  <span>
-                    ${text.t("pairing_finish_meta_fw", {
-                      version: p.sw_build_date
-                        ? `${p.sw_version} (${p.sw_build_date})`
-                        : String(p.sw_version),
-                    })}
+        <div class="mv-pd-chip-row">
+          ${
+            detectedSeriesLabel
+              ? html`
+                  <span class="mv-chip is-compact is-ok">
+                    <ha-icon icon="mdi:check-circle-outline" aria-hidden="true"></ha-icon>
+                    <span>${text.t("pairing_finish_meta_series", { series: detectedSeriesLabel })}</span>
                   </span>
-                </span>
-              `
-            : nothing
-        }
+                `
+              : nothing
+          }
+          ${
+            typeof p?.sw_version === "number"
+              ? html`
+                  <span class="mv-chip is-compact">
+                    <ha-icon icon="mdi:chip" aria-hidden="true"></ha-icon>
+                    <span>
+                      ${text.t("pairing_finish_meta_fw", {
+                        version: p.sw_build_date
+                          ? `${p.sw_version} (${p.sw_build_date})`
+                          : String(p.sw_version),
+                      })}
+                    </span>
+                  </span>
+                `
+              : nothing
+          }
+        </div>
+
+        <div class="mv-pd-field">
+          <label class="mv-pd-label" for="mv-pd-name">
+            ${text.t("pairing_finish_name_label")}
+          </label>
+          <input
+            id="mv-pd-name"
+            class="mv-pd-input"
+            type="text"
+            required
+            maxlength="128"
+            enterkeyhint="done"
+            placeholder=${text.t("pairing_finish_name_placeholder")}
+            .value=${live(unitName)}
+            aria-invalid=${nameInvalid ? "true" : "false"}
+            aria-describedby=${nameInvalid ? "mv-pd-name-err" : nothing}
+            @input=${(ev: Event) => {
+              opts.onUnitNameInput((ev.currentTarget as HTMLInputElement).value);
+            }}
+            @blur=${opts.onUnitNameBlur}
+          />
+          ${renderLiveRegion({
+            content: nameInvalid
+              ? html`
+                  <span id="mv-pd-name-err" class="mv-chip is-compact is-error">
+                    <ha-icon icon="mdi:alert-circle-outline" aria-hidden="true"></ha-icon>
+                    <span>${text.t("pairing_finish_name_required")}</span>
+                  </span>
+                `
+              : nothing,
+            role: "alert",
+            politeness: "assertive",
+          })}
+        </div>
+
+        <div class="mv-pd-field">
+          <label class="mv-pd-label" for="mv-pd-profile">
+            ${text.t("pairing_finish_profile_label")}
+          </label>
+          <select
+            id="mv-pd-profile"
+            class="mv-select mv-pd-select"
+            .value=${unitProfile}
+            ?disabled=${submitting}
+            @change=${(ev: Event) => {
+              opts.onUnitProfileChange((ev.currentTarget as HTMLSelectElement).value);
+            }}
+          >
+            ${profiles.map(
+              (opt) => html`
+                <option value=${opt.value} ?selected=${unitProfile === opt.value}>
+                  ${opt.label}
+                </option>
+              `,
+            )}
+          </select>
+        </div>
       </div>
 
-      <div class="mv-pd-field">
-        <label class="mv-pd-label" for="mv-pd-name">
-          ${text.t("pairing_finish_name_label")}
-        </label>
-        <input
-          id="mv-pd-name"
-          class="mv-pd-input"
-          type="text"
-          required
-          maxlength="128"
-          enterkeyhint="done"
-          placeholder=${text.t("pairing_finish_name_placeholder")}
-          .value=${unitName}
-          aria-invalid=${nameInvalid ? "true" : "false"}
-          aria-describedby=${nameInvalid ? "mv-pd-name-err" : nothing}
-          @input=${(ev: Event) => {
-            opts.onUnitNameInput((ev.currentTarget as HTMLInputElement).value);
-          }}
-          @blur=${opts.onUnitNameBlur}
-        />
-        ${
-          nameInvalid
-            ? html`
-                <span id="mv-pd-name-err" class="mv-chip is-compact is-error" role="alert">
-                  <ha-icon icon="mdi:alert-circle-outline" aria-hidden="true"></ha-icon>
-                  <span>${text.t("pairing_finish_name_required")}</span>
-                </span>
-              `
-            : nothing
-        }
-      </div>
-
-      <div class="mv-pd-field">
-        <label class="mv-pd-label" for="mv-pd-profile">
-          ${text.t("pairing_finish_profile_label")}
-        </label>
-        <select
-          id="mv-pd-profile"
-          class="mv-select mv-pd-select"
-          .value=${unitProfile}
-          ?disabled=${submitting}
-          @change=${(ev: Event) => {
-            opts.onUnitProfileChange((ev.currentTarget as HTMLSelectElement).value);
-          }}
-        >
-          ${profiles.map(
-            (opt) => html`
-              <option value=${opt.value} ?selected=${unitProfile === opt.value}>
-                ${opt.label}
-              </option>
-            `,
-          )}
-        </select>
-      </div>
-
-      <div class="mv-dialog-actions mv-pd-actions-split">
+      <div class="mv-dialog-actions mv-dialog-footer mv-pd-actions-split">
         <button
           type="button"
           class="mv-btn-secondary is-danger"

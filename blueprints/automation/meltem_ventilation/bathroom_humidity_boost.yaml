@@ -7,8 +7,10 @@ blueprint:
     humidity drops below a hysteresis reset threshold or the maximum boost
     duration expires.
 
-    Uses debounce delays and `mode: single` to avoid repeated Modbus writes on
-    the 868.3 MHz gateway radio link.
+    Uses separate start and reset triggers with debounce delays and a safety
+    timeout so normal ventilation restores reliably even across Home Assistant
+    restarts or transient sensor outages without sending repeated Modbus writes
+    on the 868.3 MHz gateway radio link.
   domain: automation
   author: Meltem Modbus
   homeassistant:
@@ -136,7 +138,7 @@ blueprint:
           selector:
             action: {}
 
-mode: single
+mode: restart
 max_exceeded: silent
 
 variables:
@@ -149,64 +151,105 @@ variables:
 
 triggers:
   - trigger: numeric_state
+    id: boost_start
     entity_id: !input humidity_sensor
     above: !input humidity_high_threshold
     for: !input above_duration
+  - trigger: numeric_state
+    id: boost_end
+    entity_id: !input humidity_sensor
+    below: !input humidity_low_threshold
+    for: !input below_duration
 
-conditions: []
+conditions:
+  - condition: template
+    value_template: >-
+      {% if trigger.id == 'boost_start' %}
+        true
+      {% else %}
+        {% set boost_active = (state_attr(this.entity_id, 'current') | int(0)) > 0 %}
+        {{ boost_active
+           or (trigger.from_state is not none
+               and trigger.from_state.state not in ['unknown', 'unavailable']) }}
+      {% endif %}
 
 actions:
-  - alias: Start humidity boost
-    if:
-      - condition: template
-        value_template: "{{ intensive_switch | string | trim | length > 0 }}"
-    then:
-      - action: switch.turn_on
-        target:
-          entity_id: "{{ intensive_switch }}"
-    else:
-      - action: meltem_ventilation.set_airflow
-        target: !input target_units
-        data:
-          supply_airflow: "{{ boost_airflow | int }}"
-          extract_airflow: "{{ boost_airflow | int }}"
-
-  - alias: Wait for humidity to drop below reset threshold or safety timeout
-    if:
-      - condition: template
-        value_template: >-
-          {{ states(humidity_sensor) | float(humidity_low_threshold | float) >= (humidity_low_threshold | float) }}
-    then:
-      - wait_for_trigger:
-          - trigger: numeric_state
-            entity_id: !input humidity_sensor
-            below: !input humidity_low_threshold
-            for: !input below_duration
-        timeout: !input max_boost_duration
-        continue_on_timeout: true
-    else:
-      - delay: !input below_duration
-
-  - alias: Restore ventilation after boost
-    choose:
+  - choose:
       - conditions:
-          - condition: template
-            value_template: "{{ intensive_switch | string | trim | length > 0 }}"
+          - condition: trigger
+            id: boost_start
         sequence:
-          - action: switch.turn_off
-            target:
-              entity_id: "{{ intensive_switch }}"
-          - if:
+          - alias: Start humidity boost
+            if:
               - condition: template
-                value_template: "{{ custom_restore_actions | length > 0 }}"
-            then: !input custom_restore_actions
+                value_template: "{{ intensive_switch | string | trim | length > 0 }}"
+            then:
+              - action: switch.turn_on
+                target:
+                  entity_id: "{{ intensive_switch }}"
+            else:
+              - action: meltem_ventilation.set_airflow
+                target: !input target_units
+                data:
+                  supply_airflow: "{{ boost_airflow | int }}"
+                  extract_airflow: "{{ boost_airflow | int }}"
+          - alias: Enforce maximum boost safety timeout
+            delay: !input max_boost_duration
+          - alias: Restore ventilation after safety timeout
+            choose:
+              - conditions:
+                  - condition: template
+                    value_template: "{{ intensive_switch | string | trim | length > 0 }}"
+                sequence:
+                  - if:
+                      - condition: template
+                        value_template: "{{ not is_state(intensive_switch, 'off') }}"
+                    then:
+                      - action: switch.turn_off
+                        target:
+                          entity_id: "{{ intensive_switch }}"
+                  - if:
+                      - condition: template
+                        value_template: "{{ custom_restore_actions | length > 0 }}"
+                    then: !input custom_restore_actions
+              - conditions:
+                  - condition: template
+                    value_template: "{{ custom_restore_actions | length > 0 }}"
+                sequence: !input custom_restore_actions
+            default:
+              - action: meltem_ventilation.set_airflow
+                target: !input target_units
+                data:
+                  supply_airflow: "{{ restore_airflow | int }}"
+                  extract_airflow: "{{ restore_airflow | int }}"
       - conditions:
-          - condition: template
-            value_template: "{{ custom_restore_actions | length > 0 }}"
-        sequence: !input custom_restore_actions
-    default:
-      - action: meltem_ventilation.set_airflow
-        target: !input target_units
-        data:
-          supply_airflow: "{{ restore_airflow | int }}"
-          extract_airflow: "{{ restore_airflow | int }}"
+          - condition: trigger
+            id: boost_end
+        sequence:
+          - alias: Restore ventilation after humidity drops
+            choose:
+              - conditions:
+                  - condition: template
+                    value_template: "{{ intensive_switch | string | trim | length > 0 }}"
+                sequence:
+                  - if:
+                      - condition: template
+                        value_template: "{{ not is_state(intensive_switch, 'off') }}"
+                    then:
+                      - action: switch.turn_off
+                        target:
+                          entity_id: "{{ intensive_switch }}"
+                  - if:
+                      - condition: template
+                        value_template: "{{ custom_restore_actions | length > 0 }}"
+                    then: !input custom_restore_actions
+              - conditions:
+                  - condition: template
+                    value_template: "{{ custom_restore_actions | length > 0 }}"
+                sequence: !input custom_restore_actions
+            default:
+              - action: meltem_ventilation.set_airflow
+                target: !input target_units
+                data:
+                  supply_airflow: "{{ restore_airflow | int }}"
+                  extract_airflow: "{{ restore_airflow | int }}"

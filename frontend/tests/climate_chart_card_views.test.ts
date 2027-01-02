@@ -10,7 +10,7 @@ import {
   makeClimateHistoryMeta as sampleMeta,
   TEST_NOW_MS,
 } from "./helpers/fixtures.ts";
-import { makeMockHass, makeSubHass, mountCard } from "./helpers/hass.ts";
+import { makeMockHass, makeSubHass, mockCallWS, mountCard } from "./helpers/hass.ts";
 
 defineElementOnce("mv-test-climate-chart-card", MeltemClimateChartCard);
 
@@ -1129,6 +1129,99 @@ describe("MeltemClimateChartCard house, multi-room & humidity views", () => {
         ._series;
       expect(seriesCtrl.seriesMap.supply_air_flow).toHaveLength(365);
     });
+    el.remove();
+  });
+
+  it("activates 16-room band + focus mode, caps tooltip rows with overflow count, renders midnight header & DE DIN range labels", async () => {
+    const nowMs = Date.parse("2026-12-23T14:00:00Z");
+    const t0 = nowMs - 20 * 3_600_000;
+    const t1 = nowMs - 4 * 3_600_000;
+    const compareUnits = Array.from({ length: 16 }, (_, idx) => {
+      const num = idx + 1;
+      const key = `slave_${num + 1}`;
+      return {
+        key,
+        name: `Room ${num}`,
+        available: true,
+        profile_label: "M-WRG-II (-FC)",
+        entities: {
+          co2_extract_air: `sensor.room_${num}_co2`,
+        },
+        live: {
+          co2_extract_air: 500 + num * 40,
+        },
+      };
+    });
+    const house16Meta = makeHouseClimateHistoryMeta({
+      server_now_utc: new Date(nowMs).toISOString(),
+      compare_units: compareUnits,
+      available_units: compareUnits.map((u) => ({
+        key: u.key,
+        name: u.name,
+        available: true,
+        profile_label: u.profile_label,
+      })),
+    });
+
+    const callWS = mockCallWS(async (msg) => {
+      if (msg.type === "meltem_ventilation/climate_history_meta") return house16Meta;
+      const ids = (msg.entity_ids as string[]) ?? [];
+      const res: Record<string, unknown[]> = {};
+      for (let i = 0; i < ids.length; i += 1) {
+        const val = 500 + i * 40;
+        res[ids[i]] = [
+          { s: String(val), lu: t0 / 1000 },
+          { s: String(val + 30), lu: t1 / 1000 },
+        ];
+      }
+      return res;
+    });
+
+    const el = mountCard<MeltemClimateChartCard>(
+      "mv-test-climate-chart-card",
+      { scope: "house", default_metric: "co2", default_range: "24h", language: "de" },
+      makeMockHass({
+        config: { unit_system: { temperature: "°C" }, time_zone: "Europe/Berlin" } as never,
+        callWS,
+      }),
+    );
+
+    await vi.waitFor(() => {
+      expect(el.shadowRoot?.querySelector(".mc-focus-mode")).not.toBeNull();
+    });
+
+    // German DIN range labels (`6 h`, `24 h`, `7 T`, `30 T`, `1 J`) rendered cleanly.
+    const rangeTexts = queryAll(el.shadowRoot, ".mc-ranges .mv-seg-btn").map((b) =>
+      b.textContent?.trim(),
+    );
+    expect(rangeTexts).toEqual(["6\u00a0h", "24\u00a0h", "7\u00a0T", "30\u00a0T", "1\u00a0J"]);
+
+    // Midnight label sits in .mc-plot-header above the plot (not overlapping curves inside .mc-plot-wrap).
+    expect(el.shadowRoot?.querySelector(".mc-plot-header .mc-midnight-lbl")).not.toBeNull();
+    expect(el.shadowRoot?.querySelector(".mc-plot-wrap .mc-midnight-lbl")).toBeNull();
+
+    // SVG omits preserveAspectRatio="none".
+    const svgEl = el.shadowRoot?.querySelector(".mc-plot-svg");
+    expect(svgEl?.getAttribute("preserveAspectRatio")).toBeNull();
+
+    // Default Band + focus mode shows House mean + 2 default focus rooms (highest & lowest) + min-max band.
+    const focusBtns = queryAll<HTMLButtonElement>(el.shadowRoot, ".mc-focus-mode .mv-seg-btn");
+    expect(focusBtns[0].getAttribute("aria-pressed")).toBe("true");
+    expect(focusBtns[1].textContent?.trim()).toContain("16");
+    expect(el.shadowRoot?.querySelectorAll(".mc-legend .mc-leg-btn:not(.is-hidden)")).toHaveLength(
+      2,
+    );
+
+    // Switching to All (16) and keyboard-scrubbing caps tooltip to 6 rows + "+10 weitere Räume".
+    focusBtns[1].click();
+    await el.updateComplete;
+    const plotWrap = mustQuery(el.shadowRoot, ".mc-plot-wrap");
+    plotWrap.dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true }));
+    await el.updateComplete;
+    expect(el.shadowRoot?.querySelectorAll(".mc-tooltip .mc-tt-row")).toHaveLength(6);
+    expect(el.shadowRoot?.querySelector(".mc-tooltip .mc-tt-more")?.textContent?.trim()).toBe(
+      "+10 weitere Räume",
+    );
     el.remove();
   });
 });

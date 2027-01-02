@@ -4,10 +4,10 @@
 
 import { type CSSResult, css, unsafeCSS } from "lit";
 
-function _compactMatrixRules(maxWidth: number, scope = ""): CSSResult {
+function _compactMatrixRules(maxWidth: string, scope = ""): CSSResult {
   const p = scope ? `${scope} ` : "";
   return unsafeCSS(`
-    @container (max-width: ${maxWidth}px) {
+    @container (max-width: ${maxWidth}) {
       ${p}.cm-head-group,
       ${p}.cm-head {
         display: none;
@@ -57,9 +57,12 @@ function _compactMatrixRules(maxWidth: number, scope = ""): CSSResult {
       ${p}.cm-val-btn,
       ${p}.cm-val-static {
         justify-content: flex-start;
+        max-width: 100%;
+        min-width: 0;
         margin-block: 0;
         text-align: start;
         font-size: var(--mv-font-s);
+        white-space: normal;
       }
 
       ${p}.cm-val-inner {
@@ -104,7 +107,7 @@ export const CLIMATE_MATRIX_CARD_STYLES = css`
 
   .cm-head {
     display: grid;
-    grid-template-columns: var(--cm-cols, minmax(124px, 1.5fr) minmax(68px, 0.85fr));
+    grid-template-columns: var(--cm-cols, minmax(8.25rem, 1.5fr) minmax(5.25rem, 0.9fr));
     align-items: center;
     gap: 8px;
     padding: 2px 12px 8px;
@@ -140,13 +143,32 @@ export const CLIMATE_MATRIX_CARD_STYLES = css`
   /* Calm borderless Material 3 tonal rows with generous column gap preventing target overlap. */
   .cm-row {
     display: grid;
-    grid-template-columns: var(--cm-cols, minmax(124px, 1.5fr) minmax(68px, 0.85fr));
+    grid-template-columns: var(--cm-cols, minmax(8.25rem, 1.5fr) minmax(5.25rem, 0.9fr));
     align-items: center;
     gap: 8px;
     padding: 9px 12px;
     border-radius: var(--mv-radius-m);
     background: var(--mv-surface-tonal);
     transition: background-color var(--mv-dur-fast) var(--mv-ease-standard);
+  }
+
+  .cm-table.is-many-rooms .cm-body {
+    gap: 4px;
+  }
+
+  .cm-table.is-many-rooms .cm-row {
+    padding-block: 6px;
+  }
+
+  .cm-overflow-row {
+    display: flex;
+    justify-content: center;
+    margin-block-start: 10px;
+  }
+
+  .cm-overflow-toggle {
+    min-height: 34px;
+    padding-inline: 14px;
   }
 
   .cm-row.is-offline {
@@ -162,6 +184,8 @@ export const CLIMATE_MATRIX_CARD_STYLES = css`
     align-items: center;
     flex-wrap: wrap;
     gap: 4px 6px;
+    flex: 1 1 auto;
+    width: 100%;
     min-width: 0;
   }
 
@@ -172,7 +196,7 @@ export const CLIMATE_MATRIX_CARD_STYLES = css`
     align-items: center;
     gap: 4px;
     min-width: 0;
-    max-width: 100%;
+    max-width: calc(100% + 4px);
     min-height: 28px;
     padding: 2px 4px;
     margin-block: -2px;
@@ -225,6 +249,7 @@ export const CLIMATE_MATRIX_CARD_STYLES = css`
   }
 
   .cm-room-name {
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -416,10 +441,30 @@ export const CLIMATE_MATRIX_CARD_STYLES = css`
     color: var(--mv-subtle-muted);
   }
 
-  /* Compact stacked 2-line room layout matched to actual column-count track minima */
-  ${_compactMatrixRules(639, '.cm-table[data-cols="8"]')}
-  ${_compactMatrixRules(599, '.cm-table[data-cols="7"]')}
-  ${_compactMatrixRules(559)}
+  /* Compact stacked 2-line room layout matched to rem column-count track minima + gaps + padding */
+  ${_compactMatrixRules("46.25rem", '.cm-table[data-cols="8"]')}
+  ${_compactMatrixRules("41.75rem", '.cm-table[data-cols="7"]')}
+  ${_compactMatrixRules("37.25rem", '.cm-table[data-cols="6"]')}
+  ${_compactMatrixRules("34rem")}
+
+  @container (max-width: 22rem) {
+    .cm-row {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    .cm-room-cell,
+    .cm-cell-airflow {
+      grid-column: 1 / -1;
+      justify-content: flex-start;
+      padding-inline: 0;
+    }
+
+    .cm-row:has(.cm-cell:not(.cm-cell-airflow)) .cm-room-cell {
+      padding-block-end: 0;
+      margin-block-end: 0;
+      border-block-end: none;
+    }
+  }
 
   @media (prefers-reduced-motion: reduce) {
     .cm-row,

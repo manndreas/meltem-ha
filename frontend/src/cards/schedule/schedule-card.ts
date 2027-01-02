@@ -20,6 +20,14 @@
 import { html, nothing, type PropertyValues, type TemplateResult } from "lit";
 
 import "../../components/airflow_slider.ts";
+import {
+  BulkCopyController,
+  EMPTY_STEP_INSPECTION,
+  formatBulkCopyError,
+  inspectCopyScheduleResponse,
+  resolveBulkCopyToast,
+} from "../../controllers/bulk_copy.ts";
+import { CardWidthController } from "../../controllers/card_width.ts";
 import { ConfirmActionController } from "../../controllers/confirm_action.ts";
 import { DeviceConfigUnitSyncController } from "../../controllers/device_config_unit_sync.ts";
 import { EscapeController } from "../../controllers/escape.ts";
@@ -86,15 +94,22 @@ import {
   createAddDraft,
   createEditDraft,
   findCarryOverPoint,
+  findGatewayClockEntityIds,
   formatScheduleModeShort,
   formatScheduleModeSummary,
   formatScheduleTime,
+  groupPointsByWeekday,
+  isScheduleConflictError,
   normalizeWeekday,
+  parseGatewayClockStatus,
   pointsForDay,
+  resolveScheduleClockWarning,
+  resolveScheduleManualOverride,
   type ScheduleCardConfig,
   type ScheduleDraft,
   type ScheduleSegmentTone,
   scheduleModeTone,
+  shouldShowTimelineSegmentLabel,
   sortSchedulePoints,
   validateScheduleDraft,
   WEEKDAY_INDICES,
@@ -157,15 +172,15 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
     _togglingMaster: { state: true },
     _copyOpen: { state: true },
     _copyTargets: { state: true },
-    _copyRunning: { state: true },
-    _copyDone: { state: true },
-    _copyTotal: { state: true },
     _actionError: { state: true },
+    _conflictDetected: { state: true },
     _nowTickMs: { state: true },
+    _cardWidth: { state: true },
   };
 
   private readonly _uid = `sc${++_scheduleInstanceCounter}`;
-  private readonly _clearConfirm: ConfirmActionController<"clear">;
+  private readonly _bulkCopy = new BulkCopyController(this);
+  private readonly _confirm: ConfirmActionController<"clear" | number>;
   private readonly _escape: EscapeController;
   private readonly _nowClock: IntervalController;
   private readonly _outsidePointer: OutsidePointerController;
@@ -174,7 +189,7 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
 
   private _dayInitialized = false;
   private _lastUnitKey: string | null = null;
-  private _copyCancelled = false;
+  private _lastNotifiedDirty = false;
   private _opGen = 0;
   private _payloadReceivedAtMs = 0;
 
@@ -189,11 +204,10 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
   declare private _togglingMaster: boolean;
   declare private _copyOpen: boolean;
   declare private _copyTargets: ReadonlySet<string>;
-  declare private _copyRunning: boolean;
-  declare private _copyDone: number;
-  declare private _copyTotal: number;
   declare private _actionError: string | null;
+  declare private _conflictDetected: boolean;
   declare private _nowTickMs: number;
+  declare private _cardWidth: number;
 
   private readonly _tickNowClock = (): void => {
     if (this._widget.data?.found) {
@@ -218,14 +232,19 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
     this._togglingMaster = false;
     this._copyOpen = false;
     this._copyTargets = new Set();
-    this._copyRunning = false;
-    this._copyDone = 0;
-    this._copyTotal = 0;
     this._actionError = null;
+    this._conflictDetected = false;
     this._nowTickMs = 0;
+    this._cardWidth = 0;
 
-    this._clearConfirm = new ConfirmActionController<"clear">(this, {
-      isBusy: () => this._clearing,
+    new CardWidthController(this, (width) => {
+      const snapped = Math.max(0, Math.floor(width / 16) * 16);
+      if (snapped !== this._cardWidth) {
+        this._cardWidth = snapped;
+      }
+    });
+    this._confirm = new ConfirmActionController<"clear" | number>(this, {
+      isBusy: (pending) => (pending === "clear" ? this._clearing : this._deletingSlot === pending),
     });
     this._escape = new EscapeController(this);
     this._nowClock = new IntervalController(this);
@@ -238,7 +257,7 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
       getDataEntryId: () => this._widget.data?.entry_id,
       getDataUnitKey: () => this._widget.data?.unit_key,
       getDataUnitName: () => this._widget.data?.name,
-      isBlocked: () => this._draft !== null || this._isBusy(),
+      isBlocked: () => this.hasUnsavedChanges(),
       onUnitChanged: () => {
         this._resetUnitTransientState();
         this._lastUnitKey = null;
@@ -247,16 +266,48 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
     });
   }
 
+  /** Return true when a switchpoint editor draft or write/copy mutation is active. */
+  public hasUnsavedChanges(): boolean {
+    return this._draft !== null || this._isBusy();
+  }
+
+  /** Discard any active switchpoint editor draft (invoked by Settings Workspace DirtyGuard). */
+  public discardUnsavedChanges(): void {
+    this._draft = null;
+    this._formAnchor = "toolbar";
+    this._actionError = null;
+    this._conflictDetected = false;
+    this._confirm.close(false);
+    this._syncEscape();
+    this._notifyDirtyIfChanged();
+  }
+
+  private _notifyDirtyIfChanged(): void {
+    const dirty = this.hasUnsavedChanges();
+    if (dirty === this._lastNotifiedDirty) return;
+    this._lastNotifiedDirty = dirty;
+    this.dispatchEvent(
+      new CustomEvent("mv-embedded-dirty-change", {
+        detail: { dirty, unitKey: this._widget.data?.unit_key ?? null },
+        bubbles: true,
+        composed: true,
+      }),
+    );
+  }
+
   private _isInsideActivePopout(path: readonly EventTarget[]): boolean {
+    const pendingConfirm = this._confirm.pending;
     const activeSelector = this._copyOpen
       ? '.sc-popout-anchor[data-menu="copy"]'
-      : this._clearConfirm.isOpen
+      : pendingConfirm === "clear"
         ? '.sc-popout-anchor[data-menu="clear"]'
-        : this._formAnchor === "toolbar"
-          ? '.sc-popout-anchor[data-menu="add"]'
-          : this._formAnchor === "day"
-            ? ".sc-detail-head"
-            : `.sc-point-row[data-slot="${this._formAnchor}"]`;
+        : typeof pendingConfirm === "number"
+          ? `.sc-point-row[data-slot="${pendingConfirm}"]`
+          : this._formAnchor === "toolbar"
+            ? '.sc-popout-anchor[data-menu="add"]'
+            : this._formAnchor === "day"
+              ? ".sc-detail-head"
+              : `.sc-point-row[data-slot="${this._formAnchor}"]`;
     const anchor = this.shadowRoot?.querySelector(activeSelector);
     if (anchor && path.includes(anchor)) return true;
     const fallbackForm = this.shadowRoot?.querySelector(".sc-form-panel");
@@ -265,14 +316,14 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
 
   protected override updated(changed: PropertyValues): void {
     super.updated(changed);
-    const hasOpenPopout = this._copyOpen || this._draft !== null || this._clearConfirm.isOpen;
+    const hasOpenPopout = this._copyOpen || this._draft !== null || this._confirm.isOpen;
     this._outsidePointer.sync(
       !this._isBusy() && hasOpenPopout,
       () => {
         if (this._copyOpen) {
           this._closeCopyPanel(false);
-        } else if (this._clearConfirm.isOpen) {
-          this._clearConfirm.close(false);
+        } else if (this._confirm.isOpen) {
+          this._confirm.close(false);
         } else if (this._draft !== null) {
           this._closeForm(false);
         }
@@ -296,6 +347,7 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
         preferredPlacement: preferFormAbove ? "above" : "below",
       },
     ]);
+    this._notifyDirtyIfChanged();
   }
 
   override connectedCallback(): void {
@@ -311,11 +363,11 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
 
   override disconnectedCallback(): void {
     this._opGen += 1;
-    this._copyCancelled = true;
+    this._bulkCopy.reset();
     this._copyOpen = false;
     this._draft = null;
     this._formAnchor = "toolbar";
-    this._clearConfirm.reset();
+    this._confirm.reset();
     this._outsidePointer.stop();
     this._popoutPosition.stop();
     this._escape.stop();
@@ -333,6 +385,7 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
       show_unit_badge: cleanOptionalBoolean(raw.show_unit_badge),
       show_profile_badge: cleanOptionalBoolean(raw.show_profile_badge),
       sync_selected_unit: cleanOptionalBoolean(raw.sync_selected_unit),
+      gateway_clock_status: parseGatewayClockStatus(raw.gateway_clock_status),
       language: cleanConfigString(raw.language),
     };
   }
@@ -397,7 +450,10 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
   protected override _watchKey(): string {
     const payload = this._widget.data;
     if (!payload?.found) return "";
-    return buildEntityWatchKey(this._widget.hass?.states, [payload.time_program_entity_id]);
+    return buildEntityWatchKey(this._widget.hass?.states, [
+      payload.time_program_entity_id,
+      ...findGatewayClockEntityIds(this._widget.hass),
+    ]);
   }
 
   protected override _onPayload(payload: UnitSchedulePayload): void {
@@ -430,16 +486,20 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
     }
 
     if (!payload.can_manage) {
+      this._bulkCopy.reset();
       this._draft = null;
       this._copyOpen = false;
-      this._clearConfirm.close(false);
+      this._confirm.close(false);
     }
 
     if (payload.points.length === 0) {
-      this._clearConfirm.reconcile(() => false);
-      if (this._copyOpen && !this._copyRunning) {
+      this._confirm.reconcile(() => false);
+      if (this._copyOpen && !this._bulkCopy.running) {
         this._copyOpen = false;
       }
+    } else {
+      const slotSet = new Set(payload.points.map((pt) => pt.slot));
+      this._confirm.reconcile((pending) => pending === "clear" || slotSet.has(pending));
     }
 
     // Prune stale copy targets when payload updates.
@@ -462,13 +522,13 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
       this._deletingSlot !== null ||
       this._refreshing ||
       this._clearing ||
-      this._copyRunning
+      this._bulkCopy.running
     );
   }
 
   private _resetUnitTransientState(): void {
     this._opGen += 1;
-    this._copyCancelled = true;
+    this._bulkCopy.reset();
     this._dayInitialized = false;
     this._showAll = false;
     this._draft = null;
@@ -479,18 +539,16 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
     this._togglingMaster = false;
     this._copyOpen = false;
     this._copyTargets = new Set();
-    this._copyRunning = false;
-    this._copyDone = 0;
-    this._copyTotal = 0;
     this._actionError = null;
+    this._conflictDetected = false;
     this._payloadReceivedAtMs = 0;
     this._nowClock.stop();
-    this._clearConfirm.close(false);
+    this._confirm.close(false);
     this._syncEscape();
   }
 
   private _syncEscape(): void {
-    const canEsc = (this._draft !== null || this._copyOpen) && !this._clearConfirm.isOpen;
+    const canEsc = (this._draft !== null || this._copyOpen) && !this._confirm.isOpen;
     this._escape.sync(canEsc, (ev) => {
       if (this._isBusy()) return;
       ev.preventDefault();
@@ -524,8 +582,9 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
 
   private _openDraft(draft: ScheduleDraft, anchor: "toolbar" | "day" | number): void {
     this._actionError = null;
+    this._conflictDetected = false;
     this._copyOpen = false;
-    this._clearConfirm.close(false);
+    this._confirm.close(false);
     this._formAnchor = anchor;
     this._draft = draft;
     this._syncEscape();
@@ -664,11 +723,13 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
     setBusy: (busy: boolean) => void,
     run: () => Promise<void>,
     onSuccess?: (lang: string) => void,
+    options?: { readonly checkConflict?: boolean },
   ): Promise<void> {
     const lang = this._lang();
     const gen = this._opGen;
     setBusy(true);
     this._actionError = null;
+    this._conflictDetected = false;
     try {
       await run();
       if (gen !== this._opGen || !this.isConnected) return;
@@ -678,7 +739,12 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
       }
     } catch (err: unknown) {
       if (gen === this._opGen && this.isConnected) {
-        this._actionError = extractHaErrorMessage(err, undefined, lang);
+        const message = extractHaErrorMessage(err, undefined, lang);
+        if (options?.checkConflict && isScheduleConflictError(err, message)) {
+          this._conflictDetected = true;
+        } else {
+          this._actionError = message;
+        }
       }
     } finally {
       if (gen === this._opGen) {
@@ -722,6 +788,9 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
         await ctx.hass.callWS(msg);
       },
       (activeLang) => {
+        if (draft.days.length > 0 && !draft.days.includes(this._selectedDay)) {
+          this._selectedDay = draft.days[0];
+        }
         this._draft = null;
         this._syncEscape();
         showToast(tCard(SCHEDULE_CARD_I18N, activeLang, "toast_saved"), {
@@ -730,7 +799,21 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
           lang: activeLang,
         });
       },
+      { checkConflict: draft.editSlot !== null },
     );
+  }
+
+  private _openDeleteConfirm(point: ScheduleSwitchPointPayload): void {
+    this._actionError = null;
+    this._conflictDetected = false;
+    this._draft = null;
+    this._copyOpen = false;
+    this._confirm.open(point.slot, {
+      open: ".sc-delete-cancel-btn",
+      returnPrimary: `.sc-point-row[data-slot="${point.slot}"] .sc-point-del`,
+      returnFallback: ".sc-add-btn",
+    });
+    this._syncEscape();
   }
 
   private async _onDeletePoint(point: ScheduleSwitchPointPayload): Promise<void> {
@@ -747,22 +830,33 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
         await ctx.hass.callWS(msg);
       },
       (activeLang) => {
+        if (this._confirm.is(point.slot)) {
+          this._confirm.close(false);
+        }
         if (this._draft?.editSlot === point.slot) {
           this._draft = null;
-          this._syncEscape();
         }
+        this._syncEscape();
         showToast(tCard(SCHEDULE_CARD_I18N, activeLang, "toast_deleted"), {
           host: this,
           kind: "success",
           lang: activeLang,
         });
       },
+      { checkConflict: true },
     );
   }
 
-  private async _onRefreshSchedule(): Promise<void> {
+  private async _onRefreshSchedule(closeStaleEditors = false): Promise<void> {
     const ctx = this._requireAdminContext();
     if (!ctx) return;
+
+    if (closeStaleEditors) {
+      this._draft = null;
+      this._confirm.close(false);
+      this._conflictDetected = false;
+      this._syncEscape();
+    }
 
     const lang = this._lang();
     const msg = this._attachEntryId(
@@ -777,6 +871,7 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
         await ctx.hass.callWS(msg);
       },
       (activeLang) => {
+        this._conflictDetected = false;
         showToast(tCard(SCHEDULE_CARD_I18N, activeLang, "toast_refreshed"), {
           host: this,
           kind: "info",
@@ -789,7 +884,7 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
   private _openClearConfirm(): void {
     this._draft = null;
     this._copyOpen = false;
-    this._clearConfirm.open("clear", {
+    this._confirm.open("clear", {
       open: ".sc-clear-cancel-btn",
       returnPrimary: ".sc-clear-btn",
       returnFallback: ".sc-add-btn",
@@ -814,7 +909,7 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
         await ctx.hass.callWS(msg);
       },
       (activeLang) => {
-        this._clearConfirm.close(false);
+        this._confirm.close(false);
         this._draft = null;
         this._showAll = false;
         this._syncEscape();
@@ -833,8 +928,9 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
       return;
     }
     this._actionError = null;
+    this._conflictDetected = false;
     this._draft = null;
-    this._clearConfirm.close(false);
+    this._confirm.close(false);
     this._copyTargets = new Set(
       payload.copy_targets.filter((target) => target.available).map((target) => target.key),
     );
@@ -861,7 +957,7 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
   }
 
   private _cancelCopy(): void {
-    this._copyCancelled = true;
+    this._bulkCopy.cancel();
   }
 
   private async _onRunCopy(): Promise<void> {
@@ -874,78 +970,49 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
     if (orderedTargets.length === 0) return;
 
     const lang = this._lang();
-    const gen = this._opGen;
-    this._copyRunning = true;
-    this._copyCancelled = false;
-    this._copyDone = 0;
-    this._copyTotal = orderedTargets.length;
     this._actionError = null;
+    this._conflictDetected = false;
 
-    let completed = 0;
-    const updatedNames: string[] = [];
-
-    try {
-      for (const target of orderedTargets) {
-        if (this._copyCancelled || gen !== this._opGen || !this.isConnected) {
-          break;
-        }
-        try {
-          await ctx.hass.callWS(
-            this._attachEntryId(
-              {
-                type: WS_COMMANDS.copySchedule,
-                source_unit: ctx.unitKey,
-                target_units: [target.key],
-                language: lang,
-              },
-              ctx.payload.entry_id,
-            ),
-          );
-          if (gen !== this._opGen || !this.isConnected) return;
-          completed += 1;
-          updatedNames.push(target.name);
-          this._copyDone = completed;
-        } catch (err: unknown) {
-          if (gen === this._opGen && this.isConnected) {
-            const reason = extractHaErrorMessage(err, undefined, lang);
-            this._actionError =
-              updatedNames.length > 0
-                ? tCard(COMMON_UI_I18N, lang, "error_partial_write", {
-                    unit: target.name,
-                    reason,
-                    updated_units: updatedNames.join(", "),
-                  })
-                : reason;
-          }
-          return;
-        }
+    const result = await this._bulkCopy.run(orderedTargets, async (target) => {
+      const activeHass = this._widget.hass;
+      if (!activeHass || !this.isConnected) {
+        return { ...EMPTY_STEP_INSPECTION, cancelledMidStep: true };
       }
+      const resp = await activeHass.callWS<unknown>(
+        this._attachEntryId(
+          {
+            type: WS_COMMANDS.copySchedule,
+            source_unit: ctx.unitKey,
+            target_units: [target.key],
+            language: lang,
+          },
+          ctx.payload.entry_id,
+        ),
+      );
+      return inspectCopyScheduleResponse(resp);
+    });
 
-      if (gen !== this._opGen || !this.isConnected) return;
+    if (result.outcome === "reset" || !this.isConnected) return;
 
-      if (this._copyCancelled && completed < orderedTargets.length) {
-        showToast(
-          tCard(SCHEDULE_CARD_I18N, lang, "toast_copy_cancelled", {
-            done: completed,
-            total: orderedTargets.length,
-          }),
-          { host: this, kind: "warning", lang },
-        );
-      } else {
-        this._copyOpen = false;
-        this._syncEscape();
-        const toastKey = completed === 1 ? "toast_copied_one" : "toast_copied";
-        showToast(tCard(SCHEDULE_CARD_I18N, lang, toastKey, { count: completed }), {
-          host: this,
-          kind: "success",
-          lang,
-        });
-      }
-    } finally {
-      if (gen === this._opGen) {
-        this._copyRunning = false;
-        this._copyCancelled = false;
-      }
+    if (result.outcome === "error") {
+      this._actionError = formatBulkCopyError(result, lang);
+      return;
+    }
+
+    const toast = resolveBulkCopyToast(result, lang, {
+      success: (count) =>
+        tCard(SCHEDULE_CARD_I18N, lang, count === 1 ? "toast_copied_one" : "toast_copied", {
+          count,
+        }),
+      cancelled: (done, total) =>
+        tCard(SCHEDULE_CARD_I18N, lang, "toast_copy_cancelled", { done, total }),
+    });
+    if (result.outcome === "success" || result.outcome === "partial_warnings") {
+      this._copyOpen = false;
+      this._syncEscape();
+    }
+    if (toast) {
+      showToast(toast.message, { host: this, kind: toast.kind, lang });
     }
   }
 
@@ -1152,9 +1219,10 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
             lang,
             copyOpen: this._copyOpen,
             copyTargets: this._copyTargets,
-            copyRunning: this._copyRunning,
-            copyDone: this._copyDone,
-            copyTotal: this._copyTotal,
+            copyRunning: this._bulkCopy.running,
+            copyCancelling: this._bulkCopy.cancelling,
+            copyDone: this._bulkCopy.currentStep,
+            copyTotal: this._bulkCopy.total,
             effectiveAvailable,
             onClose: () => this._closeCopyPanel(true),
             onToggleTarget: (key) => this._toggleCopyTarget(key),
@@ -1179,12 +1247,12 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
                   <button
                     type="button"
                     class="mv-btn-secondary is-danger sc-clear-btn"
-                    aria-expanded=${this._clearConfirm.is("clear") ? "true" : "false"}
-                    aria-controls=${this._clearConfirm.is("clear") ? `${this._uid}-clear-confirm` : nothing}
+                    aria-expanded=${this._confirm.is("clear") ? "true" : "false"}
+                    aria-controls=${this._confirm.is("clear") ? `${this._uid}-clear-confirm` : nothing}
                     ?disabled=${!canClear}
                     @click=${() =>
-                      this._clearConfirm.is("clear")
-                        ? this._clearConfirm.close(false)
+                      this._confirm.is("clear")
+                        ? this._confirm.close(false)
                         : this._openClearConfirm()}
                   >
                     <ha-icon icon="mdi:trash-can-outline" aria-hidden="true"></ha-icon>
@@ -1209,20 +1277,25 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
     pointCount: number,
     lang: string,
   ): TemplateResult | typeof nothing {
-    if (!this._clearConfirm.is("clear")) return nothing;
+    if (!this._confirm.is("clear")) return nothing;
     const labels = resolveCardLabels(SCHEDULE_CARD_I18N, lang);
     const common = resolveCardLabels(COMMON_UI_I18N, lang);
-    const prompt = tCard(SCHEDULE_CARD_I18N, lang, "clear_confirm_prompt", {
-      count: pointCount,
-      unit: payload.name,
-    });
+    const prompt = tCard(
+      SCHEDULE_CARD_I18N,
+      lang,
+      pointCount === 1 ? "clear_confirm_prompt_one" : "clear_confirm_prompt",
+      {
+        count: pointCount,
+        unit: payload.name,
+      },
+    );
     return html`
       <div
         id="${this._uid}-clear-confirm"
         class="mv-confirm-bar is-danger"
         role="region"
         aria-label=${labels.btn_clear_all}
-        @keydown=${this._clearConfirm.handleKeydown}
+        @keydown=${this._confirm.handleKeydown}
       >
         <span>${prompt}</span>
         <div class="mv-confirm-actions">
@@ -1230,7 +1303,7 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
             type="button"
             class="mv-btn-secondary sc-clear-cancel-btn"
             ?disabled=${this._clearing}
-            @click=${this._clearConfirm.cancel}
+            @click=${this._confirm.cancel}
           >
             <span>${common.cancel}</span>
           </button>
@@ -1340,16 +1413,22 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
                       : nothing
                   }
                   ${segments.map((seg) => {
-                    const segLabel =
-                      seg.widthPct >= 14
-                        ? formatScheduleModeShort(
-                            seg.mode,
-                            seg.supplyAirflow,
-                            seg.extractAirflow,
-                            payload.preset_airflows,
-                            lang,
-                          )
-                        : "";
+                    const candidateLabel = formatScheduleModeShort(
+                      seg.mode,
+                      seg.supplyAirflow,
+                      seg.extractAirflow,
+                      payload.preset_airflows,
+                      lang,
+                    );
+                    const trackWidthPx =
+                      this._cardWidth > 0 ? Math.max(120, this._cardWidth - 108) : 320;
+                    const segLabel = shouldShowTimelineSegmentLabel(
+                      seg.widthPct,
+                      candidateLabel,
+                      trackWidthPx,
+                    )
+                      ? candidateLabel
+                      : "";
                     return html`
                       <span
                         class="sc-seg sc-seg-${seg.tone} ${seg.isCarryOver ? "is-carryover" : ""}"
@@ -1545,81 +1624,159 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
                   tCard(SCHEDULE_CARD_I18N, lang, "day_empty", { day: fullDay }),
                   "mdi:calendar-blank-outline",
                 )
-              : html`
-                  <div class="mv-divider-list">
-                    ${visiblePts.map((point) => {
-                      const tone = scheduleModeTone(point.mode);
-                      const timeStr = formatScheduleTime(point.hour, point.minute);
-                      const timePrefix = this._showAll
-                        ? `${weekdayShortLabel(point.day_of_week, lang)} ${timeStr}`
-                        : timeStr;
-                      const modeSummary = formatScheduleModeSummary(
-                        point.mode,
-                        point.supply_airflow,
-                        point.extract_airflow,
-                        payload.preset_airflows,
-                        lang,
-                      );
-                      const isDeleting = this._deletingSlot === point.slot;
-                      const isEditingRow = this._draft !== null && this._formAnchor === point.slot;
-                      return html`
-                        <div class="mv-divider-item sc-point-row" data-slot=${point.slot}>
-                          <div class="sc-point-info">
-                            <span
-                              class="sc-point-swatch sc-seg-${tone}"
-                              aria-hidden="true"
-                            ></span>
-                            <span class="sc-point-time">${timePrefix}</span>
-                            <span class="sc-point-mode">${modeSummary}</span>
+              : this._showAll
+                ? html`
+                    <div>
+                      ${groupPointsByWeekday(sortedPoints).map(
+                        (group) => html`
+                          <div class="sc-day-group" data-day-group=${group.day}>
+                            <div class="sc-day-group-head">
+                              <span>${weekdayFullLabel(group.day, lang)}</span>
+                              <span class="sc-detail-count">${group.points.length}</span>
+                            </div>
+                            <div class="mv-divider-list">
+                              ${group.points.map((point) =>
+                                this._renderPointRow(
+                                  payload,
+                                  point,
+                                  lang,
+                                  effectiveAvailable,
+                                  busy,
+                                  false,
+                                ),
+                              )}
+                            </div>
                           </div>
-                          ${
-                            payload.can_manage
-                              ? html`
-                                  <div class="sc-point-actions">
-                                    <button
-                                      type="button"
-                                      class="mv-chip sc-point-edit ${isEditingRow ? "is-active" : ""}"
-                                      aria-expanded=${isEditingRow ? "true" : "false"}
-                                      aria-controls=${isEditingRow ? `${this._uid}-form-panel` : nothing}
-                                      aria-label=${tCard(
-                                        SCHEDULE_CARD_I18N,
-                                        lang,
-                                        "edit_point_aria",
-                                        {
-                                          time: timePrefix,
-                                        },
-                                      )}
-                                      ?disabled=${!effectiveAvailable || busy}
-                                      @click=${() => this._openEditForm(point)}
-                                    >
-                                      <ha-icon icon="mdi:pencil-outline" aria-hidden="true"></ha-icon>
-                                    </button>
-                                    <button
-                                      type="button"
-                                      class="mv-chip sc-point-del"
-                                      aria-label=${tCard(
-                                        SCHEDULE_CARD_I18N,
-                                        lang,
-                                        "delete_point_aria",
-                                        { time: timePrefix },
-                                      )}
-                                      aria-busy=${isDeleting ? "true" : nothing}
-                                      ?disabled=${!effectiveAvailable || busy}
-                                      @click=${() => void this._onDeletePoint(point)}
-                                    >
-                                      <ha-icon icon="mdi:trash-can-outline" aria-hidden="true"></ha-icon>
-                                    </button>
-                                  </div>
-                                `
-                              : nothing
-                          }
-                          ${isEditingRow ? this._renderScheduleFormFragment(payload, lang) : nothing}
-                        </div>
-                      `;
-                    })}
-                  </div>
-                `
+                        `,
+                      )}
+                    </div>
+                  `
+                : html`
+                    <div class="mv-divider-list">
+                      ${visiblePts.map((point) =>
+                        this._renderPointRow(payload, point, lang, effectiveAvailable, busy, false),
+                      )}
+                    </div>
+                  `
         }
+      </div>
+    `;
+  }
+
+  private _renderPointRow(
+    payload: UnitSchedulePayload,
+    point: ScheduleSwitchPointPayload,
+    lang: string,
+    effectiveAvailable: boolean,
+    busy: boolean,
+    includeDayPrefix: boolean,
+  ): TemplateResult {
+    const labels = resolveCardLabels(SCHEDULE_CARD_I18N, lang);
+    const common = resolveCardLabels(COMMON_UI_I18N, lang);
+    const tone = scheduleModeTone(point.mode);
+    const timeStr = formatScheduleTime(point.hour, point.minute);
+    const timePrefix = includeDayPrefix
+      ? `${weekdayShortLabel(point.day_of_week, lang)} ${timeStr}`
+      : timeStr;
+    const modeSummary = formatScheduleModeSummary(
+      point.mode,
+      point.supply_airflow,
+      point.extract_airflow,
+      payload.preset_airflows,
+      lang,
+    );
+    const isDeleting = this._deletingSlot === point.slot;
+    const isEditingRow = this._draft !== null && this._formAnchor === point.slot;
+    const isConfirmingDelete = this._confirm.is(point.slot);
+
+    return html`
+      <div class="mv-divider-item sc-point-row" data-slot=${point.slot}>
+        <div class="sc-point-info">
+          <span class="sc-point-swatch sc-seg-${tone}" aria-hidden="true"></span>
+          <span class="sc-point-time">${timePrefix}</span>
+          <span class="sc-point-mode">${modeSummary}</span>
+        </div>
+        ${
+          payload.can_manage
+            ? html`
+                <div class="sc-point-actions">
+                  <button
+                    type="button"
+                    class="mv-chip sc-point-edit ${isEditingRow ? "is-active" : ""}"
+                    aria-expanded=${isEditingRow ? "true" : "false"}
+                    aria-controls=${isEditingRow ? `${this._uid}-form-panel` : nothing}
+                    aria-label=${tCard(SCHEDULE_CARD_I18N, lang, "edit_point_aria", {
+                      time: timePrefix,
+                    })}
+                    ?disabled=${!effectiveAvailable || busy}
+                    @click=${() => this._openEditForm(point)}
+                  >
+                    <ha-icon icon="mdi:pencil-outline" aria-hidden="true"></ha-icon>
+                  </button>
+                  <button
+                    type="button"
+                    class="mv-chip sc-point-del"
+                    aria-expanded=${isConfirmingDelete ? "true" : "false"}
+                    aria-controls=${isConfirmingDelete ? `${this._uid}-del-confirm-${point.slot}` : nothing}
+                    aria-label=${tCard(SCHEDULE_CARD_I18N, lang, "delete_point_aria", {
+                      time: timePrefix,
+                    })}
+                    aria-busy=${isDeleting ? "true" : nothing}
+                    ?disabled=${!effectiveAvailable || busy}
+                    @click=${() =>
+                      isConfirmingDelete
+                        ? this._confirm.close(false)
+                        : this._openDeleteConfirm(point)}
+                  >
+                    <ha-icon icon="mdi:trash-can-outline" aria-hidden="true"></ha-icon>
+                  </button>
+                </div>
+              `
+            : nothing
+        }
+        ${
+          isConfirmingDelete
+            ? html`
+                <div
+                  id="${this._uid}-del-confirm-${point.slot}"
+                  class="mv-confirm-bar is-danger sc-point-delete-confirm"
+                  role="region"
+                  aria-label=${tCard(SCHEDULE_CARD_I18N, lang, "delete_point_aria", {
+                    time: timePrefix,
+                  })}
+                  @keydown=${this._confirm.handleKeydown}
+                >
+                  <span>
+                    ${tCard(SCHEDULE_CARD_I18N, lang, "delete_confirm_prompt", {
+                      day: weekdayFullLabel(point.day_of_week, lang),
+                      time: timeStr,
+                    })}
+                  </span>
+                  <div class="mv-confirm-actions">
+                    <button
+                      type="button"
+                      class="mv-btn-secondary sc-delete-cancel-btn"
+                      ?disabled=${isDeleting}
+                      @click=${this._confirm.cancel}
+                    >
+                      <span>${common.cancel}</span>
+                    </button>
+                    <button
+                      type="button"
+                      class="mv-btn-primary"
+                      data-delete-confirm
+                      aria-busy=${isDeleting ? "true" : nothing}
+                      ?disabled=${isDeleting || !effectiveAvailable}
+                      @click=${() => void this._onDeletePoint(point)}
+                    >
+                      <span>${labels.delete_confirm_btn}</span>
+                    </button>
+                  </div>
+                </div>
+              `
+            : nothing
+        }
+        ${isEditingRow ? this._renderScheduleFormFragment(payload, lang) : nothing}
       </div>
     `;
   }
@@ -1657,6 +1814,16 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
           });
 
     const headerHidden = this._config.show_header === false;
+    const manualOverrideActive = resolveScheduleManualOverride(data, this._widget.hass);
+    const clockWarning = resolveScheduleClockWarning(data, this._config, this._widget.hass);
+    const clockWarningKey =
+      clockWarning === "no_ntp"
+        ? "clock_warning_no_ntp"
+        : clockWarning === "tz_mismatch"
+          ? "clock_warning_tz_mismatch"
+          : clockWarning === "clock_drift"
+            ? "clock_warning_clock_drift"
+            : null;
 
     return html`
       <ha-card>
@@ -1671,17 +1838,63 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
           ${renderLiveRegion({
             role: "alert",
             politeness: "assertive",
-            content: this._actionError
-              ? renderDismissibleErrorBox(
-                  this._actionError,
-                  common.close,
-                  () => {
-                    this._actionError = null;
-                  },
-                  null,
-                )
-              : nothing,
+            content: this._conflictDetected
+              ? html`
+                  <div class="sc-conflict-bar">
+                    <span class="sc-conflict-text">
+                      <ha-icon icon="mdi:sync-alert" aria-hidden="true"></ha-icon>
+                      <span>${labels.conflict_recovery_notice}</span>
+                    </span>
+                    <button
+                      type="button"
+                      class="mv-btn-secondary"
+                      data-action="resync"
+                      ?disabled=${this._refreshing || !this._isEffectiveAvailable(data)}
+                      @click=${() => void this._onRefreshSchedule(true)}
+                    >
+                      <ha-icon icon="mdi:refresh" aria-hidden="true"></ha-icon>
+                      <span>${labels.conflict_resync_btn}</span>
+                    </button>
+                  </div>
+                `
+              : this._actionError
+                ? renderDismissibleErrorBox(
+                    this._actionError,
+                    common.close,
+                    () => {
+                      this._actionError = null;
+                    },
+                    null,
+                  )
+                : nothing,
           })}
+
+          ${
+            manualOverrideActive || clockWarningKey
+              ? html`
+                  <div class="sc-status-notices" role="status" aria-live="polite">
+                    ${
+                      manualOverrideActive
+                        ? renderAlertRow({
+                            severity: "info",
+                            icon: "mdi:hand-back-left-outline",
+                            title: labels.manual_override_notice,
+                          })
+                        : nothing
+                    }
+                    ${
+                      clockWarningKey
+                        ? renderAlertRow({
+                            severity: "warning",
+                            icon: "mdi:clock-alert-outline",
+                            title: labels[clockWarningKey],
+                          })
+                        : nothing
+                    }
+                  </div>
+                `
+              : nothing
+          }
 
           ${
             !this._isEffectiveAvailable(data) && headerHidden

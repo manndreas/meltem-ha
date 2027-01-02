@@ -45,9 +45,9 @@ import {
 } from "../src/cards/system_health/system-health-logic.ts";
 import {
   buildControlCurveGeometry,
-  buildOrderedSettingWrites,
   buildSettingsBatchPayload,
   type CurveKind,
+  collectSettingWrites,
   computeDirtyKeys,
   effectiveSettingValue,
   effectiveSwitchValue,
@@ -279,7 +279,7 @@ describe("prototype-pollution lookup hygiene", () => {
     }
     expect(computeDirtyKeys(settingsPayload, protoDrafts)).toEqual([]);
     expect(validateSettingDrafts(settingsPayload, protoDrafts)).toEqual([]);
-    expect(buildOrderedSettingWrites(settingsPayload, protoDrafts)).toEqual([]);
+    expect(collectSettingWrites(settingsPayload, protoDrafts)).toEqual([]);
     const swField = settingsPayload.device_switches.standby_close_flaps;
     expect(effectiveSwitchValue(swField, protoDrafts)).toBe(true);
     expect(effectiveSettingValue(settingsPayload.humidity_settings[0], protoDrafts)).toBe(60);

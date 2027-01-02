@@ -13,7 +13,9 @@ import { html, nothing, type PropertyValues, type TemplateResult } from "lit";
 import "../../components/airflow_slider.ts";
 import "../../components/tooltip.ts";
 import { AnimationVisibilityController } from "../../controllers/animation_visibility.ts";
+import { EscapeController } from "../../controllers/escape.ts";
 import { FlowAnimationController } from "../../controllers/flow_animation.ts";
+import { OutsidePointerController } from "../../controllers/outside_pointer.ts";
 import { extractHaErrorMessage } from "../../errors.ts";
 import { COMMON_UI_I18N } from "../../generated/i18n/common.ts";
 import { ROOM_CARD_I18N } from "../../generated/i18n/room.ts";
@@ -40,6 +42,7 @@ import {
 } from "../base_card.ts";
 import { renderCardChromeState, renderLiveRegion, renderPostLoadErrorBanner } from "../chrome.ts";
 import { cardMeta } from "../meta.ts";
+import { PopoutPositionController } from "../popout_position.ts";
 import {
   buildEntityWatchKey,
   callHaService,
@@ -58,6 +61,7 @@ import {
   renderRoomAlerts,
   renderRoomHeader,
   renderRoomHero,
+  renderRoomMeasuredNote,
   renderRoomSliders,
   renderRoomStatusStrip,
   renderRoomToolbar,
@@ -196,9 +200,11 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
   private _linkToggleGen = 0;
   private _linkToggleInFlight = false;
   private _currentFanRate = 0;
-  private _modeMenuDoc: Document | null = null;
   private readonly _animVis: AnimationVisibilityController;
   private readonly _flowAnim: FlowAnimationController;
+  private readonly _escape: EscapeController;
+  private readonly _outsidePointer: OutsidePointerController;
+  private readonly _popoutPosition: PopoutPositionController;
 
   constructor() {
     super({
@@ -215,6 +221,9 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
     this._modeMenuOpen = false;
     this._animVis = new AnimationVisibilityController(this);
     this._flowAnim = new FlowAnimationController(this);
+    this._escape = new EscapeController(this);
+    this._outsidePointer = new OutsidePointerController(this, { includeClick: true });
+    this._popoutPosition = new PopoutPositionController(this);
   }
 
   protected override _normalizeConfig(raw: Record<string, unknown>): RoomCardConfig {
@@ -300,11 +309,35 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
   override disconnectedCallback(): void {
     super.disconnectedCallback();
     this._resetTransientState(false);
+    this._escape.stop();
+    this._outsidePointer.stop();
+    this._popoutPosition.stop();
   }
 
   protected override updated(changed: PropertyValues): void {
     super.updated(changed);
+    this._syncModeMenuControllers();
     this._syncFanAnimation();
+  }
+
+  private _syncModeMenuControllers(): void {
+    const active = this.isConnected && this._modeMenuOpen;
+    this._escape.sync(active, this._onModeMenuEscape);
+    this._outsidePointer.sync(active, this._onModeMenuOutsideEvent, (path) => {
+      const anchor = this.shadowRoot?.querySelector(".mv-mode-menu-anchor");
+      return Boolean(anchor && path.includes(anchor));
+    });
+    this._popoutPosition.sync(active, () => [
+      {
+        panel: this.shadowRoot?.querySelector<HTMLElement>(".mv-mode-menu"),
+        anchor: this.shadowRoot?.querySelector<HTMLElement>(".mv-mode-trigger"),
+        preferredPlacement: "below",
+        topLayer: true,
+        align: "start",
+        minWidth: 248,
+        maxHeight: 420,
+      },
+    ]);
   }
 
   private _syncFanAnimation(): void {
@@ -410,35 +443,31 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
     );
   }
 
-  private _detachModeMenuListeners(): void {
-    const doc = this._modeMenuDoc;
-    if (!doc) return;
-    this._modeMenuDoc = null;
-    doc.removeEventListener("pointerdown", this._onModeMenuOutsideEvent);
-    doc.removeEventListener("click", this._onModeMenuOutsideEvent);
-  }
-
-  private _attachModeMenuListeners(): void {
-    const doc = this.ownerDocument ?? (typeof document !== "undefined" ? document : null);
-    if (!doc || this._modeMenuDoc === doc) return;
-    this._detachModeMenuListeners();
-    this._modeMenuDoc = doc;
-    doc.addEventListener("pointerdown", this._onModeMenuOutsideEvent);
-    doc.addEventListener("click", this._onModeMenuOutsideEvent);
-  }
-
-  private readonly _onModeMenuOutsideEvent = (ev: Event): void => {
-    if (!this._modeMenuOpen) return;
-    const anchor = this.shadowRoot?.querySelector(".mv-mode-menu-anchor");
-    if (anchor && typeof ev.composedPath === "function" && ev.composedPath().includes(anchor)) {
+  private readonly _onModeMenuEscape = (ev: KeyboardEvent): void => {
+    if (
+      !this._modeMenuOpen ||
+      ev.key !== "Escape" ||
+      ev.defaultPrevented ||
+      ev.isComposing ||
+      ev.repeat ||
+      ev.altKey ||
+      ev.ctrlKey ||
+      ev.metaKey ||
+      ev.shiftKey
+    ) {
       return;
     }
+    ev.preventDefault();
+    this._closeModeMenu(true);
+  };
+
+  private readonly _onModeMenuOutsideEvent = (): void => {
+    if (!this._modeMenuOpen) return;
     this._closeModeMenu(false);
   };
 
   private _openModeMenu(focusTarget: "none" | "first" | "last"): void {
     this._modeMenuOpen = true;
-    this._attachModeMenuListeners();
     if (focusTarget === "first") {
       focusShadowElement(this, ".mv-mode-menu .mv-menu-item");
     } else if (focusTarget === "last") {
@@ -460,7 +489,9 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
   private _closeModeMenu(restoreFocus: boolean): void {
     const wasOpen = this._modeMenuOpen;
     this._modeMenuOpen = false;
-    this._detachModeMenuListeners();
+    this._escape.stop();
+    this._outsidePointer.stop();
+    this._popoutPosition.stop();
     if (restoreFocus && wasOpen) {
       this.shadowRoot?.querySelector<HTMLElement>(".mv-mode-trigger")?.focus?.();
     }
@@ -873,7 +904,8 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
     const hass = this._widget.hass;
     const intensiveEntity = cleanEntityId(data.entities.intensive);
     if (!hass || this._busy || !isRoomEffectivelyAvailable(data) || !intensiveEntity) return;
-    const turnOn = desiredTurnOn ?? !data.intensive_active;
+    const effective = this._effectiveData(data);
+    const turnOn = desiredTurnOn ?? !effective.intensive_active;
     this._lastWriteIntent = { kind: "intensive", turnOn };
     const roomLabels = resolveCardLabels(ROOM_CARD_I18N, this._lang());
     await this._runAction(
@@ -970,6 +1002,7 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
     common: CommonLabels,
     lang: string,
     err: string | null,
+    hasDisplayedFrostAlert: boolean,
   ): RoomRenderView {
     const layout = resolveRoomLayout(this._config);
     const isTile = layout === "tile";
@@ -1115,6 +1148,7 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
       hasDivergence,
       isAutomatedMode,
       isFrostLocked,
+      hasDisplayedFrostAlert,
       isStopped,
       isRunning,
       powerAriaLabel,
@@ -1141,7 +1175,7 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
       moreInfoEntity,
       kpiMode: resolveRoomKpiMode(this._config),
       isPreviewing,
-      isAutoModulated: isAutomatedMode && data.level_source === "measured",
+      isAutoModulated: isAutomatedMode,
       err,
       writeAnnouncement,
     };
@@ -1169,45 +1203,22 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
       return chrome;
     }
     const resolvedData = data as RoomOverviewPayload;
-
-    const view = this._buildRenderView(resolvedData, room, common, lang, err);
-    this._currentFanRate = view.fanVisual.playbackRate;
-    if (view.layout === "tile") {
-      return renderRoomTileLayout({
-        host: this,
-        hass: this._widget.hass,
-        view,
-        busy: this._busy,
-        animPaused: this._animVis.paused,
-        previewSupply: this._previewSupply,
-        onRetryLoad: this._widget.retry,
-        onTogglePower: this._handleTogglePower,
-        onCoupledPreview: (value) => {
-          this._previewSupply = value;
-          this._previewExtract = value;
-        },
-        onCoupledCancel: () => {
-          this._previewSupply = null;
-          this._previewExtract = null;
-        },
-        onCoupledCommit: (value) => {
-          void this._sendAirflow(resolvedData, value, value, { suppressSuccessToast: true });
-        },
-      });
-    }
-
+    const layout = resolveRoomLayout(this._config);
+    const kpiMode = resolveRoomKpiMode(this._config);
+    const showHeader = this._config.show_header !== false;
+    const effectiveAvailable = isRoomEffectivelyAvailable(resolvedData);
     const hasMoldRiskChip =
-      view.kpiMode !== "none" &&
-      view.effectiveAvailable &&
+      kpiMode !== "none" &&
+      effectiveAvailable &&
       (resolvedData.mold_risk === "high" ||
-        (!view.compact && resolvedData.mold_risk === "elevated"));
+        (layout !== "compact" && resolvedData.mold_risk === "elevated"));
     const roomInitializing = isRoomInitializing(resolvedData);
     let displayedAlerts: readonly AlertItemPayload[] = resolvedData.alerts.filter((alert) => {
       if (hasMoldRiskChip && alert.code === "unit_mold_risk") return false;
-      if ((view.showHeader || roomInitializing) && alert.code === "unit_offline") return false;
+      if ((showHeader || roomInitializing) && alert.code === "unit_offline") return false;
       return true;
     });
-    if (!view.showHeader && !view.effectiveAvailable) {
+    if (!showHeader && !effectiveAvailable) {
       if (
         resolvedData.gateway_connected === false &&
         !displayedAlerts.some((alert) => alert.code === "gateway_offline")
@@ -1241,6 +1252,45 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
           ...displayedAlerts,
         ];
       }
+    }
+    const hasDisplayedFrostAlert =
+      layout !== "tile" &&
+      displayedAlerts.some(
+        (alert) =>
+          alert.code === "unit_frost" && Boolean(alert.title.trim() || alert.detail.trim()),
+      );
+
+    const view = this._buildRenderView(
+      resolvedData,
+      room,
+      common,
+      lang,
+      err,
+      hasDisplayedFrostAlert,
+    );
+    this._currentFanRate = view.fanVisual.playbackRate;
+    if (view.layout === "tile") {
+      return renderRoomTileLayout({
+        host: this,
+        hass: this._widget.hass,
+        view,
+        busy: this._busy,
+        animPaused: this._animVis.paused,
+        previewSupply: this._previewSupply,
+        onRetryLoad: this._widget.retry,
+        onTogglePower: this._handleTogglePower,
+        onCoupledPreview: (value) => {
+          this._previewSupply = value;
+          this._previewExtract = value;
+        },
+        onCoupledCancel: () => {
+          this._previewSupply = null;
+          this._previewExtract = null;
+        },
+        onCoupledCommit: (value) => {
+          void this._sendAirflow(resolvedData, value, value, { suppressSuccessToast: true });
+        },
+      });
     }
 
     return html`
@@ -1291,6 +1341,7 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
               onCommitAirflow: (d, supply, extract) =>
                 void this._sendAirflow(d, supply, extract, { suppressSuccessToast: true }),
             })}
+            ${renderRoomMeasuredNote(view)}
           </div>
           ${renderRoomToolbar(view, {
             host: this,

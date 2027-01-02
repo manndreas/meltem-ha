@@ -25,8 +25,10 @@ from .const import (
     APP_PROGRAM_OPERATION_MODES,
     DOMAIN,
     OPERATION_MODE_OFF,
+    OPERATION_MODE_UNBALANCED,
     SENSOR_OPERATION_MODES,
 )
+from .levels import levels_balanced
 from .modbus_helpers import MeltemModbusError
 from .mode_codec import operation_mode_options
 from .models import MeltemIntegrationConfigEntry, RoomConfig, RoomState
@@ -207,7 +209,9 @@ class SelfTestCoordinator(Protocol):
 
     async def async_set_operation_mode(self, room_key: str, operation_mode: str) -> None: ...
 
-    async def async_set_time_program(self, room_key: str, enabled: bool) -> None: ...
+    async def async_set_time_program(
+        self, room_key: str, enabled: bool, *, verify_non_empty: bool = True
+    ) -> None: ...
 
 
 def _make_step_result(
@@ -352,7 +356,7 @@ class SelfTestRunner:
         self._snapshot = SelfTestSnapshot()
         self._running = False
         self._cancel_event = asyncio.Event()
-        self._task: asyncio.Task[None] | None = None
+        self._task: asyncio.Task[Any] | None = None
 
     @property
     def is_running(self) -> bool:
@@ -411,12 +415,30 @@ class SelfTestRunner:
                 translation_domain=DOMAIN,
                 translation_key="self_test_already_running",
             )
-        pairing = getattr(self._coordinator, "pairing", None)
-        if pairing is not None and getattr(pairing, "is_running", False) is True:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="pairing_already_running",
-            )
+        from .coordinator.gateway_management import (
+            GatewayMaintenanceState,
+            is_soft_reboot_in_progress,
+        )
+
+        claim = getattr(self._coordinator, "claim_maintenance_state", None)
+        if callable(claim):
+            claim(GatewayMaintenanceState.SELF_TEST)
+        else:
+            pairing = getattr(self._coordinator, "pairing", None)
+            if pairing is not None and (
+                getattr(pairing, "is_running", False) is True
+                or getattr(getattr(pairing, "snapshot", None), "status", None)
+                == "awaiting_completion"
+            ):
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN,
+                    translation_key="pairing_already_running",
+                )
+            if is_soft_reboot_in_progress(self._coordinator):
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN,
+                    translation_key="gateway_communication_failed",
+                )
         self._running = True
         self._cancel_event = asyncio.Event()
         self._snapshot = SelfTestSnapshot(
@@ -436,6 +458,8 @@ class SelfTestRunner:
     def _finish_snapshot(
         self, status: SelfTestRunStatus, reports: Sequence[SelfTestUnitReport]
     ) -> SelfTestSnapshot:
+        from .coordinator.gateway_management import GatewayMaintenanceState
+
         self._snapshot = replace(
             self._snapshot,
             status=status,
@@ -446,6 +470,9 @@ class SelfTestRunner:
             units=tuple(reports),
         )
         self._running = False
+        release = getattr(self._coordinator, "release_maintenance_state", None)
+        if callable(release):
+            release(GatewayMaintenanceState.SELF_TEST)
         self._notify_update()
         return self._snapshot
 
@@ -453,7 +480,13 @@ class SelfTestRunner:
         """Run the self-test sequentially across the selected units."""
 
         target_rooms = self._prepare_run(room_keys)
-        return await self._async_execute_run(target_rooms)
+        current_task = asyncio.current_task()
+        self._task = current_task
+        try:
+            return await self._async_execute_run(target_rooms)
+        finally:
+            if self._task is current_task:
+                self._task = None
 
     def start_background(
         self,
@@ -498,18 +531,19 @@ class SelfTestRunner:
         return True
 
     async def async_shutdown(self) -> None:
-        """Request cancellation and wait briefly for an active background task to restore."""
+        """Request cancellation and wait briefly for an active task to restore."""
 
         self._cancel_event.set()
         task = self._task
-        if task is None or task.done():
-            self._task = None
+        if task is None or task.done() or task is asyncio.current_task():
+            if task is not asyncio.current_task():
+                self._task = None
             return
-        timeout = self._restore_timeout_seconds + 2.0
+        timeout = max(0.0, self._restore_timeout_seconds + 2.0)
         _done, pending = await asyncio.wait({task}, timeout=timeout)
         if pending:
             task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
+            with contextlib.suppress(asyncio.CancelledError, Exception):
                 await task
 
     async def _async_execute_run(self, target_rooms: tuple[RoomConfig, ...]) -> SelfTestSnapshot:
@@ -572,7 +606,11 @@ class SelfTestRunner:
 
     def _capture_saved_state(self, room: RoomConfig, state: RoomState) -> _SavedUnitState:
         flow_control_fresh = self._coordinator.read_group_fresh(room.key, "flow_control")
-        preset_mode = state.preset_mode if state.preset_mode in _RESTORABLE_PRESET_MODES else None
+        preset_mode = (
+            state.preset_mode
+            if flow_control_fresh and state.preset_mode in _RESTORABLE_PRESET_MODES
+            else None
+        )
         raw_mode = state.operation_mode if flow_control_fresh else None
         if raw_mode in _RESTORABLE_AUTOMATED_MODES and raw_mode not in operation_mode_options(room):
             operation_mode = None
@@ -583,6 +621,15 @@ class SelfTestRunner:
         extract_level = (
             effective_extract if effective_extract is not None else state.extract_air_flow
         )
+        if (
+            supply_level is not None
+            and extract_level is not None
+            and operation_mode != OPERATION_MODE_UNBALANCED
+            and levels_balanced(supply_level, extract_level)
+        ):
+            balanced = round((supply_level + extract_level) / 2)
+            supply_level = balanced
+            extract_level = balanced
         scheduler_state = (
             state.mode_status_raw[6]
             if state.mode_status_raw is not None and len(state.mode_status_raw) >= 7
@@ -598,11 +645,61 @@ class SelfTestRunner:
             ),
         )
 
+    def _refresh_succeeded(
+        self,
+        room: RoomConfig,
+        previous_state: RoomState | None,
+        refreshed: RoomState,
+    ) -> bool:
+        """Return whether a self-test refresh produced fresh flow and status reads."""
+
+        client = getattr(self._coordinator, "client", None)
+        read_quarantined = getattr(client, "read_quarantined", None) if client is not None else None
+        if callable(read_quarantined) and read_quarantined(room.slave) is True:
+            return False
+        if not refreshed.group_read_health:
+            return True
+        if previous_state is not None and refreshed is previous_state:
+            return False
+        for group_key in ("flow", "status"):
+            health = refreshed.read_health_for(group_key)
+            if health.last_attempt is None and client is None:
+                continue
+            if (
+                health.consecutive_failures > 0
+                or health.last_error is not None
+                or health.last_successful_read is None
+                or health.last_successful_read != health.last_attempt
+                or not self._coordinator.read_group_fresh(room.key, group_key)
+            ):
+                return False
+        return True
+
+    async def _async_refresh_fresh_state(
+        self,
+        room: RoomConfig,
+        *,
+        raise_on_stale: bool,
+    ) -> RoomState | None:
+        """Refresh ``room`` and refuse stale cached values when the live read failed."""
+
+        previous_state = self._coordinator.safe_data.get(room.key)
+        refreshed = await self._coordinator.async_refresh_room_for_self_test(room.key)
+        if refreshed is None:
+            return None
+        if not self._refresh_succeeded(room, previous_state, refreshed):
+            if raise_on_stale:
+                raise MeltemModbusError(
+                    f"Self-test refresh for room {room.key} failed to produce fresh readings"
+                )
+            return None
+        return refreshed
+
     async def _async_preflight(self, room: RoomConfig) -> _SavedUnitState | SelfTestSkipReason:
         """Run a live read and ensure the unit is safe and restorable before writing."""
 
         try:
-            state = await self._coordinator.async_refresh_room_for_self_test(room.key)
+            state = await self._async_refresh_fresh_state(room, raise_on_stale=False)
         except HomeAssistantError, MeltemModbusError:
             return "unit_unavailable"
 
@@ -612,7 +709,7 @@ class SelfTestRunner:
             return "frost_protection_active"
         if state.error_status is True or state.device_fault is True:
             return "unit_fault_active"
-        if state.intensive_active is True:
+        if state.intensive_active is True or state.external_override_active is True:
             return "intensive_active"
 
         saved = self._capture_saved_state(room, state)
@@ -669,7 +766,11 @@ class SelfTestRunner:
                     break
         finally:
             if wrote_any:
-                restored, restore_error = await self._async_restore_unit(room, saved)
+                restored, restore_error = await self._async_restore_unit(
+                    room,
+                    saved,
+                    frost_aborted=abort_reason == "frost_protection_active",
+                )
 
         return SelfTestUnitReport(
             room_key=room.key,
@@ -733,7 +834,7 @@ class SelfTestRunner:
         """Poll fresh room state for one self-test tick or return an abort outcome."""
 
         try:
-            refreshed = await self._coordinator.async_refresh_room_for_self_test(room.key)
+            refreshed = await self._async_refresh_fresh_state(room, raise_on_stale=True)
         except HomeAssistantError, MeltemModbusError:
             return (
                 _make_step_result(
@@ -908,16 +1009,43 @@ class SelfTestRunner:
                 )
 
     async def _async_restore_unit(
-        self, room: RoomConfig, saved: _SavedUnitState
+        self,
+        room: RoomConfig,
+        saved: _SavedUnitState,
+        *,
+        frost_aborted: bool = False,
     ) -> tuple[bool, str | None]:
         """Restore the unit's captured pre-test state unless polling has stopped."""
 
         if self._coordinator.polling_stopped:
             return (False, "polling_stopped")
 
+        restore_task: asyncio.Task[tuple[bool, str | None]] = asyncio.create_task(
+            self._async_run_bounded_restore(room, saved, frost_aborted=frost_aborted)
+        )
+        cancelled = False
+        while not restore_task.done():
+            try:
+                await asyncio.wait({restore_task})
+            except asyncio.CancelledError:
+                cancelled = True
+        if cancelled:
+            if not restore_task.cancelled():
+                restore_task.exception()
+            raise asyncio.CancelledError
+        return restore_task.result()
+
+    async def _async_run_bounded_restore(
+        self,
+        room: RoomConfig,
+        saved: _SavedUnitState,
+        *,
+        frost_aborted: bool = False,
+    ) -> tuple[bool, str | None]:
+        timeout = max(0.0, self._restore_timeout_seconds)
         try:
-            async with asyncio.timeout(self._restore_timeout_seconds):
-                await self._async_apply_saved_state(room, saved)
+            async with asyncio.timeout(timeout):
+                await self._async_apply_saved_state(room, saved, frost_aborted=frost_aborted)
         except (HomeAssistantError, MeltemModbusError, TimeoutError) as err:
             error_message = str(err) or type(err).__name__
             _LOGGER.warning(
@@ -926,7 +1054,13 @@ class SelfTestRunner:
             return (False, error_message)
         return (True, None)
 
-    async def _async_apply_saved_state(self, room: RoomConfig, saved: _SavedUnitState) -> None:
+    async def _async_apply_saved_state(
+        self,
+        room: RoomConfig,
+        saved: _SavedUnitState,
+        *,
+        frost_aborted: bool = False,
+    ) -> None:
         if saved.preset_mode is not None and saved.preset_mode in _RESTORABLE_PRESET_MODES:
             await self._coordinator.async_set_preset_mode(room.key, saved.preset_mode)
         elif (
@@ -938,11 +1072,15 @@ class SelfTestRunner:
         elif saved.operation_mode == OPERATION_MODE_OFF:
             await self._coordinator.async_set_operation_mode(room.key, OPERATION_MODE_OFF)
         elif saved.supply_level is not None and saved.extract_level is not None:
-            await self._coordinator.async_set_airflow(
-                room.key, saved.supply_level, saved.extract_level
-            )
+            supply = saved.supply_level
+            extract = saved.extract_level
+            if frost_aborted and supply != extract:
+                balanced = round((supply + extract) / 2)
+                supply = balanced
+                extract = balanced
+            await self._coordinator.async_set_airflow(room.key, supply, extract)
         if saved.time_program_active:
-            await self._coordinator.async_set_time_program(room.key, True)
+            await self._coordinator.async_set_time_program(room.key, True, verify_non_empty=False)
 
     def _serialize_snapshot(
         self,

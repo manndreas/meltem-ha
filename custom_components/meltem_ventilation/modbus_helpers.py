@@ -360,9 +360,8 @@ def prepare_unit(
 
     unit.set_message_spacing(message_spacing)
     unit.require_timeout(timeout)
-    # PolicyUnit overrides the register requests the integration sends and
-    # hands every other ModbusUnit member to the wrapped unit via __getattr__,
-    # which the protocol check cannot see.
+    # PolicyUnit intentionally exposes only the allowlisted holding-register and
+    # lifecycle methods rather than the full raw ModbusUnit protocol surface.
     return cast(ModbusUnit, PolicyUnit(unit, unit_id, policy))
 
 

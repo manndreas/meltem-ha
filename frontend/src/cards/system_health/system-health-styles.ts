@@ -139,6 +139,7 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
     line-height: var(--mv-lh-tight);
     color: var(--primary-text-color, #212121);
     min-width: 0;
+    hyphens: auto;
     overflow-wrap: anywhere;
   }
 
@@ -178,6 +179,7 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
     font-weight: 600;
     line-height: 1.25;
     color: var(--mv-subtle-muted);
+    hyphens: auto;
     overflow-wrap: anywhere;
     max-width: 100%;
   }
@@ -394,6 +396,7 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
     font-weight: 600;
     line-height: var(--mv-lh-tight);
     color: var(--primary-text-color, #212121);
+    hyphens: auto;
     overflow-wrap: anywhere;
   }
 
@@ -562,6 +565,14 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
     white-space: nowrap;
   }
 
+  @container sh-health-card (max-width: 360px) {
+    .sh-group-name {
+      white-space: normal;
+      hyphens: auto;
+      overflow-wrap: anywhere;
+    }
+  }
+
   .sh-group-age {
     justify-self: end;
     font-size: var(--mv-font-s);
@@ -722,6 +733,15 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
     min-block-size: 36px;
   }
 
+  .sh-selftest-confirm {
+    box-sizing: border-box;
+    width: 100%;
+  }
+
+  .sh-selftest-confirm-submit {
+    gap: 5px;
+  }
+
   .sh-selftest-progress-wrap {
     display: flex;
     flex-direction: column;
@@ -791,8 +811,40 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
     color: var(--primary-text-color, #212121);
   }
 
+  .sh-selftest-table-wrap {
+    width: 100%;
+    max-width: 100%;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    -webkit-overflow-scrolling: touch;
+    border-radius: var(--mv-radius-s);
+    background:
+      linear-gradient(to right, var(--mv-surface-card) 30%, transparent) left center / 18px 100%
+        no-repeat local,
+      linear-gradient(to left, var(--mv-surface-card) 30%, transparent) right center / 18px 100%
+        no-repeat local,
+      radial-gradient(
+          farthest-side at 0 50%,
+          color-mix(in oklab, var(--primary-text-color, #212121) 18%, transparent),
+          transparent
+        )
+        left center / 10px 100% no-repeat scroll,
+      radial-gradient(
+          farthest-side at 100% 50%,
+          color-mix(in oklab, var(--primary-text-color, #212121) 18%, transparent),
+          transparent
+        )
+        right center / 10px 100% no-repeat scroll;
+  }
+
+  .sh-selftest-table-wrap:focus-visible {
+    outline: var(--mv-focus-ring);
+    outline-offset: 2px;
+  }
+
   .sh-selftest-table {
     width: 100%;
+    min-width: 244px;
     border-collapse: collapse;
     font-size: var(--mv-font-s);
     line-height: 1.3;
@@ -800,9 +852,16 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
     color: var(--primary-text-color, #212121);
   }
 
+  @container sh-health-card (max-width: 340px) {
+    .sh-selftest-table th,
+    .sh-selftest-table td {
+      padding: 4px 3px;
+    }
+  }
+
   .sh-selftest-table th,
   .sh-selftest-table td {
-    padding: 4px 3px;
+    padding: 4px 5px;
     text-align: start;
     vertical-align: middle;
     border-block-end: 1px solid var(--mv-divider);
@@ -811,6 +870,12 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
   .sh-selftest-table th {
     font-weight: 600;
     color: var(--mv-subtle-muted);
+    hyphens: auto;
+    overflow-wrap: anywhere;
+  }
+
+  .sh-selftest-table td {
+    white-space: nowrap;
   }
 
   .sh-selftest-table tbody tr:last-child td {
@@ -830,8 +895,56 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
     color: var(--mv-subtle-muted);
   }
 
-  .sh-report-issue-link {
+  .sh-report-issue-link,
+  .sh-report-issue-trigger,
+  .sh-report-issue-copy {
     gap: 5px;
+  }
+
+  .sh-issue-report-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-width: 0;
+    padding: 10px 12px;
+    border-radius: var(--mv-radius-m);
+    background: var(--mv-surface-tonal);
+  }
+
+  .sh-issue-preview {
+    box-sizing: border-box;
+    margin: 0;
+    width: 100%;
+    max-width: 100%;
+    max-height: 180px;
+    overflow: auto;
+    padding: 8px 10px;
+    border-radius: var(--mv-radius-s);
+    border: 1px solid var(--mv-divider);
+    background: var(--mv-surface-card);
+    color: var(--primary-text-color, #212121);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: var(--mv-font-s);
+    line-height: var(--mv-lh-normal);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+  }
+
+  .sh-issue-report-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .sh-issue-report-actions .mv-btn-secondary {
+    background: var(--mv-surface-card);
+    max-width: 100%;
+  }
+
+  .sh-report-issue-close {
+    margin-inline-start: auto;
   }
 
   .sh-hint {
@@ -939,7 +1052,9 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
     .sh-empty-onboarding,
     .sh-device-config-link,
     .sh-device-config-badge,
-    .sh-tech-detail {
+    .sh-tech-detail,
+    .sh-issue-report-panel,
+    .sh-issue-preview {
       border: 1px solid CanvasText;
     }
 

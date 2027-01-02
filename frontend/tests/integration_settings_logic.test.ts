@@ -5,6 +5,7 @@ import {
   computeDraftChanges,
   dinBaseNominal,
   draftFromPayload,
+  isUnauthorizedSettingsError,
   listTemperatureSensors,
   moveRoomOrderItem,
   orderedDraftRooms,
@@ -288,13 +289,14 @@ describe("integration-settings-logic", () => {
     const draft = draftFromPayload(payload);
     expect(validateIntegrationSettingsDraft(payload, draft)).toEqual([]);
 
-    // Invalid area, room volume, filter days, request rate
+    // Invalid area, room volume, filter days (in custom mode), request rate
     const bad = {
       ...draft,
       living_area_m2: "5",
       planner_moisture_protection_m3h: "120",
       planner_nominal_m3h: "80",
       room_volumes_m3: { ...draft.room_volumes_m3, living: "0", bath: "abc" },
+      filter_check_mode: "custom" as const,
       filter_check_days: "10.5",
       max_requests_per_second: "20",
     };
@@ -447,6 +449,7 @@ describe("integration-settings-logic", () => {
       outdoor_temperature_entity: "",
       room_volumes_m3: { living: "bad" }, // missing bath/office exercises ?? "" fallback
       surface_temperature_entities: {}, // missing living/bath exercises ?? "" fallback
+      filter_check_mode: "custom" as const,
       filter_check_days: "120.5",
       max_requests_per_second: "bad",
     };
@@ -553,5 +556,74 @@ describe("integration-settings-logic", () => {
       }),
     ).toBeNull();
     expect(previewTotalRoomVolume([], draft)).toBeNull();
+  });
+
+  it("ignores hidden filter_check_days when filter_check_mode is off or half_year", () => {
+    const payload = makePayload({ filter_check_mode: "half_year", filter_check_days: 182 });
+    const base = draftFromPayload(payload);
+
+    // Entering an invalid custom day count and returning to half_year/off must not block saving
+    // unrelated settings or mark filters dirty.
+    for (const mode of ["half_year", "off"] as const) {
+      for (const badDays of ["10", "", "10.5", "999"]) {
+        const draft = {
+          ...base,
+          living_area_m2: "155",
+          filter_check_mode: mode,
+          filter_check_days: badDays,
+        };
+        expect(validateIntegrationSettingsDraft(payload, draft)).toEqual([]);
+        const diff = computeDraftChanges(payload, draft);
+        if (mode === "half_year") {
+          expect(diff.dirtySections).toEqual(new Set(["physics"]));
+          expect(diff.count).toBe(1);
+          expect(buildSettingsPatch(payload, draft)).toEqual({ living_area_m2: 155 });
+        } else {
+          expect(diff.dirtySections).toEqual(new Set(["physics", "filters"]));
+          expect(diff.count).toBe(2);
+          expect(buildSettingsPatch(payload, draft)).toEqual({
+            living_area_m2: 155,
+            filter_check_mode: "off",
+          });
+        }
+      }
+    }
+
+    // Starting from custom mode, editing to an invalid day value, then switching to half_year
+    // clears the validation error and patches only filter_check_mode.
+    const customPayload = makePayload({ filter_check_mode: "custom", filter_check_days: 120 });
+    const switchedDraft = {
+      ...draftFromPayload(customPayload),
+      filter_check_days: "5",
+      filter_check_mode: "half_year" as const,
+    };
+    expect(validateIntegrationSettingsDraft(customPayload, switchedDraft)).toEqual([]);
+    expect(computeDraftChanges(customPayload, switchedDraft)).toEqual({
+      dirtySections: new Set(["filters"]),
+      count: 1,
+    });
+    expect(buildSettingsPatch(customPayload, switchedDraft)).toEqual({
+      filter_check_mode: "half_year",
+    });
+
+    // While filter_check_mode stays custom, out-of-range days remain rejected.
+    const stillCustom = { ...draftFromPayload(customPayload), filter_check_days: "5" };
+    expect(validateIntegrationSettingsDraft(customPayload, stillCustom).map((e) => e.kind)).toEqual(
+      ["filter_days"],
+    );
+  });
+
+  it("detects unauthorized integration-settings errors and non-admin HA users", () => {
+    expect(isUnauthorizedSettingsError("Unauthorized")).toBe(true);
+    expect(isUnauthorizedSettingsError("  Nicht autorisiert. ")).toBe(true);
+    expect(isUnauthorizedSettingsError("WS unavailable")).toBe(false);
+    expect(isUnauthorizedSettingsError(null)).toBe(false);
+    expect(isUnauthorizedSettingsError(undefined)).toBe(false);
+    expect(
+      isUnauthorizedSettingsError(null, { user: { is_admin: false } } as unknown as HomeAssistant),
+    ).toBe(true);
+    expect(
+      isUnauthorizedSettingsError(null, { user: { is_admin: true } } as unknown as HomeAssistant),
+    ).toBe(false);
   });
 });

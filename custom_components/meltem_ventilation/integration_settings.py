@@ -6,9 +6,10 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Final
 
+from homeassistant.core import valid_entity_id
 from homeassistant.exceptions import ServiceValidationError
 
-from .coercion import is_finite_number, is_strict_int, opt_str
+from .coercion import is_finite_number, is_strict_int, opt_str, valid_room_key
 from .const import (
     CONF_MAX_REQUESTS_PER_SECOND,
     CONF_ROOM_ORDER,
@@ -65,6 +66,8 @@ _PLANNER_FIELDS: Final[tuple[str, ...]] = (
     CONF_PLANNER_NOMINAL,
     CONF_PLANNER_INTENSIVE,
 )
+_MAX_ENTITY_ID_LENGTH: Final = 256
+_MAX_ROOM_CONFIG_ENTRIES: Final = 64
 
 
 @dataclass(frozen=True, slots=True)
@@ -95,10 +98,12 @@ def validate_sensor_entity_id(raw: object, *, field: str) -> str | None:
     cleaned = raw.strip()
     if not cleaned:
         return None
-    if any(ch.isspace() or not ch.isprintable() for ch in cleaned):
+    if len(cleaned) > _MAX_ENTITY_ID_LENGTH or any(
+        ch.isspace() or not ch.isprintable() for ch in cleaned
+    ):
         raise _invalid_input(f"{field} contains invalid characters")
     domain, separator, object_id = cleaned.partition(".")
-    if separator != "." or domain != "sensor" or not object_id or "." in object_id:
+    if separator != "." or domain != "sensor" or not object_id or not valid_entity_id(cleaned):
         raise _invalid_input(f"{field} must be a sensor.* entity ID")
     return cleaned
 
@@ -167,14 +172,16 @@ def _apply_dashboard_patch(
         if raw_order is None:
             options.pop(CONF_ROOM_ORDER, None)
         else:
-            if not isinstance(raw_order, list) or not all(
-                isinstance(item, str) for item in raw_order
+            if (
+                not isinstance(raw_order, list)
+                or len(raw_order) > _MAX_ROOM_CONFIG_ENTRIES
+                or not all(isinstance(item, str) for item in raw_order)
             ):
                 raise _invalid_input(f"{CONF_ROOM_ORDER} must be a list of room keys")
             cleaned = [
                 key
                 for key in parse_room_order(raw_order)
-                if not known_room_keys or key in known_room_keys
+                if valid_room_key(key) and (not known_room_keys or key in known_room_keys)
             ]
             if cleaned:
                 options[CONF_ROOM_ORDER] = cleaned
@@ -188,12 +195,16 @@ def _apply_room_volumes_patch(
     *,
     known_room_keys: frozenset[str],
 ) -> None:
-    if not isinstance(raw_volumes, Mapping):
+    if not isinstance(raw_volumes, Mapping) or len(raw_volumes) > _MAX_ROOM_CONFIG_ENTRIES:
         raise _invalid_input(f"{CONF_ROOM_VOLUMES} must be a mapping")
     existing = dict(VentilationConceptConfig.from_options(options).room_volumes_m3)
     for raw_key, raw_vol in raw_volumes.items():
         room_key = opt_str(raw_key)
-        if room_key is None or (known_room_keys and room_key not in known_room_keys):
+        if (
+            room_key is None
+            or not valid_room_key(room_key)
+            or (known_room_keys and room_key not in known_room_keys)
+        ):
             raise _invalid_input(f"Unknown room key in {CONF_ROOM_VOLUMES}: {raw_key!r}")
         vol_val = _validate_optional_bounded_float(
             raw_vol,
@@ -220,12 +231,16 @@ def _apply_surface_entities_patch(
     known_room_keys: frozenset[str],
     humidity_room_keys: frozenset[str],
 ) -> None:
-    if not isinstance(raw_surfaces, Mapping):
+    if not isinstance(raw_surfaces, Mapping) or len(raw_surfaces) > _MAX_ROOM_CONFIG_ENTRIES:
         raise _invalid_input(f"{CONF_SURFACE_TEMPERATURE_ENTITIES} must be a mapping")
     existing = dict(VentilationConceptConfig.from_options(options).surface_temperature_entities)
     for raw_key, raw_entity in raw_surfaces.items():
         room_key = opt_str(raw_key)
-        if room_key is None or (known_room_keys and room_key not in known_room_keys):
+        if (
+            room_key is None
+            or not valid_room_key(room_key)
+            or (known_room_keys and room_key not in known_room_keys)
+        ):
             raise _invalid_input(
                 f"Unknown room key in {CONF_SURFACE_TEMPERATURE_ENTITIES}: {raw_key!r}"
             )
@@ -234,12 +249,12 @@ def _apply_surface_entities_patch(
             field=f"{CONF_SURFACE_TEMPERATURE_ENTITIES}.{room_key}",
         )
         if entity_id is not None:
-            if humidity_room_keys and room_key not in humidity_room_keys:
+            if known_room_keys and room_key not in humidity_room_keys:
                 raise _invalid_input(f"Room {room_key!r} does not support humidity-based mold risk")
             existing[room_key] = entity_id
         else:
             existing.pop(room_key, None)
-    if humidity_room_keys:
+    if known_room_keys:
         existing = {k: v for k, v in existing.items() if k in humidity_room_keys}
     if existing:
         options[CONF_SURFACE_TEMPERATURE_ENTITIES] = existing

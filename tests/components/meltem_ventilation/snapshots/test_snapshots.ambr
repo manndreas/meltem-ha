@@ -1340,7 +1340,7 @@
     'object_id_base': 'Soft-reboot gateway',
     'options': dict({
     }),
-    'original_device_class': None,
+    'original_device_class': <ButtonDeviceClass.RESTART: 'restart'>,
     'original_icon': None,
     'original_name': 'Soft-reboot gateway',
     'platform': 'meltem_ventilation',
@@ -1355,6 +1355,7 @@
 # name: test_entities[button][button.meltem_gateway_m_wrg_gw_soft_reboot_gateway-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'restart',
       <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Meltem Gateway M-WRG-GW Soft-reboot gateway',
     }),
     'context': <ANY>,
@@ -1635,7 +1636,7 @@
     'object_id_base': 'CO₂ starting point',
     'options': dict({
     }),
-    'original_device_class': None,
+    'original_device_class': <NumberDeviceClass.CO2: 'carbon_dioxide'>,
     'original_icon': None,
     'original_name': 'CO₂ starting point',
     'platform': 'meltem_ventilation',
@@ -1650,6 +1651,7 @@
 # name: test_entities[number][number.meltem_modbus_unit_1_co2_starting_point-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'carbon_dioxide',
       <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Meltem Modbus Unit 1 CO₂ starting point',
       <NumberEntityCapabilityAttribute.MAX: 'max'>: 1200,
       <NumberEntityCapabilityAttribute.MIN: 'min'>: 500,
@@ -2177,7 +2179,7 @@
     'object_id_base': 'Humidity starting point',
     'options': dict({
     }),
-    'original_device_class': None,
+    'original_device_class': <NumberDeviceClass.HUMIDITY: 'humidity'>,
     'original_icon': None,
     'original_name': 'Humidity starting point',
     'platform': 'meltem_ventilation',
@@ -2192,6 +2194,7 @@
 # name: test_entities[number][number.meltem_modbus_unit_1_humidity_starting_point-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'humidity',
       <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Meltem Modbus Unit 1 Humidity starting point',
       <NumberEntityCapabilityAttribute.MAX: 'max'>: 80,
       <NumberEntityCapabilityAttribute.MIN: 'min'>: 40,
@@ -3907,6 +3910,76 @@
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'inactive',
+  })
+# ---
+# name: test_entities[sensor][sensor.meltem_gateway_m_wrg_gw_clock_status-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'synced',
+        'no_ntp',
+        'tz_mismatch',
+        'clock_drift',
+      ]),
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('meltem_ventilation', '01JMELTEMSNAPSHOTENTRY0000')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
+    'entity_id': 'sensor.meltem_gateway_m_wrg_gw_clock_status',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Clock status',
+    'options': dict({
+    }),
+    'original_device_class': <SensorDeviceClass.ENUM: 'enum'>,
+    'original_icon': None,
+    'original_name': 'Clock status',
+    'platform': 'meltem_ventilation',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'gateway_clock_status',
+    'unique_id': 'meltem_ventilation_01JMELTEMSNAPSHOTENTRY0000_gateway_clock_status',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_entities[sensor][sensor.meltem_gateway_m_wrg_gw_clock_status-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'enum',
+      'drift_seconds': 0,
+      'dst_rule_supported': False,
+      'dst_type': 0,
+      'expected_dst_type': 0,
+      'expected_tz_offset_minutes': -480,
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Meltem Gateway M-WRG-GW Clock status',
+      <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'synced',
+        'no_ntp',
+        'tz_mismatch',
+        'clock_drift',
+      ]),
+      'tz_offset_minutes': 0,
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.meltem_gateway_m_wrg_gw_clock_status',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'tz_mismatch',
   })
 # ---
 # name: test_entities[sensor][sensor.meltem_gateway_m_wrg_gw_connected_device_count-entry]

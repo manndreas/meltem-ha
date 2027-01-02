@@ -20,7 +20,7 @@ import {
   withLocalStorageDescriptor,
 } from "./helpers/cross_vent.ts";
 import { makeCrossVentPayload as makePayload } from "./helpers/fixtures.ts";
-import { captureEvents, createDeferred } from "./helpers/hass.ts";
+import { captureEvents, createDeferred, makeMockHass } from "./helpers/hass.ts";
 
 class FakeFavoritesHost extends HTMLElement implements CrossVentFavoritesHost {
   public controllers: ReactiveController[] = [];
@@ -640,5 +640,99 @@ describe("CrossVentFavoritesController", () => {
     expect(ctrl.requestDelete(seed[0])).toBe(true);
     host.remove();
     expect(ctrl.pendingDeleteId).toBeNull();
+  });
+
+  it("reads backend saved_favorites and persists saves/deletes via Home Assistant WS commands with graceful fallback", async () => {
+    const callWS = vi.fn(async (msg: Record<string, unknown>) => {
+      if (msg.type === "meltem_ventilation/save_cross_vent_favorite") {
+        return {
+          favorite: {
+            id: "ws_fav_1",
+            name: String(msg.name),
+            supply_rooms: msg.supply_rooms,
+            extract_rooms: msg.extract_rooms,
+            flow: msg.flow,
+            created_at: "2026-12-22T20:00:00Z",
+          },
+          saved_favorites: [
+            {
+              id: "ws_fav_1",
+              name: String(msg.name),
+              supply_rooms: msg.supply_rooms,
+              extract_rooms: msg.extract_rooms,
+              flow: msg.flow,
+              created_at: "2026-12-22T20:00:00Z",
+            },
+          ],
+        };
+      }
+      if (msg.type === "meltem_ventilation/delete_cross_vent_favorite") {
+        return { deleted: true, id: msg.favorite_id, saved_favorites: [] };
+      }
+      return {};
+    });
+
+    const host = document.createElement("mv-test-fav-host") as FakeFavoritesHost;
+    host.attachShadow({ mode: "open" });
+    document.body.appendChild(host);
+    const onSyncFavorites = vi.fn();
+    const onSaved = vi.fn();
+    const onDeleted = vi.fn();
+    const ctrl = new CrossVentFavoritesController(host, {
+      getEntryId: () => "ws_house",
+      getHass: () => makeMockHass({ callWS }),
+      getLang: () => "en",
+      onSyncFavorites,
+      onSaved,
+      onDeleted,
+    });
+
+    const backendPayload = makePayload({
+      entry_id: "ws_house",
+      saved_favorites: [
+        {
+          id: "existing_1",
+          name: "Night Cool",
+          supply_rooms: ["slave_2"],
+          extract_rooms: ["slave_3"],
+          flow: 40,
+          created_at: "2026-12-22T19:00:00Z",
+        },
+      ],
+    });
+    ctrl.syncFromPayload(backendPayload);
+    expect(ctrl.fromBackend).toBe(true);
+    expect(ctrl.favorites).toHaveLength(1);
+    expect(ctrl.favorites[0].id).toBe("existing_1");
+
+    const roles: Record<string, CrossVentRole> = { slave_2: "supply", slave_3: "extract" };
+    expect(ctrl.openSave(backendPayload, roles)).toBe(true);
+    ctrl.setSaveName("Summer Breeze");
+    expect(ctrl.confirmSave(backendPayload, roles, 45, true)).toBe(true);
+    await vi.waitFor(() => {
+      expect(callWS).toHaveBeenCalledWith({
+        type: "meltem_ventilation/save_cross_vent_favorite",
+        entry_id: "ws_house",
+        name: "Summer Breeze",
+        supply_rooms: ["slave_2"],
+        extract_rooms: ["slave_3"],
+        flow: 45,
+      });
+      expect(onSaved).toHaveBeenCalledWith("ws_fav_1");
+    });
+    expect(ctrl.favorites).toHaveLength(1);
+    expect(ctrl.favorites[0].name).toBe("Summer Breeze");
+
+    expect(ctrl.deleteFavorite(backendPayload, ctrl.favorites[0])).toBe(true);
+    await vi.waitFor(() => {
+      expect(callWS).toHaveBeenCalledWith({
+        type: "meltem_ventilation/delete_cross_vent_favorite",
+        entry_id: "ws_house",
+        favorite_id: "ws_fav_1",
+      });
+      expect(onDeleted).toHaveBeenCalledWith("ws_fav_1");
+    });
+    expect(ctrl.favorites).toEqual([]);
+    host.remove();
   });
 });

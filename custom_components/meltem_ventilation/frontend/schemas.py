@@ -10,23 +10,33 @@ module.
 
 from __future__ import annotations
 
-from typing import Literal, TypedDict
+from typing import Literal, NotRequired, TypedDict
 
 __all__ = [
+    "AcknowledgeFilterCheckResponsePayload",
     "ActiveCrossVentilationPayload",
     "AlertItemPayload",
     "AlertSeverity",
+    "CancelSelfTestResponsePayload",
     "ClimateChartScope",
     "ClimateCompareUnitPayload",
     "ClimateHistoryMetaPayload",
     "ClimateHistoryUnitOptionPayload",
     "ClimateMatrixPayload",
     "ClimateMatrixUnitPayload",
+    "CompleteUnitPairingResponsePayload",
     "ConnectionKind",
+    "CopyDeviceSettingsResponsePayload",
+    "CopyDeviceSettingsUnitResultPayload",
+    "CopyScheduleResponsePayload",
+    "CopyScheduleUnitResultPayload",
+    "CrossVentFavoritePayload",
     "CrossVentilationPayload",
     "CrossVentilationUnitPayload",
+    "DeleteCrossVentFavoriteResponsePayload",
     "DeviceConfigHubPayload",
     "DeviceConfigHubUnitPayload",
+    "DeviceSettingScalarKind",
     "DinInsulationLevelKind",
     "FilterCheckModeKind",
     "FilterEndDiscColorKind",
@@ -52,8 +62,10 @@ __all__ = [
     "PairingSeriesKind",
     "PairingStatusKind",
     "PresetAirflowsPayload",
+    "RebootGatewayResponsePayload",
     "RoomOverviewPayload",
     "RoomSortModeKind",
+    "SaveCrossVentFavoriteResponsePayload",
     "ScheduleCopyTargetPayload",
     "ScheduleModeKind",
     "ScheduleSwitchPointPayload",
@@ -62,9 +74,13 @@ __all__ = [
     "SelfTestStepVerdict",
     "SelfTestUnitVerdict",
     "SetIntegrationSettingsResponsePayload",
+    "SetUnitSettingsResponsePayload",
     "SettingFieldPayload",
     "SettingUnitKind",
+    "StartSelfTestResponsePayload",
     "SwitchSettingFieldPayload",
+    "SyncDeviceSettingsResponsePayload",
+    "SyncGatewayTimeSettingsResponsePayload",
     "SystemHealthCumulativeCountersPayload",
     "SystemHealthGatewayPayload",
     "SystemHealthPayload",
@@ -75,6 +91,8 @@ __all__ = [
     "SystemHealthUnitPayload",
     "SystemHealthWriteItemPayload",
     "TransportErrorKind",
+    "UnbindUnitResponsePayload",
+    "UnitScheduleMutationResponsePayload",
     "UnitSchedulePayload",
     "UnitSeriesKind",
     "UnitSettingsPayload",
@@ -88,6 +106,7 @@ __all__ = [
 type AlertSeverity = Literal["error", "warning", "info"]
 type ClimateChartScope = Literal["room", "house"]
 type ConnectionKind = Literal["serial", "rtu_over_tcp", "modbus_tcp"]
+type DeviceSettingScalarKind = bool | int | float
 type DinInsulationLevelKind = Literal["high", "low"]
 type FilterCheckModeKind = Literal["off", "half_year", "custom"]
 type FilterEndDiscColorKind = Literal["turquoise", "yellow"]
@@ -187,6 +206,32 @@ class ActiveCrossVentilationPayload(TypedDict):
     extract_flow: int
 
 
+class CrossVentFavoritePayload(TypedDict):
+    """One saved per-gateway cross-ventilation preset."""
+
+    id: str
+    name: str
+    supply_rooms: list[str]
+    extract_rooms: list[str]
+    flow: int
+    created_at: str
+
+
+class SaveCrossVentFavoriteResponsePayload(TypedDict):
+    """Response returned after saving or updating a cross-ventilation favorite."""
+
+    favorite: CrossVentFavoritePayload
+    saved_favorites: list[CrossVentFavoritePayload]
+
+
+class DeleteCrossVentFavoriteResponsePayload(TypedDict):
+    """Response returned after deleting a cross-ventilation favorite."""
+
+    deleted: bool
+    id: str
+    saved_favorites: list[CrossVentFavoritePayload]
+
+
 class VentilationConceptPayload(TypedDict):
     """DIN 1946-6 whole-home ventilation concept targets and live coverage."""
 
@@ -264,6 +309,7 @@ class HouseOverviewPayload(TypedDict):
     heat_loss_energy_kwh: float | None
     ventilation_concept: VentilationConceptPayload | None
     active_cross_ventilation: ActiveCrossVentilationPayload
+    saved_favorites: NotRequired[list[CrossVentFavoritePayload]]
     gateway_entities: dict[str, str]
     alerts: list[AlertItemPayload]
     units: list[HouseUnitSummaryPayload]
@@ -384,6 +430,7 @@ class CrossVentilationPayload(TypedDict):
     max_common_airflow: int
     outdoor_air_temperature: float | None
     active_cross_ventilation: ActiveCrossVentilationPayload
+    saved_favorites: NotRequired[list[CrossVentFavoritePayload]]
     gateway_entities: dict[str, str]
     units: list[CrossVentilationUnitPayload]
 
@@ -952,3 +999,118 @@ class SystemHealthPayload(TypedDict):
     can_manage_gateway: bool
     self_test: SystemHealthSelfTestPayload | None
     pairing: GatewayPairingPayload | None
+
+
+class StartSelfTestResponsePayload(TypedDict):
+    """Response returned after launching an admin-only background self-test."""
+
+    started: bool
+    entry_id: str
+    target_room_keys: list[str]
+
+
+class CancelSelfTestResponsePayload(TypedDict):
+    """Response returned after requesting self-test cancellation."""
+
+    cancelled: bool
+
+
+class AcknowledgeFilterCheckResponsePayload(TypedDict):
+    """Response returned after acknowledging a unit filter inspection reminder."""
+
+    acknowledged: bool
+    unit_key: str
+    acknowledged_at: str
+
+
+class SetUnitSettingsResponsePayload(TypedDict):
+    """Response returned after applying a batch of unit settings via WebSocket."""
+
+    unit_key: str
+    applied: dict[str, DeviceSettingScalarKind]
+
+
+class SyncDeviceSettingsResponsePayload(TypedDict):
+    """Response returned after running a paced device-settings and schedule sync."""
+
+    synced_rooms: list[str]
+    synced_tags: int
+    synced_schedules: int
+    errors: dict[str, str]
+
+
+class CopyDeviceSettingsUnitResultPayload(TypedDict):
+    """Per-target outcome returned when copying persistent device settings."""
+
+    unit: str
+    copied: list[str]
+    skipped: list[str]
+    clamped: list[str]
+    unsupported: list[str]
+    aborted: bool
+
+
+class CopyDeviceSettingsResponsePayload(TypedDict):
+    """Response returned after copying persistent device settings to target units."""
+
+    source_unit: str
+    results: list[CopyDeviceSettingsUnitResultPayload]
+
+
+class UnitScheduleMutationResponsePayload(TypedDict):
+    """Response returned after refreshing, saving, deleting, or clearing a unit schedule."""
+
+    unit_key: str
+    synced_at: str | None
+    points: list[ScheduleSwitchPointPayload]
+
+
+class CopyScheduleUnitResultPayload(TypedDict):
+    """Per-target outcome returned when copying a weekly schedule."""
+
+    unit: str
+    copied_count: int
+    skipped: bool
+    warnings: list[str]
+    rearmed: bool
+    aborted: bool
+
+
+class CopyScheduleResponsePayload(TypedDict):
+    """Response returned after copying a weekly schedule to target units."""
+
+    source_unit: str
+    results: list[CopyScheduleUnitResultPayload]
+
+
+class CompleteUnitPairingResponsePayload(TypedDict):
+    """Response returned after committing a paired unit as a config subentry."""
+
+    unit_key: str
+    slave: int
+    name: str
+    reloading: bool
+
+
+class UnbindUnitResponsePayload(TypedDict):
+    """Response returned after unbinding an RF unit from the gateway."""
+
+    slave: int
+    removed_from_ha: bool
+    reloading: bool
+
+
+class SyncGatewayTimeSettingsResponsePayload(TypedDict):
+    """Response returned after writing Home Assistant timezone and DST settings to the gateway."""
+
+    clock_status: GatewayClockStateKind
+    dst_type: int | None
+    tz_offset_minutes: int | None
+    dst_rule_supported: bool | None
+    clock_drift_seconds: int | None
+
+
+class RebootGatewayResponsePayload(TypedDict):
+    """Response returned after completing a gateway soft-reboot."""
+
+    rebooted: bool

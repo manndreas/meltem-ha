@@ -764,6 +764,15 @@
       "gateway_utc_clock": {
         "name": "UTC-Uhrzeit"
       },
+      "gateway_clock_status": {
+        "name": "Uhrzeitstatus",
+        "state": {
+          "synced": "Synchronisiert",
+          "no_ntp": "Kein NTP",
+          "tz_mismatch": "Zeitzone weicht ab",
+          "clock_drift": "Uhrabweichung"
+        }
+      },
       "gateway_modbus_attempts_total": {
         "name": "Modbus-Anfragen gesamt"
       },
@@ -1068,6 +1077,10 @@
         "unit": {
           "name": "Gerät",
           "description": "Meltem-Gerät für den Export der Einzelraum-Detailansicht (in YAML ist auch ein Gerätename oder Geräteschlüssel zulässig)."
+        },
+        "entry_id": {
+          "name": "Gateway",
+          "description": "Optionaler Meltem-Gateway-Eintrag für den Export. Leer lassen, wenn nur ein Gateway eingerichtet ist."
         }
       }
     },
@@ -1078,6 +1091,20 @@
         "unit": {
           "name": "Gerät",
           "description": "Optionales Meltem-Gerät für den Selbsttest. Ohne Auswahl werden alle eingerichteten Geräte nacheinander geprüft (in YAML ist auch ein Gerätename oder Geräteschlüssel zulässig)."
+        },
+        "entry_id": {
+          "name": "Gateway",
+          "description": "Optionaler Meltem-Gateway-Eintrag für den Selbsttest. Leer lassen, wenn nur ein Gateway eingerichtet ist."
+        }
+      }
+    },
+    "cancel_self_test": {
+      "name": "Geräte-Selbsttest abbrechen",
+      "description": "Fordert den kooperativen Abbruch eines laufenden Meltem-Geräte-Selbsttests an, sodass das aktuelle Gerät seinen vorherigen Betriebszustand sicher wiederherstellt (erfordert Administratorrechte).",
+      "fields": {
+        "entry_id": {
+          "name": "Gateway",
+          "description": "Optionaler Meltem-Gateway-Eintrag, dessen laufender Selbsttest abgebrochen werden soll. Leer lassen, wenn nur ein Gateway eingerichtet ist."
         }
       }
     },
@@ -1102,6 +1129,10 @@
         "include_schedule": {
           "name": "Wochenzeitprogramm einbeziehen",
           "description": "Liest bei der Synchronisierung auch die Schaltpunkte des Wochenzeitprogramms aus."
+        },
+        "entry_id": {
+          "name": "Gateway",
+          "description": "Optionaler Meltem-Gateway-Eintrag für die Synchronisierung. Leer lassen, wenn nur ein Gateway eingerichtet ist."
         }
       }
     },
@@ -1120,6 +1151,10 @@
         "groups": {
           "name": "Einstellungsgruppen",
           "description": "Optionale Auswahl einzelner Einstellungsgruppen. Ohne Angabe werden alle kompatiblen Geräteeinstellungen kopiert."
+        },
+        "entry_id": {
+          "name": "Gateway",
+          "description": "Optionaler Meltem-Gateway-Eintrag zur Eingrenzung der Quell- und Zielgeräte bei mehreren eingerichteten Gateways."
         }
       }
     },
@@ -1234,6 +1269,10 @@
         "target_units": {
           "name": "Zielgeräte",
           "description": "Ein oder mehrere Meltem-Geräte, auf die das Wochenzeitprogramm übertragen werden soll."
+        },
+        "entry_id": {
+          "name": "Gateway",
+          "description": "Optionaler Meltem-Gateway-Eintrag zur Eingrenzung der Quell- und Zielgeräte bei mehreren eingerichteten Gateways."
         }
       }
     },

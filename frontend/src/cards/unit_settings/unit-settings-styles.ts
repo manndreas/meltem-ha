@@ -1245,6 +1245,33 @@ export const UNIT_SETTINGS_STYLES = css`
     }
   }
 
+  .us-imperial-hint {
+    color: var(--mv-subtle-muted);
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .us-curve-caption {
+    margin: 4px 0 0;
+    font-size: var(--mv-font-s);
+    line-height: 1.3;
+    color: var(--mv-subtle-muted);
+    text-align: center;
+  }
+
+  .us-copy-profile {
+    font-size: var(--mv-font-s);
+    color: var(--mv-subtle-muted);
+    font-weight: 500;
+  }
+
+  .us-copy-note {
+    margin: 0;
+    font-size: var(--mv-font-s);
+    line-height: var(--mv-lh-normal);
+    color: var(--mv-subtle-muted);
+  }
+
   /* ── Coarse Pointer Touch Targets ───────────────────────────────────────── */
   @media (pointer: coarse) {
     .us-disclosure-btn {
@@ -1335,6 +1362,7 @@ export const UNIT_SETTINGS_STYLES = css`
     }
 
     .us-temp-fill {
+      forced-color-adjust: none;
       background: Highlight;
     }
 
@@ -1353,6 +1381,7 @@ export const UNIT_SETTINGS_STYLES = css`
 
     .us-live-dot.is-active,
     .us-dirty-dot {
+      forced-color-adjust: none;
       border-color: Highlight;
       background: Highlight;
     }

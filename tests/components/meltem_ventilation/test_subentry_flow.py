@@ -201,7 +201,7 @@ class TestUnitSubentryFlow:
 
         assert result.get("type") == FlowResultType.CREATE_ENTRY
         added = next(unit for unit in _units(entry) if unit.unique_id == "3")
-        assert added.title == "Meltem M-WRG-II (R000002)"
+        assert added.title == "Meltem M-WRG-II"
         assert dict(added.data) == {
             "key": "slave_3",
             "slave": 3,

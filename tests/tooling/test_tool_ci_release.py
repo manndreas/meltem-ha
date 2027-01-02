@@ -1234,18 +1234,55 @@ class TestReleaseHelpers:
     def test_dry_run_and_cli_subcommands(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        repo = _make_release_repo(tmp_path, version="6.2.0")
+        repo = _make_release_repo(tmp_path / "working", version="6.2.0")
         keep_dir = tmp_path / "rehearsal"
 
+        # --working-tree packages local files directly without requiring a git repository.
         rc = release_helpers.main(
-            ["dry-run", "--repo-root", str(repo), "--output-dir", str(keep_dir)]
+            [
+                "dry-run",
+                "--working-tree",
+                "--repo-root",
+                str(repo),
+                "--output-dir",
+                str(keep_dir),
+            ]
         )
         assert rc == 0
         out = capsys.readouterr().out
         assert "Release dry-run succeeded:" in out
+        assert "Source:        working tree" in out
         assert "meltem-ha-v6.2.0.zip" in out
         assert (keep_dir / "meltem-ha-v6.2.0.zip").is_file()
         assert (keep_dir / "release-notes.md").is_file()
+
+        # Default dry-run uses git archive HEAD (omitting untracked files) and warns when dirty.
+        git_repo = _make_release_repo(tmp_path / "git_repo", version="6.2.0")
+        git_env = {
+            **os.environ,
+            "GIT_AUTHOR_NAME": "Test",
+            "GIT_AUTHOR_EMAIL": "test@example.invalid",
+            "GIT_COMMITTER_NAME": "Test",
+            "GIT_COMMITTER_EMAIL": "test@example.invalid",
+        }
+        subprocess.run(["git", "init", "-q"], cwd=git_repo, check=True)
+        subprocess.run(["git", "add", "."], cwd=git_repo, check=True)
+        subprocess.run(["git", "commit", "-q", "-m", "init"], cwd=git_repo, env=git_env, check=True)
+        (git_repo / "custom_components" / "meltem_ventilation" / "untracked.py").write_text(
+            "x = 1\n", encoding="utf-8"
+        )
+        git_out = tmp_path / "git_rehearsal"
+        assert (
+            release_helpers.main(
+                ["dry-run", "--repo-root", str(git_repo), "--output-dir", str(git_out)]
+            )
+            == 0
+        )
+        captured = capsys.readouterr()
+        assert "Source:        git archive (HEAD)" in captured.out
+        assert "Working tree has uncommitted changes" in captured.err
+        with zipfile.ZipFile(git_out / "meltem-ha-v6.2.0.zip", "r") as zf:
+            assert "custom_components/meltem_ventilation/untracked.py" not in zf.namelist()
 
         # resolve-tag & check-version CLI round-trip.
         gh_out = tmp_path / "gh_out.txt"

@@ -76,6 +76,7 @@ class SeriesMaintenanceGuide:
     flaps_block_when_powered: bool
     legacy_soiling_monitor_possible: bool
     shop_url: str
+    outdoor_f7_standard: bool = True
 
 
 SERIES_ORDER: Final[tuple[UnitSeries, ...]] = ("m_wrg_ii", "m_wrg_s")
@@ -157,16 +158,18 @@ SERIES_MAINTENANCE_GUIDES: Final[Mapping[UnitSeries, SeriesMaintenanceGuide]] = 
             flaps_block_when_powered=False,
             legacy_soiling_monitor_possible=False,
             shop_url=_M_WRG_II_SHOP_URL,
+            outdoor_f7_standard=True,
         ),
         "m_wrg_s": SeriesMaintenanceGuide(
             series="m_wrg_s",
             series_label="M-WRG-S / M-WRG-K",
             filters=_M_WRG_S_FILTERS,
-            recommended_kit_articles="200095",
+            recommended_kit_articles="2× 200095",
             heat_exchanger_vacuum_allowed=False,
             flaps_block_when_powered=True,
             legacy_soiling_monitor_possible=True,
             shop_url=_M_WRG_S_SHOP_URL,
+            outdoor_f7_standard=False,
         ),
     }
 )

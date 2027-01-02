@@ -736,7 +736,7 @@ export function renderCrossVentPresets(opts: {
       <div class="mv-cv-presets-head">
         <span class="mv-cv-section-label">${sectionLabel}</span>
         ${
-          favorites.length > 0
+          favorites.length > 0 && !favs.fromBackend
             ? html`<span class="mv-cv-fav-local-note">${labels.favorites_browser_local}</span>`
             : nothing
         }

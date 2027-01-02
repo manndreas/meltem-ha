@@ -40,6 +40,7 @@ describe("Meltem house control card in real Chromium", () => {
       [360, false, true],
       [480, false, false],
       [910, false, false],
+      [1000, false, false],
       [1280, true, false],
       [1280, false, true],
     ] as const) {
@@ -121,7 +122,7 @@ describe("Meltem house control card in real Chromium", () => {
         }
       }
 
-      if (width >= 900) {
+      if (width >= 1000) {
         if (rtl) {
           expect(actionsRect.right).toBeLessThanOrEqual(kpisRect.left + 1);
         } else {
@@ -332,9 +333,9 @@ describe("Meltem house control card in real Chromium", () => {
       inc.cleanup();
     }
 
-    // Normal (non-cross-vent) mode across mobile, desktop split-edge, and wide desktop keeps
+    // Normal (non-cross-vent) mode across mobile, stacked-edge, desktop split-edge, and wide desktop keeps
     // large signed balance pills ("−120 m³/h") non-overlapping inside the top telemetry row.
-    for (const width of [360, 910, 1280] as const) {
+    for (const width of [360, 910, 1000, 1280] as const) {
       const normalLabel = `house-normal@${width}`;
       const normal = await mountCard<MeltemHouseControlCard>({
         tag: "mv-browser-house-card",

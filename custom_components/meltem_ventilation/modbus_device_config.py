@@ -8,7 +8,7 @@ quarantine checks, and rate pacing.
 
 from __future__ import annotations
 
-import contextlib
+import logging
 from dataclasses import replace
 from typing import Final, Literal
 
@@ -68,7 +68,14 @@ __all__ = [
     "async_write_device_setting",
 ]
 
+_LOGGER = logging.getLogger(__name__)
+
 type _TagWriteField = Literal["tag_id", "subindex", "value_low", "value_high"]
+
+
+class _ScheduleCommandRejectedError(MeltemModbusError):
+    """Raised when the unit finishes a schedule command with a non-OK result code."""
+
 
 _SCHEDULE_SLOT_FIELDS: Final[tuple[str, ...]] = (
     "slot",
@@ -391,7 +398,7 @@ async def _poll_schedule_status(
                 return SCHEDULE_RESULT_OK
             if allow_empty and result == SCHEDULE_RESULT_EMPTY:
                 return SCHEDULE_RESULT_EMPTY
-            raise MeltemModbusError(
+            raise _ScheduleCommandRejectedError(
                 f"Schedule command {expected_command} failed for room {room.key} "
                 f"with result {result}"
             )
@@ -548,6 +555,91 @@ async def _delete_slot_raw(
     )
 
 
+async def _rollback_deleted_schedule_point(
+    device: MeltemRoomDevice,
+    policy: TransportPolicy,
+    unit: ModbusUnit,
+    room: RoomConfig,
+    original: ScheduleSwitchPoint,
+    cause: BaseException,
+) -> None:
+    """Best-effort restore of a deleted switchpoint when a fallback ADD fails or cancels."""
+
+    if policy.closed or isinstance(cause, MeltemConnectionError):
+        _LOGGER.warning(
+            "Skipping schedule rollback for room %s because the gateway link is unavailable",
+            room.key,
+        )
+        return
+    if policy.read_delayed(room.slave):
+        _LOGGER.warning(
+            "Skipping schedule rollback for room %s while unit reads are quarantined",
+            room.key,
+        )
+        return
+    try:
+        await async_add_schedule_point(device, policy, unit, room, original)
+    except MeltemModbusError as rollback_err:
+        _LOGGER.warning(
+            "Failed to roll back schedule switchpoint for room %s after edit error: %s",
+            room.key,
+            rollback_err,
+        )
+
+
+async def _delete_previous_slot_after_add(
+    device: MeltemRoomDevice,
+    policy: TransportPolicy,
+    unit: ModbusUnit,
+    room: RoomConfig,
+    old_slot: int,
+    old_timestamp: tuple[int, int, int],
+) -> None:
+    """Verify the shifted old slot still matches ``old_timestamp`` and delete it."""
+
+    await _verify_slot_before_mutation(device, policy, unit, room, old_slot, old_timestamp)
+    await _delete_slot_raw(device, policy, unit, room, old_slot)
+
+
+async def _edit_schedule_point_at_capacity(
+    device: MeltemRoomDevice,
+    policy: TransportPolicy,
+    unit: ModbusUnit,
+    room: RoomConfig,
+    slot: int,
+    current: ScheduleSwitchPoint,
+    normalized_point: ScheduleSwitchPoint,
+) -> None:
+    """Fallback DELETE + ADD when 42 total slots or 6 per-day slots prevent ADD-first."""
+
+    delete_dispatched = False
+    try:
+        description = f"deleting schedule slot {slot} for room {room.key}"
+        try:
+            await device.schedule_slot.write("slot", slot)
+        except ModbusError as err:
+            raise _translate_setting_error(err, unit, description) from err
+        delete_dispatched = True
+        await _issue_schedule_command(
+            device,
+            policy,
+            unit,
+            room,
+            SCHEDULE_COMMAND_DELETE,
+            action=f"deleting schedule slot {slot}",
+        )
+        await async_add_schedule_point(device, policy, unit, room, normalized_point)
+    except BaseException as err:
+        if delete_dispatched:
+            failure = err
+            await policy.run_shielded(
+                lambda: _rollback_deleted_schedule_point(
+                    device, policy, unit, room, current, failure
+                )
+            )
+        raise
+
+
 async def async_edit_schedule_point(
     device: MeltemRoomDevice,
     policy: TransportPolicy,
@@ -558,7 +650,14 @@ async def async_edit_schedule_point(
     *,
     expected_timestamp: tuple[int, int, int] | None = None,
 ) -> None:
-    """Edit one schedule slot in place when timestamp is unchanged, or via DELETE + ADD."""
+    """Edit one schedule slot in place, or move timestamps via ADD-before-DELETE.
+
+    When the timestamp changes, attempting ``ADD`` before ``DELETE`` preserves
+    the original switchpoint on any transport error or cancellation. Only when
+    the unit rejects ``ADD`` cleanly (e.g. at the 42-slot or 6-per-day limit)
+    does this fall back to ``DELETE`` + ``ADD`` with cancellation-shielded
+    rollback.
+    """
 
     _validate_slot_index(slot)
     normalized_point = replace(point, slot=slot)
@@ -566,11 +665,9 @@ async def async_edit_schedule_point(
     current = await _verify_slot_before_mutation(
         device, policy, unit, room, slot, expected_timestamp
     )
-    if (current.day_of_week, current.hour, current.minute) == (
-        normalized_point.day_of_week,
-        normalized_point.hour,
-        normalized_point.minute,
-    ):
+    old_ts = (current.day_of_week, current.hour, current.minute)
+    new_ts = (normalized_point.day_of_week, normalized_point.hour, normalized_point.minute)
+    if old_ts == new_ts:
         await _write_schedule_slot_registers(
             device, unit, room, registers, action=f"editing schedule slot {slot}"
         )
@@ -584,14 +681,19 @@ async def async_edit_schedule_point(
         )
         return
 
-    # Firmware auto-sorts chronologically on ADD; use DELETE + ADD when timestamp changes.
-    await _delete_slot_raw(device, policy, unit, room, slot)
     try:
         await async_add_schedule_point(device, policy, unit, room, normalized_point)
-    except MeltemModbusError:
-        with contextlib.suppress(MeltemModbusError):
-            await async_add_schedule_point(device, policy, unit, room, current)
-        raise
+    except _ScheduleCommandRejectedError:
+        await _edit_schedule_point_at_capacity(
+            device, policy, unit, room, slot, current, normalized_point
+        )
+        return
+
+    # Firmware auto-sorts chronologically on ADD: inserting earlier shifts the old slot by +1.
+    old_slot = slot + (1 if new_ts < old_ts else 0)
+    await policy.run_shielded(
+        lambda: _delete_previous_slot_after_add(device, policy, unit, room, old_slot, old_ts)
+    )
 
 
 async def async_delete_schedule_point(

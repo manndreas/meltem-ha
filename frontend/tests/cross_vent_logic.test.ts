@@ -926,11 +926,44 @@ describe("cross-vent-logic parity with Python services._distribute_airflow", () 
       ),
     ).toBe(true);
 
-    // Insufficient spread (< 0.5 °C) returns no summer cooling suggestion.
+    // Uniform warm rooms (< 0.5 °C spread) with strong night-cooling potential (>= 2.0 °C cooler outdoor)
+    // still produce a balanced cooling suggestion, while low outdoor delta (< 2.0 °C) + low spread returns [].
     expect(
       computeSmartCrossVentSuggestions(
         makePayload({
           outdoor_air_temperature: 18.0,
+          units: [
+            makeUnit({
+              key: "slave_2",
+              name: "Living",
+              extract_air_temperature: 25.0,
+              co2_extract_air: 500,
+              humidity_extract_air: 45,
+            }),
+            makeUnit({
+              key: "slave_3",
+              name: "Bedroom",
+              extract_air_temperature: 24.7,
+              co2_extract_air: 500,
+              humidity_extract_air: 45,
+            }),
+          ],
+        }),
+      ),
+    ).toEqual([
+      {
+        kind: "summer_cooling",
+        supplyKeys: ["slave_3"],
+        extractKeys: ["slave_2"],
+        warmestTemp: 25.0,
+        outdoorTemp: 18.0,
+      },
+    ]);
+
+    expect(
+      computeSmartCrossVentSuggestions(
+        makePayload({
+          outdoor_air_temperature: 23.3,
           units: [
             makeUnit({
               key: "slave_2",
