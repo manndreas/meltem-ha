@@ -10,6 +10,7 @@ import type { AirflowSliderTone } from "../../components/airflow_slider.ts";
 import type { CommonUiI18nKey } from "../../generated/i18n/common.ts";
 import type { UnitSettingsCardI18nKey } from "../../generated/i18n/unit_settings.ts";
 import {
+  convertTemperature,
   finiteNumber,
   formatDashSep,
   formatDecimal,
@@ -142,6 +143,7 @@ export interface UnitSettingsSectionsView {
   readonly host: HTMLElement;
   readonly uid: string;
   readonly lang: string;
+  readonly imperialTemp: boolean;
   readonly drafts: Readonly<Record<string, SettingDraftValue>>;
   readonly editingRaw: Readonly<Record<string, string>>;
   readonly saving: boolean;
@@ -310,6 +312,7 @@ function _renderSliderField(
           }
           <span class="us-field-label" title=${label}>${label}</span>
           ${dirty ? html`<span class="us-dirty-dot" aria-hidden="true"></span>` : nothing}
+          ${inlineWriteTag}
         </span>
         ${
           showFooterApprox || footerWriteTag !== nothing
@@ -371,7 +374,6 @@ function _renderSliderField(
           <span class="us-value-text ${isInvalid ? "is-invalid" : dirty ? "is-dirty" : ""}">
             ${valueDisplay}
           </span>
-          ${inlineWriteTag}
         </span>
       </div>
     </div>
@@ -419,6 +421,11 @@ function _renderStepperField(
       ? _renderWriteTag(view, field.write_status, field.write_status_detail, scopedLabel)
       : nothing;
 
+  const imperialStepperHint =
+    view.imperialTemp && field.unit === "°C" && val !== null
+      ? ` (${formatDecimal(convertTemperature(val, "°F"), 1, lang)}\u00a0°F)`
+      : "";
+
   return html`
     <div
       class="us-field us-field-stepper ${dirty ? "is-dirty" : ""} ${isInvalid ? "is-invalid" : ""} ${opts.extraDisabled ? "is-disabled" : ""}"
@@ -433,7 +440,13 @@ function _renderStepperField(
           ${inlineWriteTag}
         </span>
         <div class="us-field-foot">
-          <span id=${footId}>${val === null && !field.synced ? view.common("unsynced") : rangeText}</span>
+          <span id=${footId}
+            >${val === null && !field.synced ? view.common("unsynced") : rangeText}${
+              imperialStepperHint
+                ? html`<span class="us-imperial-hint">${imperialStepperHint}</span>`
+                : nothing
+            }</span
+          >
           ${footerWriteTag}
         </div>
       </div>
@@ -760,7 +773,13 @@ function _renderProgramsBody(
                         <div class="us-temp-scale" aria-hidden="true">
                           <span>0&#160;°C</span>
                           <span class="us-temp-range-label ${!tempValid ? "is-invalid" : ""}">
-                            ${`${formatDecimal(tempMinVal, 1, lang)}–${formatDecimal(tempMaxVal, 1, lang)}\u00a0°C`}
+                            ${`${formatDecimal(tempMinVal, 1, lang)}–${formatDecimal(tempMaxVal, 1, lang)}\u00a0°C`}${
+                              view.imperialTemp && tempMinVal !== null && tempMaxVal !== null
+                                ? html`<span class="us-imperial-hint"
+                                    >${` (${formatDecimal(convertTemperature(tempMinVal, "°F"), 1, lang)}–${formatDecimal(convertTemperature(tempMaxVal, "°F"), 1, lang)}\u00a0°F)`}</span
+                                  >`
+                                : nothing
+                            }
                           </span>
                           <span>50&#160;°C</span>
                         </div>
@@ -1001,6 +1020,7 @@ function _renderCurveColumn(
           ariaLabel,
           lang,
         })}
+        <p class="us-curve-caption">${view.t("curve_schematic_note")}</p>
       </div>
 
       ${_optStepper(view, ctx, startKey)}

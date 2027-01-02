@@ -99,7 +99,14 @@ export const CLIMATE_CHART_CARD_I18N = {
     "alert_house_unavailable": "All units are currently unavailable — live readings are paused.",
     "aria_plot": "{target} — {metric} history over {range}. Use left and right arrow keys to inspect values.",
     "aria_plot_with_bounds": "{target} — {metric} history over {range}, ranging from {min} to {max}. Use left and right arrow keys to inspect values.",
-    "metric_exhaust_temp": "Exhaust"
+    "metric_exhaust_temp": "Exhaust",
+    "focus_band_label": "Room range ({count} rooms)",
+    "focus_mean_label": "House mean",
+    "focus_toggle_band": "Band + focus",
+    "focus_toggle_all": "All ({count})",
+    "focus_view_aria": "Multi-room display mode",
+    "tooltip_more_rooms": "+{count} more rooms",
+    "tooltip_more_rooms_one": "+1 more room"
   },
   "de": {
     "title": "Lüftungs- & Klimaverlauf",
@@ -123,11 +130,11 @@ export const CLIMATE_CHART_CARD_I18N = {
     "plot_roledescription": "interaktives Diagramm",
     "tab_temp": "Temp.",
     "tab_thermal": "Wärme",
-    "range_6h": "6 Std.",
-    "range_24h": "24 Std.",
-    "range_7d": "7 Tage",
-    "range_30d": "30 Tage",
-    "range_365d": "1J",
+    "range_6h": "6 h",
+    "range_24h": "24 h",
+    "range_7d": "7 T",
+    "range_30d": "30 T",
+    "range_365d": "1 J",
     "series_balance": "Bilanz",
     "series_room_temp": "Raum (Abluft)",
     "series_house_room_avg": "Raum-Ø",
@@ -195,7 +202,14 @@ export const CLIMATE_CHART_CARD_I18N = {
     "alert_house_unavailable": "Alle Geräte sind derzeit nicht verfügbar – aktuelle Messwerte pausieren.",
     "aria_plot": "{target} – Verlauf für {metric} über {range}. Werte mit den Pfeiltasten links und rechts ablesen.",
     "aria_plot_with_bounds": "{target} – Verlauf für {metric} über {range}, Bereich von {min} bis {max}. Werte mit den Pfeiltasten links und rechts ablesen.",
-    "metric_exhaust_temp": "Fortluft"
+    "metric_exhaust_temp": "Fortluft",
+    "focus_band_label": "Raumspanne ({count} Räume)",
+    "focus_mean_label": "Haus-Ø",
+    "focus_toggle_band": "Band + Fokus",
+    "focus_toggle_all": "Alle ({count})",
+    "focus_view_aria": "Darstellungsmodus für viele Räume",
+    "tooltip_more_rooms": "+{count} weitere Räume",
+    "tooltip_more_rooms_one": "+1 weiterer Raum"
   }
 } as const;
 export type ClimateChartCardI18nKey = keyof typeof CLIMATE_CHART_CARD_I18N.en;

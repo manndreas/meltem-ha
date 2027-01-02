@@ -61,6 +61,7 @@ import {
   renderRoomAlerts,
   renderRoomHeader,
   renderRoomHero,
+  renderRoomMeasuredNote,
   renderRoomSliders,
   renderRoomStatusStrip,
   renderRoomToolbar,
@@ -903,7 +904,8 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
     const hass = this._widget.hass;
     const intensiveEntity = cleanEntityId(data.entities.intensive);
     if (!hass || this._busy || !isRoomEffectivelyAvailable(data) || !intensiveEntity) return;
-    const turnOn = desiredTurnOn ?? !data.intensive_active;
+    const effective = this._effectiveData(data);
+    const turnOn = desiredTurnOn ?? !effective.intensive_active;
     this._lastWriteIntent = { kind: "intensive", turnOn };
     const roomLabels = resolveCardLabels(ROOM_CARD_I18N, this._lang());
     await this._runAction(
@@ -1000,6 +1002,7 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
     common: CommonLabels,
     lang: string,
     err: string | null,
+    hasDisplayedFrostAlert: boolean,
   ): RoomRenderView {
     const layout = resolveRoomLayout(this._config);
     const isTile = layout === "tile";
@@ -1145,6 +1148,7 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
       hasDivergence,
       isAutomatedMode,
       isFrostLocked,
+      hasDisplayedFrostAlert,
       isStopped,
       isRunning,
       powerAriaLabel,
@@ -1171,7 +1175,7 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
       moreInfoEntity,
       kpiMode: resolveRoomKpiMode(this._config),
       isPreviewing,
-      isAutoModulated: isAutomatedMode && data.level_source === "measured",
+      isAutoModulated: isAutomatedMode,
       err,
       writeAnnouncement,
     };
@@ -1199,45 +1203,22 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
       return chrome;
     }
     const resolvedData = data as RoomOverviewPayload;
-
-    const view = this._buildRenderView(resolvedData, room, common, lang, err);
-    this._currentFanRate = view.fanVisual.playbackRate;
-    if (view.layout === "tile") {
-      return renderRoomTileLayout({
-        host: this,
-        hass: this._widget.hass,
-        view,
-        busy: this._busy,
-        animPaused: this._animVis.paused,
-        previewSupply: this._previewSupply,
-        onRetryLoad: this._widget.retry,
-        onTogglePower: this._handleTogglePower,
-        onCoupledPreview: (value) => {
-          this._previewSupply = value;
-          this._previewExtract = value;
-        },
-        onCoupledCancel: () => {
-          this._previewSupply = null;
-          this._previewExtract = null;
-        },
-        onCoupledCommit: (value) => {
-          void this._sendAirflow(resolvedData, value, value, { suppressSuccessToast: true });
-        },
-      });
-    }
-
+    const layout = resolveRoomLayout(this._config);
+    const kpiMode = resolveRoomKpiMode(this._config);
+    const showHeader = this._config.show_header !== false;
+    const effectiveAvailable = isRoomEffectivelyAvailable(resolvedData);
     const hasMoldRiskChip =
-      view.kpiMode !== "none" &&
-      view.effectiveAvailable &&
+      kpiMode !== "none" &&
+      effectiveAvailable &&
       (resolvedData.mold_risk === "high" ||
-        (!view.compact && resolvedData.mold_risk === "elevated"));
+        (layout !== "compact" && resolvedData.mold_risk === "elevated"));
     const roomInitializing = isRoomInitializing(resolvedData);
     let displayedAlerts: readonly AlertItemPayload[] = resolvedData.alerts.filter((alert) => {
       if (hasMoldRiskChip && alert.code === "unit_mold_risk") return false;
-      if ((view.showHeader || roomInitializing) && alert.code === "unit_offline") return false;
+      if ((showHeader || roomInitializing) && alert.code === "unit_offline") return false;
       return true;
     });
-    if (!view.showHeader && !view.effectiveAvailable) {
+    if (!showHeader && !effectiveAvailable) {
       if (
         resolvedData.gateway_connected === false &&
         !displayedAlerts.some((alert) => alert.code === "gateway_offline")
@@ -1271,6 +1252,45 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
           ...displayedAlerts,
         ];
       }
+    }
+    const hasDisplayedFrostAlert =
+      layout !== "tile" &&
+      displayedAlerts.some(
+        (alert) =>
+          alert.code === "unit_frost" && Boolean(alert.title.trim() || alert.detail.trim()),
+      );
+
+    const view = this._buildRenderView(
+      resolvedData,
+      room,
+      common,
+      lang,
+      err,
+      hasDisplayedFrostAlert,
+    );
+    this._currentFanRate = view.fanVisual.playbackRate;
+    if (view.layout === "tile") {
+      return renderRoomTileLayout({
+        host: this,
+        hass: this._widget.hass,
+        view,
+        busy: this._busy,
+        animPaused: this._animVis.paused,
+        previewSupply: this._previewSupply,
+        onRetryLoad: this._widget.retry,
+        onTogglePower: this._handleTogglePower,
+        onCoupledPreview: (value) => {
+          this._previewSupply = value;
+          this._previewExtract = value;
+        },
+        onCoupledCancel: () => {
+          this._previewSupply = null;
+          this._previewExtract = null;
+        },
+        onCoupledCommit: (value) => {
+          void this._sendAirflow(resolvedData, value, value, { suppressSuccessToast: true });
+        },
+      });
     }
 
     return html`
@@ -1321,6 +1341,7 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
               onCommitAirflow: (d, supply, extract) =>
                 void this._sendAirflow(d, supply, extract, { suppressSuccessToast: true }),
             })}
+            ${renderRoomMeasuredNote(view)}
           </div>
           ${renderRoomToolbar(view, {
             host: this,

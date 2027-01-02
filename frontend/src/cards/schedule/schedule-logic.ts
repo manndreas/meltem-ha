@@ -9,6 +9,7 @@
 import { COMMON_UI_I18N, type CommonUiI18nKey } from "../../generated/i18n/common.ts";
 import { SCHEDULE_CARD_I18N, type ScheduleCardI18nKey } from "../../generated/i18n/schedule.ts";
 import type {
+  GatewayClockStateKind,
   PresetAirflowsPayload,
   ScheduleCopyTargetPayload,
   ScheduleModeKind,
@@ -17,7 +18,7 @@ import type {
 } from "../../generated/ws_types.ts";
 import { formatAirflow, ownGet } from "../../shared/format.ts";
 import { WS_COMMANDS } from "../../shared/ws_commands.ts";
-import type { HassWebSocketMessage } from "../../types.ts";
+import type { HassWebSocketMessage, HomeAssistant } from "../../types.ts";
 import type { WidgetCardBaseConfig } from "../base_card.ts";
 import { resolveCardLabels, tCard } from "../shared.ts";
 
@@ -63,6 +64,14 @@ export interface ScheduleCardConfig extends WidgetCardBaseConfig {
   readonly show_unit_badge?: boolean;
   readonly show_profile_badge?: boolean;
   readonly sync_selected_unit?: boolean;
+  readonly gateway_clock_status?: GatewayClockStateKind | null;
+}
+
+export type ScheduleClockWarningKind = "no_ntp" | "tz_mismatch" | "clock_drift";
+
+export interface WeekdayPointGroup {
+  readonly day: WeekdayIndex;
+  readonly points: readonly ScheduleSwitchPointPayload[];
 }
 
 export interface TimelineSegment {
@@ -697,4 +706,155 @@ export function copyTargetIncompatibleLabels(
     labels.push(key ? tCard(SCHEDULE_CARD_I18N, lang, key) : String(mode));
   }
   return labels;
+}
+
+/** Group sorted switchpoints by weekday (`0..6`), omitting empty days. */
+export function groupPointsByWeekday(
+  sortedPoints: readonly ScheduleSwitchPointPayload[],
+): readonly WeekdayPointGroup[] {
+  const buckets = new Map<WeekdayIndex, ScheduleSwitchPointPayload[]>();
+  for (const point of sortedPoints) {
+    const day = normalizeWeekday(point.day_of_week);
+    let list = buckets.get(day);
+    if (!list) {
+      list = [];
+      buckets.set(day, list);
+    }
+    list.push(point);
+  }
+  const groups: WeekdayPointGroup[] = [];
+  for (const day of WEEKDAY_INDICES) {
+    const list = buckets.get(day);
+    if (list && list.length > 0) {
+      groups.push({ day, points: list });
+    }
+  }
+  return groups;
+}
+
+/**
+ * Determine whether `label` fits inside a timeline track segment given the
+ * measured track width in CSS pixels (preventing narrow mobile clipping).
+ */
+export function shouldShowTimelineSegmentLabel(
+  widthPct: number,
+  label: string,
+  trackWidthPx: number,
+): boolean {
+  if (!label || !Number.isFinite(widthPct) || widthPct <= 0) return false;
+  const effectiveTrackPx = Number.isFinite(trackWidthPx) && trackWidthPx > 0 ? trackWidthPx : 320;
+  const segPx = (widthPct / 100) * effectiveTrackPx;
+  const neededPx = label.length * 6.8 + 10;
+  return segPx >= neededPx;
+}
+
+const _CLOCK_WARNINGS = new Set<string>(["no_ntp", "tz_mismatch", "clock_drift"]);
+
+/** Parse a known gateway clock status value into a typed `GatewayClockStateKind`. */
+export function parseGatewayClockStatus(raw: unknown): GatewayClockStateKind | null {
+  if (typeof raw !== "string") return null;
+  const cleaned = raw.trim();
+  if (
+    cleaned === "synced" ||
+    cleaned === "no_ntp" ||
+    cleaned === "tz_mismatch" ||
+    cleaned === "clock_drift" ||
+    cleaned === "unknown"
+  ) {
+    return cleaned;
+  }
+  return null;
+}
+
+function _asClockWarning(raw: unknown): ScheduleClockWarningKind | null {
+  if (typeof raw !== "string") return null;
+  const cleaned = raw.trim();
+  return _CLOCK_WARNINGS.has(cleaned) ? (cleaned as ScheduleClockWarningKind) : null;
+}
+
+/**
+ * Detect whether the Meltem gateway clock currently reports a schedule-affecting
+ * warning (`no_ntp`, `tz_mismatch`, or `clock_drift`) from config, payload, or
+ * live Home Assistant `sensor.*_gateway_clock_status` state.
+ */
+export function resolveScheduleClockWarning(
+  payload: Readonly<UnitSchedulePayload>,
+  config: Readonly<ScheduleCardConfig>,
+  hass?: HomeAssistant | null,
+): ScheduleClockWarningKind | null {
+  const fromConfig = _asClockWarning(config.gateway_clock_status);
+  if (fromConfig) return fromConfig;
+
+  const extra = payload as unknown as Readonly<Record<string, unknown>>;
+  const fromPayload = _asClockWarning(ownGet(extra, "gateway_clock_status"));
+  if (fromPayload) return fromPayload;
+
+  const states = hass?.states;
+  if (!states) return null;
+  for (const entityId of Object.keys(states)) {
+    if (entityId.startsWith("sensor.") && entityId.endsWith("_gateway_clock_status")) {
+      const entity = ownGet(states, entityId);
+      const warning = _asClockWarning(entity?.state);
+      if (warning) return warning;
+    }
+  }
+  return null;
+}
+
+/** Find gateway clock-status entity IDs in `hass.states` for reactive watch keys. */
+export function findGatewayClockEntityIds(hass?: HomeAssistant | null): readonly string[] {
+  const states = hass?.states;
+  if (!states) return [];
+  const ids: string[] = [];
+  for (const entityId of Object.keys(states)) {
+    if (entityId.startsWith("sensor.") && entityId.endsWith("_gateway_clock_status")) {
+      ids.push(entityId);
+    }
+  }
+  return ids;
+}
+
+/**
+ * Detect whether register `41106` reports an active manual override pausing
+ * an enabled weekly schedule until the next switchpoint.
+ */
+export function resolveScheduleManualOverride(
+  payload: Readonly<UnitSchedulePayload>,
+  hass?: HomeAssistant | null,
+): boolean {
+  if (payload.time_program_active !== true) return false;
+  const extra = payload as unknown as Readonly<Record<string, unknown>>;
+  if (
+    ownGet(extra, "time_program_manual_override") === true ||
+    ownGet(extra, "time_program_state") === "manual_override" ||
+    ownGet(extra, "scheduler_state") === 2
+  ) {
+    return true;
+  }
+  const tpEntityId = payload.time_program_entity_id;
+  if (!tpEntityId || !hass?.states) return false;
+  const attrs = ownGet(hass.states, tpEntityId)?.attributes;
+  if (!attrs) return false;
+  return (
+    ownGet(attrs, "manual_override") === true ||
+    ownGet(attrs, "time_program_state") === "manual_override" ||
+    ownGet(attrs, "scheduler_state") === 2
+  );
+}
+
+const _CONFLICT_ERR_RE =
+  /changed on the unit|expected_(?:day|hour|minute)|mismatch|conflict|stale|out of date|modified concurrently|zwischenzeitlich|abweich/i;
+
+/** Detect optimistic-concurrency timestamp conflicts returned by schedule mutations. */
+export function isScheduleConflictError(err: unknown, extractedMessage: string): boolean {
+  if (err && typeof err === "object") {
+    const code = ownGet(err as Record<string, unknown>, "code");
+    if (
+      typeof code === "string" &&
+      /^(?:conflict|schedule_conflict|stale_schedule|concurrency_conflict)$/i.test(code.trim())
+    ) {
+      return true;
+    }
+  }
+  return _CONFLICT_ERR_RE.test(extractedMessage);
 }

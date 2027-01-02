@@ -75,7 +75,7 @@ export type SettingValidationIssue =
       readonly unit: SettingUnitKind;
     };
 
-export interface OrderedSettingWrite {
+export interface SettingWrite {
   readonly key: string;
   readonly entity_id: string | null;
   readonly value: SettingDraftValue;
@@ -133,7 +133,6 @@ const _CURVE_PAD_BOTTOM = 28;
 const _MIN_RAMP_PX = 10;
 
 const _VOC_ENABLED_KEY = "two_sensor_voc_enabled";
-const _VOC_PREFIX = "two_sensor_voc_";
 
 export const TEMPERATURE_MIN_KEY = "temperature_program_min_supply_temp";
 export const TEMPERATURE_MAX_KEY = "temperature_program_max_supply_temp";
@@ -707,17 +706,17 @@ export function validateSettingDrafts(
 }
 
 /**
- * Build a sequentially safe write order for a canonical `set_unit_settings` WS batch:
- * - Writes `two_sensor_voc_enabled = true` before any `two_sensor_voc_*` numeric fields,
- * - Writes `max` before `min` when raising a pair (humidity, CO₂, temperature),
- *   and `min` before `max` when lowering a pair,
- * - Returns an empty list if offline, non-admin, or any dirty draft fails validation.
+ * Collect all validated, writable dirty setting writes for a canonical
+ * `set_unit_settings` WS batch (write dependency ordering is enforced centrally
+ * by the backend coordinator).
+ *
+ * Returns an empty list if offline, non-admin, or any dirty draft fails validation.
  */
-export function buildOrderedSettingWrites(
+export function collectSettingWrites(
   payload: Readonly<UnitSettingsPayload>,
   drafts: Readonly<Record<string, SettingDraftValue>>,
   applied: Readonly<Record<string, SettingDraftValue>> = {},
-): readonly OrderedSettingWrite[] {
+): readonly SettingWrite[] {
   if (
     !payload.found ||
     !payload.available ||
@@ -731,77 +730,29 @@ export function buildOrderedSettingWrites(
   if (dirtyNumeric.size === 0 && dirtySwitches.size === 0) return [];
   if (validateSettingDrafts(payload, drafts, applied).length > 0) return [];
 
-  const writes: OrderedSettingWrite[] = [];
-  const emitted = new Set<string>();
-
-  const pushNumeric = (key: string): void => {
-    const entry = dirtyNumeric.get(key);
-    if (!entry || emitted.has(key)) return;
-    if (!isSettingFieldWritable(payload, entry.field, drafts, applied)) return;
+  const writes: SettingWrite[] = [];
+  for (const [key, entry] of dirtyNumeric) {
+    if (!isSettingFieldWritable(payload, entry.field, drafts, applied)) continue;
     writes.push({
       key,
       entity_id: entry.field.entity_id,
       value: _normalizeZero(entry.value),
     });
-    emitted.add(key);
-  };
-
-  const pushSwitch = (key: string): void => {
-    const entry = dirtySwitches.get(key);
-    if (!entry || emitted.has(key)) return;
-    if (!isSwitchFieldWritable(payload, entry.field, applied)) return;
+  }
+  for (const [key, entry] of dirtySwitches) {
+    if (!isSwitchFieldWritable(payload, entry.field, applied)) continue;
     writes.push({
       key,
       entity_id: entry.field.entity_id,
       value: entry.value,
     });
-    emitted.add(key);
-  };
-
-  // Enabling 2-sensor VOC must precede any VOC sub-parameter writes.
-  if (dirtySwitches.get(_VOC_ENABLED_KEY)?.value === true) {
-    pushSwitch(_VOC_ENABLED_KEY);
   }
-
-  for (const pair of _LEVEL_PAIRS) {
-    const minEntry = dirtyNumeric.get(pair.minKey);
-    const maxEntry = dirtyNumeric.get(pair.maxKey);
-    if (minEntry && maxEntry) {
-      const liveMin = _baselineSettingValue(minEntry.field, applied);
-      const liveMax = _baselineSettingValue(maxEntry.field, applied);
-      const writeMaxFirst =
-        liveMax !== null &&
-        (minEntry.value > liveMax ||
-          (maxEntry.value > liveMax && (liveMin === null || maxEntry.value >= liveMin)));
-      if (writeMaxFirst) {
-        pushNumeric(pair.maxKey);
-        pushNumeric(pair.minKey);
-      } else {
-        pushNumeric(pair.minKey);
-        pushNumeric(pair.maxKey);
-      }
-    } else {
-      pushNumeric(pair.minKey);
-      pushNumeric(pair.maxKey);
-    }
-  }
-
-  for (const key of dirtyNumeric.keys()) {
-    if (key.startsWith(_VOC_PREFIX)) pushNumeric(key);
-  }
-  for (const key of dirtyNumeric.keys()) {
-    pushNumeric(key);
-  }
-  for (const key of dirtySwitches.keys()) {
-    pushSwitch(key);
-  }
-
   return writes;
 }
 
-/** Build a prototype-safe ordered dictionary ready for `meltem_ventilation/set_unit_settings`. */
+/** Build a prototype-safe dictionary ready for `meltem_ventilation/set_unit_settings`. */
 export function buildSettingsBatchPayload(
-  writes: readonly OrderedSettingWrite[],
+  writes: readonly SettingWrite[],
 ): Record<string, SettingDraftValue> {
   const settings: Record<string, SettingDraftValue> = {};
   for (const write of writes) {
@@ -838,8 +789,9 @@ export function buildControlCurveGeometry(
     _CURVE_H,
     Math.round(Number.isFinite(viewHeight) ? viewHeight : _CURVE_H),
   );
-  const padX = width < 300 ? 44 : _CURVE_PAD_X;
-  const plotW = width - padX - padX;
+  const padLeft = width < 300 ? 44 : _CURVE_PAD_X;
+  const padRight = width < 300 ? 50 : _CURVE_PAD_X;
+  const plotW = width - padLeft - padRight;
   const plotH = height - _CURVE_PAD_TOP - _CURVE_PAD_BOTTOM;
   const domainSpan = spec.xDomainMax - spec.xDomainMin;
 
@@ -848,22 +800,23 @@ export function buildControlCurveGeometry(
   const hi = _clamp(_finiteOrNull(maxPct) ?? 80, lo, 100);
 
   const xOf = (v: number): number =>
-    padX + ((_clamp(v, spec.xDomainMin, spec.xDomainMax) - spec.xDomainMin) / domainSpan) * plotW;
+    padLeft +
+    ((_clamp(v, spec.xDomainMin, spec.xDomainMax) - spec.xDomainMin) / domainSpan) * plotW;
   const yOf = (pct: number): number => _CURVE_PAD_TOP + (1 - _clamp(pct, 0, 100) / 100) * plotH;
 
   const clampedRampEndVal = Math.max(
     start,
     Math.min(spec.xDomainMax - spec.rampMargin, start + spec.rampWidth),
   );
-  const x0 = padX;
+  const x0 = padLeft;
   const x1 = xOf(start);
-  const x3 = width - padX;
+  const x3 = width - padRight;
   const xRampIdeal = xOf(clampedRampEndVal);
   const x2 = Math.min(x3, Math.max(x1 + _MIN_RAMP_PX, xRampIdeal));
   const rampEndVal =
     x2 === xRampIdeal
       ? clampedRampEndVal
-      : Math.max(start, spec.xDomainMin + ((x2 - padX) / plotW) * domainSpan);
+      : Math.max(start, spec.xDomainMin + ((x2 - padLeft) / plotW) * domainSpan);
 
   const yMin = yOf(lo);
   const yMax = yOf(hi);
@@ -894,8 +847,8 @@ export function buildControlCurveGeometry(
   return {
     width,
     height,
-    padLeft: padX,
-    padRight: padX,
+    padLeft,
+    padRight,
     padTop: _CURVE_PAD_TOP,
     padBottom: _CURVE_PAD_BOTTOM,
     xDomainMin: spec.xDomainMin,

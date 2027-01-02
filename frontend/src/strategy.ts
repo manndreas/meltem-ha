@@ -9,6 +9,7 @@
  */
 
 import { defaultErrorFallback, extractHaErrorMessage } from "./errors.ts";
+import { STRATEGY_UI_I18N, type StrategyUiI18nKey } from "./generated/i18n/strategy.ts";
 import { defineElementOnce } from "./registry.ts";
 import { detectLang, isGermanLang, ownGet } from "./shared/format.ts";
 import { WS_COMMANDS } from "./shared/ws_commands.ts";
@@ -53,23 +54,15 @@ const _MD_ESCAPE_RE = /[&<>"'{}%[\]()\\`*_~#!|@]/g;
 type StrategyKind = "dashboard" | "view" | "section";
 type ErrorLanguage = "de" | "en";
 
-const _DEFAULT_TITLE: Readonly<Record<ErrorLanguage, string>> = {
-  en: "Meltem Ventilation",
-  de: "Meltem Lüftung",
+const _ERROR_SUBTITLE_KEY: Readonly<Record<StrategyKind, StrategyUiI18nKey>> = {
+  dashboard: "error_dashboard",
+  view: "error_view",
+  section: "error_section",
 };
 
-const _ERROR_SUBTITLE: Readonly<Record<ErrorLanguage, Readonly<Record<StrategyKind, string>>>> = {
-  en: {
-    dashboard: "Dashboard could not be loaded.",
-    view: "View could not be loaded.",
-    section: "Section could not be loaded.",
-  },
-  de: {
-    dashboard: "Dashboard konnte nicht geladen werden.",
-    view: "Ansicht konnte nicht geladen werden.",
-    section: "Abschnitt konnte nicht geladen werden.",
-  },
-};
+function _strategyText(lang: ErrorLanguage, key: StrategyUiI18nKey): string {
+  return STRATEGY_UI_I18N[lang][key];
+}
 
 export interface DashboardStrategyConfig {
   readonly type?: string;
@@ -155,9 +148,7 @@ function _resolveErrorLanguage(lang: string | undefined): ErrorLanguage {
 }
 
 function _invalidConfigDetail(lang: ErrorLanguage): string {
-  return lang === "de"
-    ? "Ungültige Konfiguration von Meltem Modbus erhalten."
-    : "Received an invalid configuration from Meltem Modbus.";
+  return _strategyText(lang, "error_invalid_config");
 }
 
 /**
@@ -181,14 +172,11 @@ export function sanitizeMarkdownErrorText(raw: string, fallback: string): string
 
 function _buildErrorMarkdown(kind: StrategyKind, detail: string, lang: ErrorLanguage): string {
   const safeDetail = sanitizeMarkdownErrorText(detail, defaultErrorFallback(lang));
-  const subtitle = _ERROR_SUBTITLE[lang][kind];
-  const detailLabel = lang === "de" ? "Fehler" : "Error";
-  const hint =
-    lang === "de"
-      ? "Seite neu laden oder unter **Einstellungen → Geräte & Dienste** prüfen, ob die Meltem-Modbus-Integration aktiv ist."
-      : "Reload the page or verify that the Meltem Modbus integration is running in **Settings → Devices & services**.";
+  const subtitle = _strategyText(lang, _ERROR_SUBTITLE_KEY[kind]);
+  const detailLabel = _strategyText(lang, "error_label");
+  const hint = _strategyText(lang, "error_hint");
   // Prefixing with a bold label keeps untrusted detail off column 0 (blocks list/HR syntax).
-  return `## ${_DEFAULT_TITLE[lang]}\n\n**${subtitle}**\n\n**${detailLabel}:** ${safeDetail}\n\n${hint}`;
+  return `## ${_strategyText(lang, "default_title")}\n\n**${subtitle}**\n\n**${detailLabel}:** ${safeDetail}\n\n${hint}`;
 }
 
 function _buildErrorSection(
@@ -237,7 +225,7 @@ function _buildErrorView(
 ): Record<string, unknown> {
   return {
     type: "sections",
-    title: overrides.title ?? _DEFAULT_TITLE[lang],
+    title: overrides.title ?? _strategyText(lang, "default_title"),
     icon: overrides.icon ?? "mdi:alert-circle-outline",
     ...(overrides.path ? { path: overrides.path } : {}),
     max_columns: 2,
@@ -255,10 +243,7 @@ async function _fetchDashboardConfig(
   if (!_isRecord(hass) || typeof hass.callWS !== "function") {
     return {
       ok: false,
-      detail:
-        errorLang === "de"
-          ? "Home-Assistant-WebSocket-API ist nicht verfügbar."
-          : "Home Assistant WebSocket API is unavailable.",
+      detail: _strategyText(errorLang, "error_ws_unavailable"),
     };
   }
   const wsMsg: HassWebSocketMessage = {
@@ -295,14 +280,15 @@ export class MeltemDashboardStrategy extends HTMLElement {
     const fetched = await _fetchDashboardConfig(hass, cfg, lang, errorLang);
     if (!fetched.ok) {
       return _buildErrorDashboard(
-        titleOverride ?? _DEFAULT_TITLE[errorLang],
+        titleOverride ?? _strategyText(errorLang, "default_title"),
         fetched.detail,
         errorLang,
       );
     }
 
     const dashboard = fetched.data;
-    const fallbackTitle = titleOverride ?? _cleanStr(dashboard.title) ?? _DEFAULT_TITLE[errorLang];
+    const fallbackTitle =
+      titleOverride ?? _cleanStr(dashboard.title) ?? _strategyText(errorLang, "default_title");
     if (!Array.isArray(dashboard.views)) {
       return _buildErrorDashboard(fallbackTitle, _invalidConfigDetail(errorLang), errorLang);
     }

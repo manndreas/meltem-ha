@@ -9,6 +9,7 @@
  */
 
 import { html, nothing, type TemplateResult } from "lit";
+import { live } from "lit/directives/live.js";
 
 import "./embedded-card-host.ts";
 import type { IntegrationSettingsCardI18nKey } from "../../generated/i18n/integration_settings.ts";
@@ -62,6 +63,16 @@ export const WORKSPACE_ROOM_SUBPAGES: readonly WorkspaceRoomSubpage[] = [
   "schedule",
 ];
 
+export interface PendingWorkspaceDirtyGuard {
+  readonly unitName: string | null;
+}
+
+export interface EmbeddedDirtyChangeDetail {
+  readonly dirty?: boolean;
+  readonly dirtySections?: readonly string[];
+  readonly unitKey?: string | null;
+}
+
 export interface SettingsWorkspaceRenderContext extends IntegrationSettingsSectionContext {
   readonly host: HTMLElement & { readonly updateComplete: Promise<unknown> };
   readonly hass: HomeAssistant | null;
@@ -76,6 +87,9 @@ export interface SettingsWorkspaceRenderContext extends IntegrationSettingsSecti
   readonly devicesExpanded: boolean;
   readonly dirtySections: ReadonlySet<IntegrationSettingsSectionId>;
   readonly dirtyCount: number;
+  readonly embeddedDirtyUnitKey?: string | null;
+  readonly embeddedDirtySections?: ReadonlySet<string>;
+  readonly pendingNavGuard?: PendingWorkspaceDirtyGuard | null;
   readonly reloadRecommended: boolean;
   readonly holdingOver: boolean;
   readonly pairingBadge: GatewayPairingBadge | null;
@@ -83,8 +97,12 @@ export interface SettingsWorkspaceRenderContext extends IntegrationSettingsSecti
   readonly widgetError: string | null;
   readonly actionError: string | null;
   readonly dialogs?: TemplateResult | typeof nothing;
-  readonly onSelectNode: (node: WorkspaceNodeId) => void;
-  readonly onSelectRoomSubpage: (page: WorkspaceRoomSubpage) => void;
+  readonly onSelectNode: (node: WorkspaceNodeId) => boolean | undefined;
+  readonly onSelectRoomSubpage: (page: WorkspaceRoomSubpage) => boolean | undefined;
+  readonly onConfirmDiscardNav?: () => void;
+  readonly onCancelDirtyNav?: () => void;
+  readonly onEmbeddedDirtyChange?: (ev: CustomEvent<EmbeddedDirtyChangeDetail>) => void;
+  readonly onEmbeddedCopyClose?: () => void;
   readonly onToggleRoomMenu?: () => void;
   readonly onCloseRoomMenu?: () => void;
   readonly onRefreshUnit?: () => void;
@@ -117,6 +135,16 @@ const _SUBPAGE_LABEL_KEYS: Readonly<Record<WorkspaceRoomSubpage, IntegrationSett
     external_input: "workspace_page_external_input",
     schedule: "workspace_page_schedule",
   };
+
+function _subpageLabelKey(
+  page: WorkspaceRoomSubpage,
+  room: IntegrationSettingsRoomPayload,
+): IntegrationSettingsCardI18nKey {
+  if (page === "standby" && room.profile_label.includes("M-WRG-S")) {
+    return "workspace_page_standby_no_leds";
+  }
+  return _SUBPAGE_LABEL_KEYS[page];
+}
 
 export function parseWorkspaceRoomSubpage(raw: string | null | undefined): WorkspaceRoomSubpage {
   if (!raw) return "keypad";
@@ -291,16 +319,19 @@ function _renderMobileNav(
   return html`
     <div class="ig-ws-mobile-nav ${activeRoom ? "has-subpage" : ""}">
       <div class="ig-ws-mobile-field">
-        <label class="ig-label" for="${uid}-ws-mobile-sel">
+        <label class="mv-sr-only" for="${uid}-ws-mobile-sel">
           ${t("workspace_mobile_section_label")}
         </label>
         <select
           id="${uid}-ws-mobile-sel"
           class="ig-select"
-          .value=${activeNode}
+          .value=${live(activeNode)}
           @change=${(ev: Event) => {
-            const val = (ev.target as HTMLSelectElement).value;
-            ctx.onSelectNode(resolveWorkspaceNode(val, rooms));
+            const sel = ev.target as HTMLSelectElement;
+            const committed = ctx.onSelectNode(resolveWorkspaceNode(sel.value, rooms));
+            if (committed === false) {
+              sel.value = activeNode;
+            }
           }}
         >
           <optgroup label=${t("workspace_group_integration")}>
@@ -342,22 +373,25 @@ function _renderMobileNav(
         activeRoom
           ? html`
               <div class="ig-ws-mobile-field">
-                <label class="ig-label" for="${uid}-ws-mobile-subpage">
+                <label class="mv-sr-only" for="${uid}-ws-mobile-subpage">
                   ${t("workspace_mobile_subpage_label")}
                 </label>
                 <select
                   id="${uid}-ws-mobile-subpage"
                   class="ig-select"
-                  .value=${resolvedSubpage}
+                  .value=${live(resolvedSubpage)}
                   @change=${(ev: Event) => {
-                    const val = (ev.target as HTMLSelectElement).value;
-                    ctx.onSelectRoomSubpage(parseWorkspaceRoomSubpage(val));
+                    const sel = ev.target as HTMLSelectElement;
+                    const committed = ctx.onSelectRoomSubpage(parseWorkspaceRoomSubpage(sel.value));
+                    if (committed === false) {
+                      sel.value = resolvedSubpage;
+                    }
                   }}
                 >
                   ${subpages.map(
                     (page) => html`
                       <option value=${page} ?selected=${resolvedSubpage === page}>
-                        ${t(_SUBPAGE_LABEL_KEYS[page])}
+                        ${t(_subpageLabelKey(page, activeRoom))}
                       </option>
                     `,
                   )}
@@ -460,7 +494,7 @@ function _renderTreeSidebar(
                     type="button"
                     class="ig-ws-branch-btn"
                     aria-expanded=${devicesExpanded ? "true" : "false"}
-                    aria-controls=${branchListId}
+                    aria-controls=${devicesExpanded ? branchListId : nothing}
                     @click=${() => ctx.onToggleDevicesBranch()}
                   >
                     <ha-icon
@@ -490,6 +524,7 @@ function _renderTreeSidebar(
                                 : "keypad";
                               const subListId = `${uid}-ws-sub-${room.key}`;
                               const scheduleCount = hubUnit?.schedule_count ?? 0;
+                              const isRoomDirty = ctx.embeddedDirtyUnitKey === room.key;
 
                               return html`
                                 <div class="ig-ws-room-branch">
@@ -512,7 +547,10 @@ function _renderTreeSidebar(
                                       ></span>
                                       <span class="ig-ws-nav-label">${room.name}</span>
                                     </span>
-                                    <span class="ig-ws-nav-meta">#${room.slave}</span>
+                                    <span class="ig-ws-nav-trail">
+                                      ${isRoomDirty ? html`<span class="ig-dirty-dot" aria-hidden="true"></span>` : nothing}
+                                      <span class="ig-ws-nav-meta">#${room.slave}</span>
+                                    </span>
                                   </button>
 
                                   ${
@@ -521,6 +559,11 @@ function _renderTreeSidebar(
                                           <div class="ig-ws-subpage-list" id=${subListId}>
                                             ${subpages.map((page) => {
                                               const isPageActive = resolvedSubpage === page;
+                                              const isSubDirty =
+                                                isRoomDirty &&
+                                                (page === "schedule"
+                                                  ? resolvedSubpage === "schedule"
+                                                  : Boolean(ctx.embeddedDirtySections?.has(page)));
                                               return html`
                                                 <button
                                                   type="button"
@@ -529,18 +572,21 @@ function _renderTreeSidebar(
                                                   @click=${() => ctx.onSelectRoomSubpage(page)}
                                                 >
                                                   <span class="ig-ws-nav-label">
-                                                    ${t(_SUBPAGE_LABEL_KEYS[page])}
+                                                    ${t(_subpageLabelKey(page, room))}
                                                   </span>
-                                                  ${
-                                                    page === "schedule" && scheduleCount > 0
-                                                      ? html`<span class="ig-ws-nav-meta"
-                                                          >${formatInteger(
-                                                            scheduleCount,
-                                                            lang,
-                                                          )}</span
-                                                        >`
-                                                      : nothing
-                                                  }
+                                                  <span class="ig-ws-nav-trail">
+                                                    ${isSubDirty ? html`<span class="ig-dirty-dot" aria-hidden="true"></span>` : nothing}
+                                                    ${
+                                                      page === "schedule" && scheduleCount > 0
+                                                        ? html`<span class="ig-ws-nav-meta"
+                                                            >${formatInteger(
+                                                              scheduleCount,
+                                                              lang,
+                                                            )}</span
+                                                          >`
+                                                        : nothing
+                                                    }
+                                                  </span>
                                                 </button>
                                               `;
                                             })}
@@ -679,6 +725,7 @@ function _renderHubDetailPane(ctx: SettingsWorkspaceRenderContext): TemplateResu
         .cardTag=${"meltem-device-config-hub-card"}
         .cardConfig=${hubConfig}
         .hass=${hass}
+        .language=${ctx.lang}
       ></mv-embedded-card-host>
     </div>
   `;
@@ -691,7 +738,7 @@ function _renderRoomDetailPane(
 ): TemplateResult {
   const { entryId, roomSubpage, roomNavigationEnabled, hass, host, t } = ctx;
   const resolvedSubpage = resolveRoomSubpage(roomSubpage, room);
-  const pageTitle = t(_SUBPAGE_LABEL_KEYS[resolvedSubpage]);
+  const pageTitle = t(_subpageLabelKey(resolvedSubpage, room));
 
   const metaParts: string[] = [];
   const profileLabel = hubUnit?.profile_label || room.profile_label;
@@ -716,6 +763,7 @@ function _renderRoomDetailPane(
     show_header: false,
     show_unit_badge: false,
     show_profile_badge: false,
+    gateway_clock_status: ctx.payload.gateway?.clock_status ?? null,
   };
   if (entryId) scheduleConfig.entry_id = entryId;
 
@@ -849,6 +897,9 @@ function _renderRoomDetailPane(
                   .cardTag=${"meltem-schedule-card"}
                   .cardConfig=${scheduleConfig}
                   .hass=${hass}
+                  .language=${ctx.lang}
+                  @mv-embedded-dirty-change=${(ev: CustomEvent<EmbeddedDirtyChangeDetail>) =>
+                    ctx.onEmbeddedDirtyChange?.(ev)}
                 ></mv-embedded-card-host>
               `
             : html`
@@ -856,6 +907,10 @@ function _renderRoomDetailPane(
                   .cardTag=${"meltem-unit-settings-card"}
                   .cardConfig=${unitSettingsConfig}
                   .hass=${hass}
+                  .language=${ctx.lang}
+                  @mv-embedded-dirty-change=${(ev: CustomEvent<EmbeddedDirtyChangeDetail>) =>
+                    ctx.onEmbeddedDirtyChange?.(ev)}
+                  @mv-copy-close=${() => ctx.onEmbeddedCopyClose?.()}
                 ></mv-embedded-card-host>
               `
         }
@@ -899,6 +954,42 @@ export function renderAdminRequiredCard(opts: AdminRequiredCardOptions): Templat
   `;
 }
 
+function _renderDirtyGuardBar(
+  ctx: SettingsWorkspaceRenderContext,
+): TemplateResult | typeof nothing {
+  const guard = ctx.pendingNavGuard;
+  if (!guard) return nothing;
+  const prompt = guard.unitName
+    ? ctx.t("workspace_dirty_guard_prompt_unit", { unit: guard.unitName })
+    : ctx.t("workspace_dirty_guard_prompt");
+  const promptId = `${ctx.uid}-dirty-guard-prompt`;
+  return html`
+    <div
+      class="mv-confirm-bar is-warn ig-ws-dirty-guard"
+      role="region"
+      aria-labelledby=${promptId}
+    >
+      <p id=${promptId} class="ig-ws-dirty-guard-text">${prompt}</p>
+      <div class="mv-confirm-actions ig-ws-dirty-guard-actions">
+        <button
+          type="button"
+          class="mv-btn-secondary ig-ws-dirty-stay"
+          @click=${() => ctx.onCancelDirtyNav?.()}
+        >
+          ${ctx.t("workspace_dirty_guard_stay")}
+        </button>
+        <button
+          type="button"
+          class="mv-btn-primary ig-ws-dirty-discard"
+          @click=${() => ctx.onConfirmDiscardNav?.()}
+        >
+          ${ctx.t("workspace_dirty_guard_discard")}
+        </button>
+      </div>
+    </div>
+  `;
+}
+
 export function renderSettingsWorkspace(ctx: SettingsWorkspaceRenderContext): TemplateResult {
   if (isUnauthorizedSettingsError(ctx.widgetError, ctx.hass)) {
     return renderAdminRequiredCard({
@@ -934,6 +1025,7 @@ export function renderSettingsWorkspace(ctx: SettingsWorkspaceRenderContext): Te
       ${renderReloadBanner(ctx.holdingOver, ctx.t, true)}
       ${renderPostLoadErrorBanner(ctx.widgetError, ctx.tc("retry"), () => ctx.onRetryWidget())}
       ${_renderMobileNav(ctx, orderedRooms, activeRoom)}
+      ${_renderDirtyGuardBar(ctx)}
       <div class="ig-ws-split">
         ${_renderTreeSidebar(ctx, orderedRooms, hubByKey)}
         <div class="ig-ws-main">${detailContent}</div>

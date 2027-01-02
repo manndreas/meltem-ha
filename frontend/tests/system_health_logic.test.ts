@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   classifyReadGroup,
+  extractIssueReportPreview,
   formatAgeSeconds,
   formatRelativeAge,
   formatShortDate,
@@ -32,6 +33,7 @@ import {
   unitHasWriteIssue,
   unitHealthStatus,
   unitNeedsAttention,
+  unitShouldAutoExpand,
   unitUrgencyRank,
   unitWriteIssueTone,
   writeStatusBadge,
@@ -765,7 +767,7 @@ describe("system-health-logic pure helpers", () => {
     expect(selfTestStepTargetAirflow("medium")).toBe(50);
     expect(selfTestStepTargetAirflow("high")).toBe(80);
 
-    // Progress calculation
+    // Progress calculation (monotonic across step & restore transitions)
     expect(
       selfTestProgress(
         makeSystemHealthSelfTest({
@@ -785,7 +787,7 @@ describe("system-health-logic pure helpers", () => {
           current_step: "low",
         }),
       ),
-    ).toEqual({ completedSteps: 0, totalSteps: 6, currentUnitIndex: 1 });
+    ).toEqual({ completedSteps: 1, totalSteps: 6, currentUnitIndex: 1 });
     expect(
       selfTestProgress(
         makeSystemHealthSelfTest({
@@ -795,7 +797,18 @@ describe("system-health-logic pure helpers", () => {
           current_step: "medium",
         }),
       ),
-    ).toEqual({ completedSteps: 1, totalSteps: 6, currentUnitIndex: 1 });
+    ).toEqual({ completedSteps: 2, totalSteps: 6, currentUnitIndex: 1 });
+    expect(
+      selfTestProgress(
+        makeSystemHealthSelfTest({
+          status: "running",
+          total_units: 2,
+          completed_units: 0,
+          current_step: null,
+        }),
+        3,
+      ),
+    ).toEqual({ completedSteps: 3, totalSteps: 6, currentUnitIndex: 1 });
     expect(
       selfTestProgress(
         makeSystemHealthSelfTest({
@@ -805,7 +818,7 @@ describe("system-health-logic pure helpers", () => {
           current_step: "high",
         }),
       ),
-    ).toEqual({ completedSteps: 5, totalSteps: 6, currentUnitIndex: 2 });
+    ).toEqual({ completedSteps: 6, totalSteps: 6, currentUnitIndex: 2 });
     expect(
       selfTestProgress(
         makeSystemHealthSelfTest({
@@ -826,6 +839,28 @@ describe("system-health-logic pure helpers", () => {
         }),
       ),
     ).toEqual({ completedSteps: 0, totalSteps: 3, currentUnitIndex: 1 });
+
+    // Gateway-offline auto-expand suppresses offline avalanche while keeping faults/write issues expanded.
+    expect(unitShouldAutoExpand(makeUnit({ available: false, connectivity: false }), true)).toBe(
+      false,
+    );
+    expect(
+      unitShouldAutoExpand(
+        makeUnit({ available: false, connectivity: false, device_fault: true }),
+        true,
+      ),
+    ).toBe(true);
+    expect(unitShouldAutoExpand(makeUnit({ available: false, connectivity: false }), false)).toBe(
+      true,
+    );
+
+    // On-demand issue report preview skips metadata params and formats diagnostics cleanly.
+    expect(
+      extractIssueReportPreview(
+        "https://github.com/manndreas/meltem-ha/issues/new?template=bug.yml&labels=bug&environment=HA&body=details",
+      ),
+    ).toBe("environment: HA\n\ndetails");
+    expect(extractIssueReportPreview("not-a-url")).toBe("");
 
     // Reason key lookup
     const reasonCodes = [

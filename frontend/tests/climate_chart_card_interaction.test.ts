@@ -53,10 +53,38 @@ describe("MeltemClimateChartCard interaction & accessibility", () => {
     const wrap = mustQuery(el.shadowRoot, ".mc-plot-wrap");
     vi.spyOn(wrap, "getBoundingClientRect").mockReturnValue(makeRect(0, 260));
 
-    // Touch tap opens tooltip; touch pointerleave & blur must NOT dismiss it.
+    // Vertical touch scroll does NOT open tooltip; clean touch tap pins on pointerup and ignores leave/blur.
     wrap.dispatchEvent(
-      new PointerEvent("pointerdown", { clientX: 110, pointerType: "touch", bubbles: true }),
+      new PointerEvent("pointerdown", {
+        clientX: 110,
+        clientY: 80,
+        pointerType: "touch",
+        buttons: 1,
+        bubbles: true,
+      }),
     );
+    wrap.dispatchEvent(
+      new PointerEvent("pointermove", {
+        clientX: 112,
+        clientY: 120,
+        pointerType: "touch",
+        buttons: 1,
+        bubbles: true,
+      }),
+    );
+    wrap.dispatchEvent(new PointerEvent("pointerup", { pointerType: "touch", bubbles: true }));
+    await el.updateComplete;
+    expect(el.shadowRoot?.querySelector(".mc-tooltip")).toBeNull();
+
+    wrap.dispatchEvent(
+      new PointerEvent("pointerdown", {
+        clientX: 110,
+        clientY: 80,
+        pointerType: "touch",
+        bubbles: true,
+      }),
+    );
+    wrap.dispatchEvent(new PointerEvent("pointerup", { pointerType: "touch", bubbles: true }));
     await el.updateComplete;
     const tip = mustQuery(el.shadowRoot, ".mc-tooltip");
     // Simulate rendered tooltip width = 210px on 260px plot and trigger resize clamping.
@@ -64,16 +92,16 @@ describe("MeltemClimateChartCard interaction & accessibility", () => {
     window.dispatchEvent(new Event("resize"));
     expect(tip.style.left).toBe("46px");
 
-    wrap.dispatchEvent(new PointerEvent("pointerup", { pointerType: "touch", bubbles: true }));
     wrap.dispatchEvent(new PointerEvent("pointerleave", { pointerType: "touch", bubbles: true }));
     wrap.dispatchEvent(new Event("blur"));
     await el.updateComplete;
     expect(el.shadowRoot?.querySelector(".mc-tooltip")).not.toBeNull();
 
-    // Dragging touch to right side keeps tooltip pinned after pointerup and clamps right offset.
+    // Dragging touch horizontally to right side keeps tooltip pinned after pointerup and clamps right offset.
     wrap.dispatchEvent(
       new PointerEvent("pointerdown", {
         clientX: 110,
+        clientY: 80,
         pointerType: "touch",
         buttons: 1,
         bubbles: true,
@@ -82,6 +110,7 @@ describe("MeltemClimateChartCard interaction & accessibility", () => {
     wrap.dispatchEvent(
       new PointerEvent("pointermove", {
         clientX: 245,
+        clientY: 82,
         pointerType: "touch",
         buttons: 1,
         bubbles: true,
@@ -96,7 +125,12 @@ describe("MeltemClimateChartCard interaction & accessibility", () => {
 
     // Second tap on same pinned point toggles tooltip off on pointerup.
     wrap.dispatchEvent(
-      new PointerEvent("pointerdown", { clientX: 245, pointerType: "touch", bubbles: true }),
+      new PointerEvent("pointerdown", {
+        clientX: 245,
+        clientY: 80,
+        pointerType: "touch",
+        bubbles: true,
+      }),
     );
     wrap.dispatchEvent(new PointerEvent("pointerup", { pointerType: "touch", bubbles: true }));
     await el.updateComplete;
@@ -104,8 +138,14 @@ describe("MeltemClimateChartCard interaction & accessibility", () => {
 
     // Outside pointerdown dismisses touch-pinned tooltip cleanly.
     wrap.dispatchEvent(
-      new PointerEvent("pointerdown", { clientX: 110, pointerType: "touch", bubbles: true }),
+      new PointerEvent("pointerdown", {
+        clientX: 110,
+        clientY: 80,
+        pointerType: "touch",
+        bubbles: true,
+      }),
     );
+    wrap.dispatchEvent(new PointerEvent("pointerup", { pointerType: "touch", bubbles: true }));
     await el.updateComplete;
     expect(el.shadowRoot?.querySelector(".mc-tooltip")).not.toBeNull();
     document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, composed: true }));
@@ -410,6 +450,7 @@ describe("MeltemClimateChartCard interaction & accessibility", () => {
     plot.dispatchEvent(
       new PointerEvent("pointerdown", { clientX: 120, pointerType: "touch", bubbles: true }),
     );
+    plot.dispatchEvent(new PointerEvent("pointerup", { pointerType: "touch", bubbles: true }));
     await narrowEl.updateComplete;
     const dismissBtn = mustQuery<HTMLButtonElement>(narrowEl.shadowRoot, ".mc-scrub-dismiss");
     const plotFocusSpy = vi.spyOn(plot, "focus");
@@ -430,6 +471,7 @@ describe("MeltemClimateChartCard interaction & accessibility", () => {
     plot.dispatchEvent(
       new PointerEvent("pointerdown", { clientX: 120, pointerType: "touch", bubbles: true }),
     );
+    plot.dispatchEvent(new PointerEvent("pointerup", { pointerType: "touch", bubbles: true }));
     await narrowEl.updateComplete;
     expect(narrowEl.shadowRoot?.querySelector(".mc-scrub-dock.is-pinned")).not.toBeNull();
     const toolbarBtn = mustQuery<HTMLButtonElement>(

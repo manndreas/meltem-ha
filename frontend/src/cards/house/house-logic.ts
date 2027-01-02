@@ -22,6 +22,13 @@ import {
 } from "../../shared/format.ts";
 import type { ChipToneOption, IconBadgeTone } from "../chrome.ts";
 import {
+  type CrossVentFavoriteRecord,
+  convertBackendCrossVentFavorites,
+  crossVentFavoritesStorageKey,
+  type FavoritesStorageReadLike,
+  loadLocalCrossVentFavorites,
+} from "../cross_vent/cross-vent-favorites-codec.ts";
+import {
   type CardTone,
   type ChipTone,
   DEFAULT_BALANCED_RETURN_AIRFLOW,
@@ -110,25 +117,25 @@ export interface EffectiveHouseTotals {
   readonly totalCount: number;
 }
 
-export interface HouseCrossVentFavorite {
-  readonly id: string;
-  readonly name: string;
-  readonly supply_units: readonly string[];
-  readonly extract_units: readonly string[];
-  readonly airflow: number;
-  readonly balance_airflow: boolean;
-}
+export type HouseCrossVentFavorite = CrossVentFavoriteRecord;
+
+export type HouseCrossVentFavoriteBlockReason =
+  "gateway_offline" | "missing_unit" | "offline" | "frost" | "capacity";
 
 export interface HouseCrossVentFavoriteResolution {
   readonly canInvoke: boolean;
   readonly supplyDevices: readonly string[];
   readonly extractDevices: readonly string[];
   readonly participantCount: number;
+  readonly blockReason?: HouseCrossVentFavoriteBlockReason | null;
 }
 
-export interface HouseStorageReadLike {
-  getItem(key: string): string | null;
+export interface HouseCrossVentFavoritesSource {
+  readonly favorites: readonly HouseCrossVentFavorite[];
+  readonly fromBackend: boolean;
 }
+
+export type HouseStorageReadLike = FavoritesStorageReadLike;
 
 export const HOUSE_QUICK_PRESETS: readonly [
   HouseQuickPresetSpec,
@@ -237,17 +244,14 @@ export interface DinLevelDisplay {
 
 const _DEFAULT_HOUSE_AIRFLOW_CAP = 100;
 const _DIN_MIN_OPERATING_AIRFLOW = 10;
+const _DIN_MIN_OPERATING_AIRFLOW_S = 15;
+const _M_WRG_S_MAX_AIRFLOW = 97;
 const _HOUSE_FILTER_SOON_DAYS = 30;
 const _MAINTENANCE_VIEW_PATH = "maintenance";
 const _MIN_BALANCE_GAUGE_SCALE = 40;
 const _MIN_BALANCE_FILL_PCT = 6;
 const _MAX_BALANCE_FILL_PCT = 50;
 const _MIN_CAPACITY_FILL_PCT = 3;
-const _CV_FAVORITES_STORAGE_PREFIX = "meltem_cross_vent_favorites_v1:";
-const _CV_MAX_FAVORITES = 5;
-const _CV_MAX_FAVORITE_NAME_LENGTH = 40;
-const _CV_DEFAULT_AIRFLOW = 30;
-const _CV_MAX_AIRFLOW = 100;
 
 const _ALERT_SEVERITY_RANK: Readonly<Record<AlertItemPayload["severity"], number>> = {
   error: 0,
@@ -257,10 +261,6 @@ const _ALERT_SEVERITY_RANK: Readonly<Record<AlertItemPayload["severity"], number
 
 export type HouseLabels = Readonly<Record<HouseCardI18nKey, string>>;
 export type CommonLabels = Readonly<Record<CommonUiI18nKey, string>>;
-
-function _isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 function _cleanId(value: string | null | undefined): string | null {
   if (typeof value !== "string") return null;
@@ -877,6 +877,82 @@ export function sortHouseAlerts(alerts: readonly AlertItemPayload[]): AlertItemP
 }
 
 /**
+ * Deduplicate repeated `unit_frost` alerts across multiple rooms into a single
+ * consolidated frost-protection warning banner while keeping single-room frost
+ * alerts untouched.
+ */
+export function deduplicateHouseFrostAlerts(
+  alerts: readonly AlertItemPayload[],
+  units: readonly HouseUnitSummaryPayload[],
+  lang: string,
+): AlertItemPayload[] {
+  const frostAlerts = alerts.filter((alert) => alert.code === "unit_frost");
+  if (frostAlerts.length <= 1) {
+    return [...alerts];
+  }
+  const unitNameByKey = new Map<string, string>();
+  for (const unit of units) {
+    unitNameByKey.set(unit.key, unit.name);
+  }
+  const roomNames: string[] = [];
+  const seenRooms = new Set<string>();
+  let firstDetail = "";
+  let firstEntityId: string | null = null;
+  for (const alert of frostAlerts) {
+    if (!firstDetail && alert.detail.trim()) {
+      firstDetail = alert.detail.trim();
+    }
+    if (!firstEntityId && alert.entity_id) {
+      firstEntityId = alert.entity_id;
+    }
+    const resolvedName =
+      (alert.unit_key ? unitNameByKey.get(alert.unit_key) : undefined) ??
+      (alert.title.includes(":") ? alert.title.split(":")[0]?.trim() : "");
+    if (resolvedName && !seenRooms.has(resolvedName)) {
+      seenRooms.add(resolvedName);
+      roomNames.push(resolvedName);
+    }
+  }
+  if (roomNames.length <= 1) {
+    let keptFrost = false;
+    return alerts.filter((alert) => {
+      if (alert.code !== "unit_frost") return true;
+      if (keptFrost) return false;
+      keptFrost = true;
+      return true;
+    });
+  }
+  const de = isGermanLang(lang);
+  const groupedTitle = de
+    ? `Frostschutz aktiv (${roomNames.length} Räume)`
+    : `Frost protection active (${roomNames.length} rooms)`;
+  const roomsList = roomNames.join(", ");
+  const groupedDetail = firstDetail ? `${roomsList} — ${firstDetail}` : roomsList;
+  const groupedAlert: AlertItemPayload = {
+    code: "unit_frost",
+    severity: frostAlerts.some((a) => a.severity === "error") ? "error" : "warning",
+    unit_key: null,
+    title: groupedTitle,
+    detail: groupedDetail,
+    entity_id: firstEntityId,
+    navigation_path: null,
+  };
+  let inserted = false;
+  const out: AlertItemPayload[] = [];
+  for (const alert of alerts) {
+    if (alert.code === "unit_frost") {
+      if (!inserted) {
+        out.push(groupedAlert);
+        inserted = true;
+      }
+      continue;
+    }
+    out.push(alert);
+  }
+  return out;
+}
+
+/**
  * Compute effective whole-house flow totals, falling back to summing reporting
  * online units during partial outages/startup instead of blanking everything to `—`.
  */
@@ -1117,97 +1193,39 @@ export function defaultHouseCustomAirflow(data: Readonly<HouseOverviewPayload>):
 
 /** Return the per-entry `localStorage` key shared with Cross-Ventilation Studio favorites. */
 export function houseCrossVentFavoritesStorageKey(entryId: string | null | undefined): string {
-  const scope = entryId?.trim() || "default";
-  return `${_CV_FAVORITES_STORAGE_PREFIX}${scope}`;
-}
-
-function _normalizeFavoriteRefList(raw: unknown): string[] {
-  if (typeof raw === "string") {
-    const trimmed = raw.trim();
-    return trimmed ? [trimmed] : [];
-  }
-  if (!Array.isArray(raw)) return [];
-  const seen = new Set<string>();
-  const out: string[] = [];
-  for (const entry of raw) {
-    if (typeof entry !== "string") continue;
-    const trimmed = entry.trim();
-    if (!trimmed || seen.has(trimmed)) continue;
-    seen.add(trimmed);
-    out.push(trimmed);
-  }
-  return out;
-}
-
-function _safeBrowserReadStorage(): HouseStorageReadLike | null {
-  try {
-    const storage = globalThis.localStorage;
-    if (storage && typeof storage.getItem === "function") {
-      return storage;
-    }
-  } catch {
-    // Restricted iframe or private-browsing storage denial.
-  }
-  return null;
+  return crossVentFavoritesStorageKey(entryId);
 }
 
 /**
- * Read and sanitize browser-local cross-ventilation favorites directly from
- * `localStorage` without importing the Cross-Ventilation chunk.
+ * Read and sanitize browser-local fallback cross-ventilation favorites from
+ * `localStorage` when backend `saved_favorites` are absent.
  */
 export function loadHouseCrossVentFavorites(
   entryId: string | null | undefined,
   storage?: HouseStorageReadLike | null,
 ): HouseCrossVentFavorite[] {
-  const store = storage === undefined ? _safeBrowserReadStorage() : storage;
-  if (!store) return [];
-  let raw: string | null;
-  try {
-    raw = store.getItem(houseCrossVentFavoritesStorageKey(entryId));
-  } catch {
-    return [];
+  return loadLocalCrossVentFavorites(entryId, storage);
+}
+
+/**
+ * Resolve saved cross-ventilation favorites for House Card, preferring Home
+ * Assistant backend `payload.saved_favorites` and falling back to browser
+ * `localStorage` only when `saved_favorites` is undefined.
+ */
+export function resolveHouseCrossVentFavorites(
+  data: Readonly<HouseOverviewPayload>,
+  storage?: HouseStorageReadLike | null,
+): HouseCrossVentFavoritesSource {
+  if (Array.isArray(data.saved_favorites)) {
+    return {
+      favorites: convertBackendCrossVentFavorites(data.saved_favorites),
+      fromBackend: true,
+    };
   }
-  if (!raw) return [];
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    return [];
-  }
-  if (!Array.isArray(parsed)) return [];
-  const out: HouseCrossVentFavorite[] = [];
-  const seenIds = new Set<string>();
-  for (const item of parsed) {
-    if (!_isPlainRecord(item)) continue;
-    const id = typeof item.id === "string" ? item.id.trim() : "";
-    const name =
-      typeof item.name === "string"
-        ? item.name.trim().slice(0, _CV_MAX_FAVORITE_NAME_LENGTH).trimEnd()
-        : "";
-    const supplyUnits = _normalizeFavoriteRefList(item.supply_units);
-    const supplyLower = new Set(supplyUnits.map((ref) => ref.toLowerCase()));
-    const extractUnits = _normalizeFavoriteRefList(item.extract_units).filter(
-      (ref) => !supplyLower.has(ref.toLowerCase()),
-    );
-    if (!id || seenIds.has(id) || !name || supplyUnits.length === 0 || extractUnits.length === 0) {
-      continue;
-    }
-    const airflow = isFiniteNumber(item.airflow)
-      ? Math.min(_CV_MAX_AIRFLOW, Math.max(1, Math.round(item.airflow)))
-      : _CV_DEFAULT_AIRFLOW;
-    const balanceAirflow = typeof item.balance_airflow === "boolean" ? item.balance_airflow : true;
-    seenIds.add(id);
-    out.push({
-      id,
-      name,
-      supply_units: supplyUnits,
-      extract_units: extractUnits,
-      airflow,
-      balance_airflow: balanceAirflow,
-    });
-    if (out.length >= _CV_MAX_FAVORITES) break;
-  }
-  return out;
+  return {
+    favorites: loadLocalCrossVentFavorites(data.entry_id, storage),
+    fromBackend: false,
+  };
 }
 
 function _matchHouseUnitRef(unit: Readonly<HouseUnitSummaryPayload>, ref: string): boolean {
@@ -1285,13 +1303,17 @@ export function resolveHouseCrossVentFavorite(
   favorite: Readonly<HouseCrossVentFavorite>,
   data: Readonly<HouseOverviewPayload>,
 ): HouseCrossVentFavoriteResolution {
-  const empty: HouseCrossVentFavoriteResolution = {
+  const blocked = (
+    blockReason: HouseCrossVentFavoriteBlockReason,
+    participantCount = 0,
+  ): HouseCrossVentFavoriteResolution => ({
     canInvoke: false,
     supplyDevices: [],
     extractDevices: [],
-    participantCount: 0,
-  };
-  if (data.gateway_connected === false) return empty;
+    participantCount,
+    blockReason,
+  });
+  if (data.gateway_connected === false) return blocked("gateway_offline");
 
   const frostedKeys = _collectFrostedUnitKeys(data);
 
@@ -1313,31 +1335,33 @@ export function resolveHouseCrossVentFavorite(
 
   const supply = resolveSide(favorite.supply_units);
   const extract = resolveSide(favorite.extract_units);
-  if (!supply.complete || !extract.complete) return empty;
+  if (!supply.complete || !extract.complete) return blocked("missing_unit");
 
   const supplyKeySet = new Set(supply.units.map((u) => u.key));
   if (extract.units.some((u) => supplyKeySet.has(u.key))) {
-    return empty;
+    return blocked("missing_unit");
   }
 
   const allParticipants = [...supply.units, ...extract.units];
   const supplyDevices: string[] = [];
   const extractDevices: string[] = [];
+  let hasFrost = false;
   for (const unit of allParticipants) {
     const deviceId = _cleanId(unit.device_id);
-    if (!unit.available || !deviceId || _isHouseUnitFrosted(unit, frostedKeys)) {
-      return {
-        canInvoke: false,
-        supplyDevices: [],
-        extractDevices: [],
-        participantCount: allParticipants.length,
-      };
+    if (!unit.available || !deviceId) {
+      return blocked("offline", allParticipants.length);
+    }
+    if (_isHouseUnitFrosted(unit, frostedKeys)) {
+      hasFrost = true;
     }
     if (supplyKeySet.has(unit.key)) {
       supplyDevices.push(deviceId);
     } else {
       extractDevices.push(deviceId);
     }
+  }
+  if (hasFrost) {
+    return blocked("frost", allParticipants.length);
   }
 
   const airflow = Math.max(1, Math.round(favorite.airflow));
@@ -1359,10 +1383,13 @@ export function resolveHouseCrossVentFavorite(
       supplyCaps.every((cap) => airflow <= cap) && extractCaps.every((cap) => airflow <= cap);
   }
 
+  if (!fitsCapacity) {
+    return blocked("capacity", allParticipants.length);
+  }
   return {
-    canInvoke: fitsCapacity,
-    supplyDevices: fitsCapacity ? supplyDevices : [],
-    extractDevices: fitsCapacity ? extractDevices : [],
+    canInvoke: true,
+    supplyDevices,
+    extractDevices,
     participantCount: allParticipants.length,
   };
 }
@@ -1569,6 +1596,23 @@ export function dinLevelIcon(level: VentilationLevelReached | null): string {
   }
 }
 
+function _cappedCoveragePct(
+  rawPct: number,
+  currentFlow: number | null,
+  targetFlow: number | null,
+): number {
+  const rounded = Math.round(rawPct);
+  if (
+    rounded === 100 &&
+    isFiniteNumber(currentFlow) &&
+    isFiniteNumber(targetFlow) &&
+    currentFlow < targetFlow
+  ) {
+    return 99;
+  }
+  return rounded;
+}
+
 /**
  * Compute the primary DIN 1946-6 coverage readout and clamped 0..100 progress
  * bar value, preferring nominal coverage and falling back to moisture-protection
@@ -1581,7 +1625,7 @@ export function computeDinCoverage(
 ): DinCoverageSummary {
   if (isFiniteNumber(concept.nominal_coverage_pct)) {
     const rawPct = Math.max(0, concept.nominal_coverage_pct);
-    const rounded = Math.round(rawPct);
+    const rounded = _cappedCoveragePct(rawPct, concept.current_airflow_m3h, concept.nominal_m3h);
     const pct = formatPercent(rounded, 0, lang);
     return {
       basis: "nominal",
@@ -1593,7 +1637,11 @@ export function computeDinCoverage(
   }
   if (isFiniteNumber(concept.moisture_protection_coverage_pct)) {
     const rawPct = Math.max(0, concept.moisture_protection_coverage_pct);
-    const rounded = Math.round(rawPct);
+    const rounded = _cappedCoveragePct(
+      rawPct,
+      concept.current_airflow_m3h,
+      concept.moisture_protection_m3h,
+    );
     const pct = formatPercent(rounded, 0, lang);
     return {
       basis: "fl",
@@ -1638,7 +1686,8 @@ export function dinStageKeyFromConfirmAction(
 /**
  * Plan a balanced per-unit airflow setpoint (`m³/h`) that satisfies a DIN 1946-6
  * stage target with ~5% headroom, rounded up to whole `m³/h`, floored at the
- * Meltem minimum operating level (`10 m³/h`), and capped at the house airflow cap.
+ * participating series operating minimum (`15 m³/h` when any M-WRG-S unit
+ * participates, else `10 m³/h`), and capped at the house airflow cap.
  */
 export function planDinStageAirflow(
   data: Readonly<HouseOverviewPayload>,
@@ -1654,7 +1703,18 @@ export function planDinStageAirflow(
     return null;
   }
   const cap = resolveHouseAirflowCap(data);
-  const minFlow = Math.min(cap, _DIN_MIN_OPERATING_AIRFLOW);
+  const hasMWrgS =
+    cap <= _M_WRG_S_MAX_AIRFLOW ||
+    data.units.some(
+      (unit) =>
+        unit.available &&
+        isFiniteNumber(unit.max_airflow) &&
+        Math.round(unit.max_airflow) <= _M_WRG_S_MAX_AIRFLOW,
+    );
+  const minFlow = Math.min(
+    cap,
+    hasMWrgS ? _DIN_MIN_OPERATING_AIRFLOW_S : _DIN_MIN_OPERATING_AIRFLOW,
+  );
   const targetCount = resolved.targetCount;
   const configuredCount = Math.max(targetCount, _sanitizeCount(data.configured_unit_count));
   const rawWithHeadroom = Math.ceil((stageAirflowM3h * DIN_STAGE_HEADROOM_FACTOR) / targetCount);

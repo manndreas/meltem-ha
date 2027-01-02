@@ -71,6 +71,7 @@ export interface TabLiveSummaryOptions {
   readonly meta: ClimateHistoryMetaPayload;
   readonly states: HassEntities | undefined;
   readonly fallbackTempUnit?: string | null;
+  readonly fallbackVolumeUnit?: string | null;
   readonly humidityMode: HumidityChartMode;
   readonly text: ChartTextHelper;
 }
@@ -281,7 +282,7 @@ export function createChartTextHelper(lang: string): ChartTextHelper {
 
 /** Compute compact live summary string (plus optional screen-reader text) for a metric tab. */
 export function computeTabLiveSummary(opts: TabLiveSummaryOptions): TabLiveSummary {
-  const { metric, meta, states, fallbackTempUnit, text } = opts;
+  const { metric, meta, states, fallbackTempUnit, fallbackVolumeUnit, text } = opts;
   const lang = text.lang;
   const humMode: HumidityChartMode =
     metric === "humidity" &&
@@ -289,7 +290,15 @@ export function computeTabLiveSummary(opts: TabLiveSummaryOptions): TabLiveSumma
     (opts.humidityMode === "abs" || !supportsRelativeHumidity(meta))
       ? "abs"
       : "rh";
-  const unit = resolveMetricDisplayUnit(metric, meta, states, humMode, fallbackTempUnit);
+  const unit = resolveMetricDisplayUnit(
+    metric,
+    meta,
+    states,
+    humMode,
+    fallbackTempUnit,
+    "total",
+    fallbackVolumeUnit,
+  );
 
   if (isHouseTemperatureView(metric, meta)) {
     if (houseTempRoomUnits(meta).length > 0 || houseExhaustTempUnits(meta).length > 0) {
@@ -661,7 +670,11 @@ export function renderSummaryText(opts: SummaryTextOptions): TemplateResult {
     const tempUnits = exhaustOnly ? houseExhaustTempUnits(meta) : houseTempRoomUnits(meta);
     const hasAvg = visibleKeys.has(avgKey);
     const visibleRoomSeries = geom.visibleSeries.filter((s) => s.key.startsWith("room_"));
-    const roomCount = hasAvg ? tempUnits.length : visibleRoomSeries.length;
+    const roomCount = geom.isMultiRoomBandActive
+      ? geom.bandRoomCount
+      : hasAvg
+        ? tempUnits.length
+        : visibleRoomSeries.length;
     const excluded = excludedHouseTempUnits(meta);
     const excludedTip =
       excluded.length > 0
@@ -777,7 +790,7 @@ export function renderSummaryText(opts: SummaryTextOptions): TemplateResult {
       renderHumidityMode,
       text,
     );
-    const roomCount = geom.visibleSeries.length;
+    const roomCount = geom.isMultiRoomBandActive ? geom.bandRoomCount : geom.visibleSeries.length;
     return html`
       <div class="mc-summary-row">
         <span class="mc-span-text mc-span-strong">
@@ -927,7 +940,7 @@ export function renderSummaryText(opts: SummaryTextOptions): TemplateResult {
       if (peakFmt !== minFmt) {
         peakStr = text.t("summary_peak", {
           value: peakFmt,
-          time: formatTooltipTime(peak.t, seriesRange, lang, geom.endMs),
+          time: formatTooltipTime(peak.t, seriesRange, lang, geom.endMs, geom.timeZone),
         });
       }
     }

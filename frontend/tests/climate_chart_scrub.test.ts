@@ -248,6 +248,7 @@ describe("ChartScrubController", () => {
     Object.defineProperty(plot, "hasPointerCapture", { value: hasCap, configurable: true });
     Object.defineProperty(plot, "releasePointerCapture", { value: relCap, configurable: true });
 
+    // Touch pointerdown waits in pending deadzone (no immediate capture/flash so vertical mobile scroll isn't hijacked).
     h.ctrl.handlePointerDown(
       makePointerEvent("pointerdown", {
         pointerType: "touch",
@@ -255,6 +256,77 @@ describe("ChartScrubController", () => {
         button: 0,
         buttons: 1,
         clientX: 60, // idx = 3
+        clientY: 100,
+        currentTarget: plot,
+      }),
+      SAMPLE_POINTS,
+      START_MS,
+      END_MS,
+    );
+    expect(setCap).not.toHaveBeenCalled();
+    expect(h.ctrl.hoverPinnedByTouch).toBe(false);
+
+    // Vertical touch drag (> 8px, |dy| >= |dx|) yields to native vertical scrolling without capturing or pinning.
+    h.ctrl.handlePointerMove(
+      makePointerEvent("pointermove", {
+        pointerType: "touch",
+        pointerId: 7,
+        buttons: 1,
+        clientX: 63,
+        clientY: 120,
+        currentTarget: plot,
+      }),
+      SAMPLE_POINTS,
+      START_MS,
+      END_MS,
+    );
+    expect(setCap).not.toHaveBeenCalled();
+    expect(h.ctrl.hoverPinnedByTouch).toBe(false);
+    h.ctrl.handlePointerUp(makePointerEvent("pointerup", { pointerType: "touch", pointerId: 7 }));
+    expect(h.ctrl.hoverPinnedByTouch).toBe(false);
+
+    // Clean touch tap (pointerdown + pointerup within deadzone) pins the tapped point and announces live.
+    h.ctrl.handlePointerDown(
+      makePointerEvent("pointerdown", {
+        pointerType: "touch",
+        pointerId: 7,
+        button: 0,
+        buttons: 1,
+        clientX: 60, // idx = 3
+        clientY: 100,
+        currentTarget: plot,
+      }),
+      SAMPLE_POINTS,
+      START_MS,
+      END_MS,
+    );
+    h.ctrl.handlePointerUp(makePointerEvent("pointerup", { pointerType: "touch", pointerId: 7 }));
+    expect(h.ctrl.hoverIdx).toBe(3);
+    expect(h.ctrl.hoverPinnedByTouch).toBe(true);
+    expect(h.ctrl.hoverAnnounceLive).toBe(true);
+
+    // Horizontal touch drag (> 8px, |dx| > |dy| * 1.4) acquires pointer capture and scrubs live.
+    h.ctrl.handlePointerDown(
+      makePointerEvent("pointerdown", {
+        pointerType: "touch",
+        pointerId: 7,
+        button: 0,
+        buttons: 1,
+        clientX: 60, // idx = 3
+        clientY: 100,
+        currentTarget: plot,
+      }),
+      SAMPLE_POINTS,
+      START_MS,
+      END_MS,
+    );
+    h.ctrl.handlePointerMove(
+      makePointerEvent("pointermove", {
+        pointerType: "touch",
+        pointerId: 7,
+        buttons: 1,
+        clientX: 74, // dx=14 > 8, dy=2 -> enters scrubbing
+        clientY: 102,
         currentTarget: plot,
       }),
       SAMPLE_POINTS,
@@ -263,27 +335,10 @@ describe("ChartScrubController", () => {
     );
     expect(setCap).toHaveBeenCalledTimes(1);
     expect(setCap).toHaveBeenCalledWith(7);
-    expect(h.ctrl.hoverIdx).toBe(3);
     expect(h.ctrl.hoverPinnedByTouch).toBe(true);
-    expect(h.ctrl.hoverAnnounceLive).toBe(true);
-
-    // Repeated pointerdown with identical target & pointerId reuses capture without re-calling setPointerCapture.
-    h.ctrl.handlePointerDown(
-      makePointerEvent("pointerdown", {
-        pointerType: "touch",
-        pointerId: 7,
-        button: 0,
-        buttons: 1,
-        clientX: 60,
-        currentTarget: plot,
-      }),
-      SAMPLE_POINTS,
-      START_MS,
-      END_MS,
-    );
-    expect(setCap).toHaveBeenCalledTimes(1);
 
     // Secondary pointer (pointerId: 8) cannot hijack down/move/up/cancel/leave while pointer 7 is active.
+    const idxBeforeSecondary = h.ctrl.hoverIdx;
     h.ctrl.handlePointerDown(
       makePointerEvent("pointerdown", {
         pointerType: "touch",
@@ -315,7 +370,7 @@ describe("ChartScrubController", () => {
     h.ctrl.handlePointerLeave(
       makePointerEvent("pointerleave", { pointerType: "mouse", pointerId: 8 }),
     );
-    expect(h.ctrl.hoverIdx).toBe(3);
+    expect(h.ctrl.hoverIdx).toBe(idxBeforeSecondary);
     expect(relCap).not.toHaveBeenCalled();
 
     // Trusted non-primary events are ignored across all pointer handlers.
@@ -334,30 +389,16 @@ describe("ChartScrubController", () => {
     );
     h.ctrl.handlePointerUp(makePointerEvent("pointerup", nonPrimary));
     h.ctrl.handlePointerCancel(makePointerEvent("pointercancel", nonPrimary));
-    expect(h.ctrl.hoverIdx).toBe(3);
+    expect(h.ctrl.hoverIdx).toBe(idxBeforeSecondary);
 
-    // Slight finger jitter within the SAME point preserves tap-toggle candidate; moving to idx 6 clears it.
-    h.ctrl.handlePointerMove(
-      makePointerEvent("pointermove", {
-        pointerType: "touch",
-        pointerId: 7,
-        buttons: 1,
-        clientX: 61, // still idx = 3
-        currentTarget: plot,
-      }),
-      SAMPLE_POINTS,
-      START_MS,
-      END_MS,
-    );
-    expect(h.ctrl.hoverIdx).toBe(3);
-
-    // Dragging primary touch pointer to idx 6 clears tap-toggle candidate and stays pinned on pointerup.
+    // Dragging primary touch pointer to idx 6 stays pinned on pointerup.
     h.ctrl.handlePointerMove(
       makePointerEvent("pointermove", {
         pointerType: "touch",
         pointerId: 7,
         buttons: 1,
         clientX: 120,
+        clientY: 102,
         currentTarget: plot,
       }),
       SAMPLE_POINTS,
@@ -616,6 +657,7 @@ describe("ChartScrubController", () => {
       START_MS,
       END_MS,
     );
+    h.ctrl.handlePointerUp(makePointerEvent("pointerup", { pointerType: "touch" }));
     expect(h.ctrl.hoverPinnedByTouch).toBe(true);
     fireKey({ key: "End" });
     expect(h.ctrl.hoverIdx).toBe(14);
@@ -684,6 +726,7 @@ describe("ChartScrubController", () => {
       START_MS,
       END_MS,
     );
+    h.ctrl.handlePointerUp(makePointerEvent("pointerup", { pointerType: "touch" }));
     expect(h.ctrl.hoverPinnedByTouch).toBe(true);
     expect(subAddSpy).not.toHaveBeenCalled();
     expect(winAddSpy).not.toHaveBeenCalled();
@@ -761,6 +804,7 @@ describe("ChartScrubController", () => {
       START_MS,
       END_MS,
     );
+    h.ctrl.handlePointerUp(makePointerEvent("pointerup", { pointerType: "touch" }));
     expect(h.ctrl.hoverIdx).toBe(2);
     subDoc.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, composed: true }));
     expect(h.ctrl.hoverIdx).toBeNull();
@@ -776,6 +820,7 @@ describe("ChartScrubController", () => {
       START_MS,
       END_MS,
     );
+    h.ctrl.handlePointerUp(makePointerEvent("pointerup", { pointerType: "touch" }));
     const fakeWin = {
       addEventListener: vi.fn(),
       removeEventListener: vi.fn(),
@@ -869,6 +914,7 @@ describe("ChartScrubController", () => {
       START_MS,
       END_MS,
     );
+    h.ctrl.handlePointerUp(makePointerEvent("pointerup", { pointerType: "touch" }));
     expect(h.ctrl.hoverPinnedByTouch).toBe(true);
     document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, composed: true }));
     expect(h.ctrl.hoverIdx).toBeNull();
@@ -914,6 +960,7 @@ describe("ChartScrubController", () => {
         START_MS,
         END_MS,
       );
+      h.ctrl.handlePointerUp(makePointerEvent("pointerup", { pointerType: "touch" }));
       expect(h.ctrl.hoverPinnedByTouch).toBe(true);
     };
 

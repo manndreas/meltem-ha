@@ -8,9 +8,11 @@ import {
   formatEstimatedDueDate,
   formatFilterChangeDate,
   formatOperatingHoursYears,
+  formatReferenceKitArticles,
   HOURS_PER_YEAR,
   hasMixedFilterProfiles,
   isSafeMeltemShopUrl,
+  listAcknowledgeableCheckUnits,
   shortSeriesLabel,
   summarizeFilters,
 } from "../src/cards/filters/filter-maintenance-logic.ts";
@@ -297,5 +299,42 @@ describe("filter-maintenance-logic", () => {
     expect(summary.initializing).toBe(1);
     expect(summary.unknown).toBe(0);
     expect(filterBadgeTone(summary, false)).toBe("off");
+  });
+
+  it("lists acknowledgeable check units excluding due or optimistically acked rows and formats M-WRG-S pair kits", () => {
+    const items = [
+      makeFilter({ unit_key: "u1", check_recommended: true, days_until_filter_change: 150 }),
+      makeFilter({ unit_key: "u2", check_recommended: true, days_until_filter_change: 140 }),
+      makeFilter({
+        unit_key: "u3",
+        check_recommended: true,
+        filter_change_due: true,
+        days_until_filter_change: 0,
+      }),
+      makeFilter({ unit_key: "u4", check_recommended: false, days_until_filter_change: 240 }),
+    ];
+    expect(listAcknowledgeableCheckUnits(items).map((i) => i.unit_key)).toEqual(["u1", "u2"]);
+    expect(listAcknowledgeableCheckUnits(items, new Set(["u1"])).map((i) => i.unit_key)).toEqual([
+      "u2",
+    ]);
+
+    expect(
+      formatReferenceKitArticles(
+        makeGuide({ series: "m_wrg_s", recommended_kit_articles: "200095" }),
+      ),
+    ).toBe("2× 200095");
+    expect(
+      formatReferenceKitArticles(
+        makeGuide({ series: "m_wrg_s", recommended_kit_articles: "2× 200095" }),
+      ),
+    ).toBe("2× 200095");
+    expect(
+      formatReferenceKitArticles(
+        makeGuide({ series: "m_wrg_ii", recommended_kit_articles: "200335 + 200267" }),
+      ),
+    ).toBe("200335 + 200267");
+    expect(
+      formatReferenceKitArticles(makeGuide({ series: "m_wrg_s", recommended_kit_articles: "   " })),
+    ).toBe("");
   });
 });

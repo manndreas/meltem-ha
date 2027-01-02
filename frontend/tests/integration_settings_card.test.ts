@@ -109,6 +109,11 @@ function mountCard(hass: HomeAssistant, config: Record<string, unknown> = {}) {
 afterEach(() => {
   document.body.innerHTML = "";
   localStorage.clear();
+  try {
+    window.history.replaceState(null, "", window.location.pathname + window.location.search);
+  } catch {
+    // Ignore history API restrictions in synthetic origins.
+  }
   vi.restoreAllMocks();
 });
 
@@ -1138,17 +1143,7 @@ describe("MeltemIntegrationSettingsCard", () => {
       expect(confirmDlg.open).toBe(false);
     });
 
-    // Transient { found: false } during holdover keeps payload intact and renders reload banner.
-    push(makePayload({ found: false, gateway: null, rooms: [] }));
-    await card.updateComplete;
-    expect(card.shadowRoot?.querySelector(".ig-reload-banner")).not.toBeNull();
-    expect(card.shadowRoot!.querySelector<HTMLButtonElement>(".ig-gw-pair-btn")!.disabled).toBe(
-      true,
-    );
-
-    // Recovery clears holdover banner immediately.
-    push(basePayload);
-    await card.updateComplete;
+    // Soft-reboot does NOT arm misleading entry-reload holdover (only unbind/reload does).
     expect(card.shadowRoot?.querySelector(".ig-reload-banner")).toBeNull();
 
     // Paired ventilation units disclosure is collapsed by default; expanding shows rows with Unbind.
@@ -1620,5 +1615,77 @@ describe("MeltemIntegrationSettingsCard", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("enforces DirtyGuard on unsaved integration and embedded edits, performs 3-way baseline merge, syncs URL hash, and surfaces gateway clock alerts", async () => {
+    const basePayload = makePayload({
+      gateway: {
+        ...makePayload().gateway!,
+        clock_status: "no_ntp",
+      },
+    });
+    const { hass, push } = makeSubHass(basePayload);
+    const card = mountCard(hass, { language: "en", layout: "workspace" });
+    await settle(card);
+
+    const navBtns = () =>
+      Array.from(card.shadowRoot!.querySelectorAll<HTMLButtonElement>(".ig-ws-nav-btn"));
+
+    // Gateway clock warning alert is surfaced in the advanced / gateway section (index 3).
+    navBtns()[3].click();
+    await card.updateComplete;
+    expect(window.location.hash).toBe("#section=advanced");
+    expect(card.shadowRoot!.querySelector(".mv-alert-row")?.textContent).toContain("NTP");
+
+    // 3-way baseline merge: user edits living_area while backend updates outdoor_temperature_entity -> both preserved!
+    navBtns()[1].click();
+    await card.updateComplete;
+    const areaInput = card.shadowRoot!.querySelector<HTMLInputElement>(
+      'input[name="living_area_m2"]',
+    )!;
+    areaInput.value = "145";
+    areaInput.dispatchEvent(new Event("input", { bubbles: true }));
+    await card.updateComplete;
+
+    push(
+      makePayload({
+        outdoor_temperature_entity: "sensor.updated_outdoor",
+        living_area_m2: 140,
+      }),
+    );
+    await card.updateComplete;
+    expect(
+      card.shadowRoot!.querySelector<HTMLInputElement>('input[name="living_area_m2"]')!.value,
+    ).toBe("145");
+
+    // DirtyGuard blocks silent switch to advanced section when physics draft has unsaved changes.
+    navBtns()[3].click();
+    await card.updateComplete;
+    expect(card.shadowRoot!.querySelector(".ig-ws-dirty-guard")).not.toBeNull();
+    expect(window.location.hash).toBe("#section=physics");
+
+    // Stay keeps the user on building with edits intact.
+    card.shadowRoot!.querySelector<HTMLButtonElement>(".ig-ws-dirty-stay")!.click();
+    await card.updateComplete;
+    expect(card.shadowRoot!.querySelector(".ig-ws-dirty-guard")).toBeNull();
+    expect(
+      card.shadowRoot!.querySelector<HTMLInputElement>('input[name="living_area_m2"]')!.value,
+    ).toBe("145");
+
+    // Discard navigates cleanly to advanced and clears unsaved edits.
+    navBtns()[3].click();
+    await card.updateComplete;
+    card.shadowRoot!.querySelector<HTMLButtonElement>(".ig-ws-dirty-discard")!.click();
+    await card.updateComplete;
+    expect(card.shadowRoot!.querySelector(".ig-ws-dirty-guard")).toBeNull();
+    expect(window.location.hash).toBe("#section=advanced");
+
+    // URL hash navigation switches cleanly to a room subpage.
+    window.history.replaceState(null, "", "#section=room&unit=living&page=schedule");
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+    await card.updateComplete;
+    expect(card.shadowRoot!.querySelector(".ig-ws-detail-title")?.textContent).toBe(
+      "Weekly schedule",
+    );
   });
 });

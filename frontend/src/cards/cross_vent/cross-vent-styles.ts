@@ -10,6 +10,15 @@
 import { css } from "lit";
 
 export const CROSS_VENT_CARD_STYLES = css`
+  :host {
+    --mv-extract-color: #c2416b;
+    --mv-extract-accent: color-mix(
+      in oklab,
+      var(--mv-extract-color) 68%,
+      var(--primary-text-color, #212121)
+    );
+  }
+
   ha-card {
     container-name: mv-cv-card;
   }
@@ -453,7 +462,7 @@ export const CROSS_VENT_CARD_STYLES = css`
     max-width: 100%;
     min-height: 32px;
     padding-inline: 0 7px;
-    border-radius: var(--mv-radius-pill);
+    border-radius: var(--mv-radius-l);
     background: var(--mv-surface-tonal);
     transition:
       background-color var(--mv-dur-normal) var(--mv-ease-standard),

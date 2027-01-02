@@ -478,6 +478,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `cancel_self_test` service and optional `entry_id` targeting across gateway
   services, added a disabled-by-default **Clock status** gateway diagnostic
   sensor, and applied native restart, humidity, and CO₂ device classes.
+- **Dashboard cards, zoom/mobile polish, settings safety & chart reliability:**
+  Updated the isometric house visualization to theme-adaptive colors and
+  smoother desktop/mobile transitions, surfaced measured-vs-target airflow
+  divergence notices across all room card layouts, fixed narrow 2-up mobile
+  room tile overlap, grouped 7–16 unit overviews into a balanced grid, synced
+  cross-ventilation favorites via Home Assistant, improved 200% text-zoom
+  resilience in Climate Matrix and Heat Recovery cards, added bulk filter-check
+  acknowledgement, added 2-step confirmation, scrollable result tables, and
+  on-demand bug-report previews in System Health, added unsaved-draft guards,
+  URL-hash navigation, and compact mobile navigation in Settings, unified bulk
+  copy reporting across device settings and schedules, added schedule manual
+  override/clock notices and 2-step switchpoint deletion, and upgraded the
+  Climate Chart with 16-room band-and-focus view, touch scroll deadzone,
+  server-timezone handling, and unified imperial/metric units.
 
 ## [6.0.2] - 2026-12-18
 

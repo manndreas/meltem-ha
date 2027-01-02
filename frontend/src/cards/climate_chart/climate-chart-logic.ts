@@ -5,9 +5,9 @@
  */
 
 import { extractHaErrorCode, extractHaErrorMessage } from "../../errors.ts";
-import type { ClimateChartCardI18nKey } from "../../generated/i18n/climate_chart.ts";
-import type { CommonUiI18nKey } from "../../generated/i18n/common.ts";
 import {
+  convertAirflow,
+  convertPower,
   convertTemperature,
   formatAirflow,
   formatDateTime,
@@ -15,6 +15,7 @@ import {
   formatPercent,
   formatSignedDecimal,
   ownGet,
+  resolveDisplayUnits,
 } from "../../shared/format.ts";
 import type {
   ClimateChartScope,
@@ -22,16 +23,47 @@ import type {
   ClimateHistoryMetaPayload,
   ClimateHistoryUnitOptionPayload,
   HassEntities,
+  HomeAssistant,
 } from "../../types.ts";
+import {
+  ALL_CHART_METRICS,
+  type ChartSeriesDescriptor,
+  type ChartStepMode,
+  getMetricViewSpec,
+  type HouseAggregateKind,
+  type HouseAirflowMode,
+  type HouseTempMode,
+  type HumidityChartMode,
+  MAX_FOCUSED_ROOMS,
+  MAX_TOOLTIP_ROWS,
+  METRIC_VIEW_SPECS,
+  type MeltemChartMetric,
+  type MeltemChartRange,
+  MULTI_ROOM_BAND_THRESHOLD,
+  type MultiRoomDisplayMode,
+  ROOM_BAND_MEAN_KEY,
+  type YDomain,
+} from "./climate-chart-specs.ts";
 
-export type MeltemChartMetric = "airflow" | "temp" | "co2" | "voc" | "humidity" | "hrv" | "thermal";
-export type HumidityChartMode = "rh" | "abs";
-export type HouseTempMode = "summary" | "rooms";
-export type HouseAirflowMode = "total" | "rooms";
-export type HouseAggregateKind =
-  "house_room_avg" | "house_supply_avg" | "house_outdoor_avg" | "house_exhaust_avg";
-export type MeltemChartRange = "6h" | "24h" | "7d" | "30d" | "365d";
-export type ChartStepMode = "linear" | "step-after";
+export {
+  ALL_CHART_METRICS,
+  type ChartSeriesDescriptor,
+  type ChartStepMode,
+  getMetricViewSpec,
+  type HouseAggregateKind,
+  type HouseAirflowMode,
+  type HouseTempMode,
+  type HumidityChartMode,
+  MAX_FOCUSED_ROOMS,
+  MAX_TOOLTIP_ROWS,
+  METRIC_VIEW_SPECS,
+  type MeltemChartMetric,
+  type MeltemChartRange,
+  MULTI_ROOM_BAND_THRESHOLD,
+  type MultiRoomDisplayMode,
+  ROOM_BAND_MEAN_KEY,
+  type YDomain,
+};
 export type StatusBandKind = "intensive" | "frost" | "cross_vent";
 
 export interface StatusBandInterval {
@@ -77,23 +109,6 @@ export interface ClimateChartCardConfig {
   language?: string;
 }
 
-type ChartSeriesLabelKey = ClimateChartCardI18nKey | CommonUiI18nKey;
-
-export interface ChartSeriesDescriptor {
-  readonly key: string;
-  readonly labelKey?: ChartSeriesLabelKey;
-  readonly labelText?: string;
-  readonly entityId?: string;
-  readonly unitKey?: string;
-  readonly liveFallback?: number | null;
-  readonly color: string;
-  readonly dash?: string;
-  readonly strokeWidth?: number;
-  readonly areaFill?: boolean;
-  /** Identifies synthesized whole-house aggregate/reference curves. */
-  readonly aggregateKind?: HouseAggregateKind;
-}
-
 export interface HistoryFetchSource {
   readonly key: string;
   readonly entityId: string;
@@ -104,12 +119,6 @@ export interface LiveTempSpread {
   readonly max: number;
   readonly avg: number;
   readonly count: number;
-}
-
-export interface YDomain {
-  readonly min: number;
-  readonly max: number;
-  readonly ticks: readonly number[];
 }
 
 export interface SeriesBounds {
@@ -192,23 +201,23 @@ export const RANGE_HOURS: Readonly<Record<MeltemChartRange, number>> = {
 };
 
 export const METRIC_COLORS: Readonly<Record<MeltemChartMetric, string>> = {
-  airflow: "var(--mc-color-supply, var(--mv-supply-color, #0288d1))",
-  temp: "var(--mc-color-extract, var(--mv-extract-color, #f57c00))",
-  co2: "var(--mc-color-co2, var(--mv-co2-color, #8b5cf6))",
-  voc: "var(--mc-color-voc, var(--mv-voc-color, #db2777))",
-  humidity: "var(--mc-color-supply, var(--mv-supply-color, #0288d1))",
-  hrv: "var(--mc-color-recovery, var(--mv-recovery-color, #10b981))",
-  thermal: "var(--mc-color-recovery, var(--mv-recovery-color, #10b981))",
+  airflow: METRIC_VIEW_SPECS.airflow.color,
+  temp: METRIC_VIEW_SPECS.temp.color,
+  co2: METRIC_VIEW_SPECS.co2.color,
+  voc: METRIC_VIEW_SPECS.voc.color,
+  humidity: METRIC_VIEW_SPECS.humidity.color,
+  hrv: METRIC_VIEW_SPECS.hrv.color,
+  thermal: METRIC_VIEW_SPECS.thermal.color,
 };
 
 export const METRIC_ICONS: Readonly<Record<MeltemChartMetric, string>> = {
-  airflow: "mdi:weather-windy",
-  temp: "mdi:thermometer",
-  co2: "mdi:molecule",
-  voc: "mdi:air-purifier",
-  humidity: "mdi:water-percent",
-  hrv: "mdi:swap-horizontal-circle-outline",
-  thermal: "mdi:fire",
+  airflow: METRIC_VIEW_SPECS.airflow.icon,
+  temp: METRIC_VIEW_SPECS.temp.icon,
+  co2: METRIC_VIEW_SPECS.co2.icon,
+  voc: METRIC_VIEW_SPECS.voc.icon,
+  humidity: METRIC_VIEW_SPECS.humidity.icon,
+  hrv: METRIC_VIEW_SPECS.hrv.icon,
+  thermal: METRIC_VIEW_SPECS.thermal.icon,
 };
 
 const _MULTI_ROOM_PALETTE: ReadonlyArray<{ readonly color: string; readonly dash?: string }> = [
@@ -222,132 +231,9 @@ const _MULTI_ROOM_PALETTE: ReadonlyArray<{ readonly color: string; readonly dash
   { color: "var(--mc-room-7, #607d8b)", dash: "2 3" },
 ];
 
-const _ABS_HUMIDITY_SERIES_DEFS: readonly ChartSeriesDescriptor[] = [
-  {
-    key: "absolute_humidity_extract_air",
-    labelKey: "series_abs_humidity_room",
-    color: "var(--mc-color-supply, var(--mv-supply-color, #0288d1))",
-  },
-  {
-    key: "absolute_humidity_supply_air",
-    labelKey: "series_abs_humidity_supply",
-    color: "var(--mc-color-outdoor, var(--mv-outdoor-color, #26a69a))",
-    dash: "4 3",
-  },
-];
-
-const _METRIC_SERIES_DEFS: Readonly<Record<MeltemChartMetric, readonly ChartSeriesDescriptor[]>> = {
-  airflow: [
-    {
-      key: "supply_air_flow",
-      labelKey: "supply",
-      color: "var(--mc-color-supply, var(--mv-supply-color, #0288d1))",
-      strokeWidth: 2.6,
-      areaFill: true,
-    },
-    {
-      key: "extract_air_flow",
-      labelKey: "extract",
-      color: "var(--mc-color-extract, var(--mv-extract-color, #f57c00))",
-      dash: "6 6",
-      strokeWidth: 2.3,
-    },
-  ],
-  temp: [
-    {
-      key: "extract_air_temperature",
-      labelKey: "series_room_temp",
-      color: "var(--mc-color-extract, var(--mv-extract-color, #f57c00))",
-    },
-    {
-      key: "supply_air_temperature",
-      labelKey: "supply",
-      color: "var(--mc-color-supply, var(--mv-supply-color, #0288d1))",
-    },
-    {
-      key: "outdoor_air_temperature",
-      labelKey: "outdoor_air",
-      color: "var(--mc-color-outdoor, var(--mv-outdoor-color, #26a69a))",
-    },
-    {
-      key: "exhaust_temperature",
-      labelKey: "exhaust",
-      color: "var(--mc-color-exhaust, var(--mv-exhaust-color, #78909c))",
-      dash: "4 3",
-    },
-  ],
-  co2: [
-    {
-      key: "co2_extract_air",
-      labelKey: "co2",
-      color: "var(--mc-color-co2, var(--mv-co2-color, #8b5cf6))",
-      areaFill: true,
-    },
-  ],
-  voc: [
-    {
-      key: "voc_supply_air",
-      labelKey: "series_voc_supply",
-      color: "var(--mc-color-voc, var(--mv-voc-color, #db2777))",
-      areaFill: true,
-    },
-    {
-      key: "voc_extract_air",
-      labelKey: "series_voc_extract",
-      color: "var(--mc-color-co2, var(--mv-co2-color, #8b5cf6))",
-      dash: "4 3",
-    },
-  ],
-  humidity: [
-    {
-      key: "humidity_extract_air",
-      labelKey: "series_humidity_room",
-      color: "var(--mc-color-supply, var(--mv-supply-color, #0288d1))",
-    },
-    {
-      key: "humidity_supply_air",
-      labelKey: "series_humidity_supply",
-      color: "var(--mc-color-outdoor, var(--mv-outdoor-color, #26a69a))",
-      dash: "4 3",
-    },
-  ],
-  hrv: [
-    {
-      key: "heat_recovery_efficiency",
-      labelKey: "series_hrv",
-      color: "var(--mc-color-recovery, var(--mv-recovery-color, #10b981))",
-      areaFill: true,
-    },
-  ],
-  thermal: [
-    {
-      key: "heat_recovery_power",
-      labelKey: "recovered_heat",
-      color: "var(--mc-color-recovery, var(--mv-recovery-color, #10b981))",
-      areaFill: true,
-    },
-    {
-      key: "heat_loss_power",
-      labelKey: "heat_loss",
-      color: "var(--mc-color-extract, var(--mv-extract-color, #f57c00))",
-      dash: "6 4",
-    },
-  ],
-};
-
-const _ALL_METRICS: readonly MeltemChartMetric[] = [
-  "airflow",
-  "temp",
-  "co2",
-  "voc",
-  "humidity",
-  "hrv",
-  "thermal",
-];
-
 /** Return whether `metric` + `range` should render honest state plateaus (`step-after`) or linear ramps. */
 export function seriesStepMode(metric: MeltemChartMetric, range: MeltemChartRange): ChartStepMode {
-  return metric === "airflow" && (range === "6h" || range === "24h") ? "step-after" : "linear";
+  return getMetricViewSpec(metric).stepMode(range);
 }
 
 /** Return true for long-term Recorder statistics ranges (`7d` hourly, `30d` / `365d` daily). */
@@ -420,6 +306,7 @@ export function parseHistorySeries(
   rawResult: unknown,
   entityId: string,
   windowStartMs?: number,
+  valueTransform?: (value: number) => number,
 ): ChartPoint[] {
   if (!rawResult || typeof rawResult !== "object" || !Object.hasOwn(rawResult, entityId)) {
     return [];
@@ -438,7 +325,9 @@ export function parseHistorySeries(
       toEpochMs(rec.last_changed);
     if (ts === null) continue;
     const rawVal = rec.s !== undefined ? rec.s : rec.state;
-    records.push({ t: ts, v: parseFiniteState(rawVal) });
+    const parsed = parseFiniteState(rawVal);
+    const val = parsed !== null && valueTransform ? valueTransform(parsed) : parsed;
+    records.push({ t: ts, v: val !== null && Number.isFinite(val) ? val : null });
   }
 
   let dedupedRecords = _sortAndDedupeByTime(records);
@@ -1080,10 +969,11 @@ export function seriesForMetric(
     }
     return out;
   }
-  if (useAbs) {
-    return _ABS_HUMIDITY_SERIES_DEFS.filter((s) => Boolean(ownGet(meta.entities, s.key)));
+  const spec = getMetricViewSpec(metric);
+  if (useAbs && spec.altSeriesDefs) {
+    return spec.altSeriesDefs.filter((s) => Boolean(ownGet(meta.entities, s.key)));
   }
-  return _METRIC_SERIES_DEFS[metric].filter((s) => Boolean(ownGet(meta.entities, s.key)));
+  return spec.seriesDefs.filter((s) => Boolean(ownGet(meta.entities, s.key)));
 }
 
 /**
@@ -1204,7 +1094,7 @@ export function availableMetricsForMeta(
   meta: ClimateHistoryMetaPayload | null,
 ): MeltemChartMetric[] {
   if (!meta?.found) return [];
-  return _ALL_METRICS.filter(
+  return ALL_CHART_METRICS.filter(
     (metric) =>
       seriesForMetric(metric, meta, "rh").length > 0 ||
       (metric === "humidity" && seriesForMetric("humidity", meta, "abs").length > 0),
@@ -1232,11 +1122,73 @@ function _isKelvinUnit(unit: string): boolean {
 }
 
 function _isCfmUnit(unit: string): boolean {
-  return unit === "ft³/min" || unit.toUpperCase() === "CFM";
+  const upper = unit.toUpperCase();
+  return unit === "ft³/min" || upper === "CFM" || upper === "FT³/MIN" || upper === "FT3/MIN";
 }
 
 function _isLitersPerSecondUnit(unit: string): boolean {
   return unit === "L/s" || unit === "l/s";
+}
+
+function _normalizeMetricUnitToken(metric: MeltemChartMetric, unit: string): string {
+  const trimmed = unit.trim();
+  if (!trimmed) return "";
+  if (metric === "temp") {
+    if (_isFahrenheitUnit(trimmed)) return "°F";
+    if (_isKelvinUnit(trimmed)) return "K";
+    const upper = trimmed.toUpperCase();
+    if (upper === "°C" || upper === "C" || upper === "℃") return "°C";
+    return trimmed;
+  }
+  if (metric === "airflow") {
+    if (_isCfmUnit(trimmed)) return "CFM";
+    if (_isLitersPerSecondUnit(trimmed)) return "L/s";
+    if (trimmed === "m³/min") return "m³/min";
+    const upper = trimmed.toUpperCase();
+    if (trimmed === "m³/h" || upper === "M3/H" || upper === "M³/H") return "m³/h";
+    return trimmed;
+  }
+  if (metric === "thermal") {
+    const lower = trimmed.toLowerCase();
+    if (lower === "kw") return "kW";
+    if (lower === "w") return "W";
+    return trimmed;
+  }
+  return trimmed;
+}
+
+/** Convert a reading from `fromUnit` into `toUnit` for mixed-unit entities (e.g. `°C` outdoor sensor on a `°F` chart). */
+export function convertBetweenMetricUnits(
+  metric: MeltemChartMetric,
+  value: number,
+  fromUnit: string | null | undefined,
+  toUnit: string | null | undefined,
+): number {
+  if (!Number.isFinite(value) || !fromUnit || !toUnit) return value;
+  const src = _normalizeMetricUnitToken(metric, fromUnit);
+  const dst = _normalizeMetricUnitToken(metric, toUnit);
+  if (!src || !dst || src === dst) return value;
+
+  if (metric === "temp") {
+    const celsius = src === "°F" ? ((value - 32) * 5) / 9 : src === "K" ? value - 273.15 : value;
+    return convertTemperature(celsius, dst);
+  }
+  if (metric === "airflow") {
+    const m3h =
+      src === "CFM"
+        ? value / 0.588577779
+        : src === "L/s"
+          ? value * 3.6
+          : src === "m³/min"
+            ? value * 60
+            : value;
+    return convertNativeToDisplayUnit("airflow", m3h, dst);
+  }
+  if (metric === "thermal") {
+    const watts = src === "kW" ? value * 1000 : value;
+    return convertPower(watts, dst);
+  }
+  return value;
 }
 
 function _firstEntityDisplayUnit(
@@ -1267,7 +1219,7 @@ function _firstEntityDisplayUnit(
   return null;
 }
 
-/** Resolve the active Home Assistant display unit for a metric from entity state attributes. */
+/** Resolve the active Home Assistant display unit for a metric from entity state attributes or unified `DisplayUnits`. */
 export function resolveMetricDisplayUnit(
   metric: MeltemChartMetric,
   meta: ClimateHistoryMetaPayload | null,
@@ -1275,11 +1227,23 @@ export function resolveMetricDisplayUnit(
   humidityMode: HumidityChartMode = "rh",
   fallbackTempUnit?: string | null,
   houseAirflowMode: HouseAirflowMode = "total",
+  fallbackVolumeUnit?: string | null,
 ): string {
   const attrUnit = _firstEntityDisplayUnit(metric, meta, states, humidityMode, houseAirflowMode);
   if (attrUnit) return attrUnit;
   if (metric === "temp" && typeof fallbackTempUnit === "string" && fallbackTempUnit.trim()) {
     return fallbackTempUnit.trim();
+  }
+  if (metric === "airflow" && typeof fallbackVolumeUnit === "string" && fallbackVolumeUnit.trim()) {
+    const pseudoHass = {
+      config: {
+        unit_system: {
+          temperature: fallbackTempUnit ?? undefined,
+          volume: fallbackVolumeUnit,
+        },
+      },
+    } as HomeAssistant;
+    return resolveDisplayUnits(pseudoHass).airflow;
   }
   return metricYAxisUnit(metric, humidityMode);
 }
@@ -1296,14 +1260,11 @@ export function convertNativeToDisplayUnit(
     return convertTemperature(nativeValue, unit);
   }
   if (metric === "airflow") {
-    if (_isCfmUnit(unit)) return nativeValue * 0.588577779;
-    if (_isLitersPerSecondUnit(unit)) return nativeValue / 3.6;
     if (unit === "m³/min") return nativeValue / 60;
-    return nativeValue;
+    return convertAirflow(nativeValue, unit);
   }
   if (metric === "thermal") {
-    if (unit === "kW") return nativeValue / 1000;
-    return nativeValue;
+    return convertPower(nativeValue, unit);
   }
   return nativeValue;
 }
@@ -1318,10 +1279,8 @@ export function statisticsUnitsForMetric(
 ): Record<string, string> | undefined {
   const attrUnit = _firstEntityDisplayUnit(metric, meta, states, humidityMode, houseAirflowMode);
   if (!attrUnit) return undefined;
-  if (metric === "temp") return { temperature: attrUnit };
-  if (metric === "airflow") return { volume_flow_rate: attrUnit };
-  if (metric === "thermal") return { power: attrUnit };
-  return undefined;
+  const statKey = getMetricViewSpec(metric).statsUnitKey;
+  return statKey ? { [statKey]: attrUnit } : undefined;
 }
 
 function _resolveEntityLive(
@@ -1340,7 +1299,12 @@ function _resolveEntityLive(
     }
     const parsed = parseFiniteState(rawState);
     if (parsed !== null) {
-      return { value: parsed, unavailable: false };
+      const entityUnit = states[eid]?.attributes?.unit_of_measurement;
+      const converted =
+        metric && displayUnit && typeof entityUnit === "string" && entityUnit.trim()
+          ? convertBetweenMetricUnits(metric, parsed, entityUnit, displayUnit)
+          : parsed;
+      return { value: Number.isFinite(converted) ? converted : parsed, unavailable: false };
     }
   }
   if (typeof fallback === "number" && Number.isFinite(fallback)) {
@@ -1652,29 +1616,6 @@ function _selectNiceTicks(
   return bestTicks ?? fallbackTicks ?? [lo, hi];
 }
 
-function _emptyYDomain(metric: MeltemChartMetric, unit: string, isAbsHum: boolean): YDomain {
-  if (metric === "airflow") {
-    if (_isCfmUnit(unit)) return { min: 0, max: 60, ticks: [0, 15, 30, 45, 60] };
-    if (_isLitersPerSecondUnit(unit)) return { min: 0, max: 30, ticks: [0, 10, 20, 30] };
-    if (unit === "m³/min") return { min: 0, max: 2, ticks: [0, 0.5, 1, 1.5, 2] };
-    return { min: 0, max: 100, ticks: [0, 25, 50, 75, 100] };
-  }
-  if (metric === "temp") {
-    if (_isFahrenheitUnit(unit)) return { min: 30, max: 80, ticks: [30, 40, 50, 60, 70, 80] };
-    if (_isKelvinUnit(unit)) return { min: 270, max: 300, ticks: [270, 280, 290, 300] };
-    return { min: 0, max: 25, ticks: [0, 5, 10, 15, 20, 25] };
-  }
-  if (metric === "co2") return { min: 400, max: 1200, ticks: [400, 600, 800, 1000, 1200] };
-  if (metric === "voc") return { min: 0, max: 1000, ticks: [0, 250, 500, 750, 1000] };
-  if (isAbsHum) return { min: 0, max: 16, ticks: [0, 4, 8, 12, 16] };
-  if (metric === "humidity") return { min: 30, max: 80, ticks: [30, 40, 50, 60, 70, 80] };
-  if (metric === "thermal") {
-    if (unit === "kW") return { min: 0, max: 1, ticks: [0, 0.25, 0.5, 0.75, 1] };
-    return { min: 0, max: 500, ticks: [0, 100, 200, 300, 400, 500] };
-  }
-  return { min: 0, max: 100, ticks: [0, 25, 50, 75, 100] };
-}
-
 /** Compute clean Y-axis domain & ticks covering all active series and optional threshold. */
 export function computeMultiSeriesYDomain(
   metric: MeltemChartMetric,
@@ -1684,13 +1625,13 @@ export function computeMultiSeriesYDomain(
   displayUnit?: string,
   humidityMode: HumidityChartMode = "rh",
 ): YDomain {
+  const spec = getMetricViewSpec(metric);
   const bounds = computeMultiSeriesBounds(seriesMap, includeMinMax);
   const hasThreshold = thresholdValue !== null && Number.isFinite(thresholdValue);
-  const isAbsHum = metric === "humidity" && humidityMode === "abs";
   const unit = displayUnit?.trim() || metricYAxisUnit(metric, humidityMode);
 
   if (!bounds && !hasThreshold) {
-    return _emptyYDomain(metric, unit, isAbsHum);
+    return spec.emptyYDomain(unit, humidityMode);
   }
 
   const rawMin =
@@ -1709,32 +1650,12 @@ export function computeMultiSeriesYDomain(
   let lo = rawMin;
   let hi = rawMax;
 
-  if (metric === "airflow") {
+  if (spec.zeroBaseline) {
     if (rawMin >= 0) lo = 0;
-    const minTop = _isCfmUnit(unit)
-      ? 25
-      : _isLitersPerSecondUnit(unit)
-        ? 12
-        : unit === "m³/min"
-          ? 1
-          : 40;
+    const minTop = spec.minTop?.(unit) ?? 0;
     hi = Math.max(hi, minTop);
-  } else if (metric === "thermal") {
-    if (rawMin >= 0) lo = 0;
-    hi = Math.max(hi, unit === "kW" ? 0.5 : 50);
   } else {
-    const minSpan =
-      metric === "temp"
-        ? _isFahrenheitUnit(unit)
-          ? 8
-          : 4
-        : metric === "co2"
-          ? 300
-          : metric === "voc"
-            ? 200
-            : isAbsHum
-              ? 3
-              : 20;
+    const minSpan = spec.minSpan(unit, humidityMode);
     if (hi - lo < minSpan) {
       const mid = (lo + hi) / 2;
       lo = mid - minSpan / 2;
@@ -1743,12 +1664,11 @@ export function computeMultiSeriesYDomain(
   }
 
   const pad = (hi - lo) * 0.06;
-  const zeroBaselineMetric = metric === "airflow" || metric === "thermal";
-  if (!zeroBaselineMetric || rawMin < 0) lo -= pad;
+  if (!spec.zeroBaseline || rawMin < 0) lo -= pad;
   hi += pad;
 
   const clampZero = rawMin >= 0 && metric !== "temp";
-  const clampHundred = rawMax <= 100 && ((metric === "humidity" && !isAbsHum) || metric === "hrv");
+  const clampHundred = rawMax <= 100 && spec.clampHundred(humidityMode);
 
   if (clampZero) lo = Math.max(0, lo);
   if (clampHundred) hi = Math.min(100, hi);
@@ -1843,22 +1763,29 @@ export function findNearestPointIndex(points: readonly ChartPoint[], targetMs: n
   return lo;
 }
 
-export function xForTime(tsMs: number, startMs: number, endMs: number): number {
+export function xForTime(
+  tsMs: number,
+  startMs: number,
+  endMs: number,
+  plotW: number = PLOT_W,
+): number {
   if (!Number.isFinite(tsMs) || !Number.isFinite(startMs) || !Number.isFinite(endMs)) {
     return 0;
   }
+  const width = Number.isFinite(plotW) && plotW > 0 ? plotW : PLOT_W;
   const span = Math.max(1, endMs - startMs);
-  return Math.max(0, Math.min(PLOT_W, ((tsMs - startMs) / span) * PLOT_W));
+  return Math.max(0, Math.min(width, ((tsMs - startMs) / span) * width));
 }
 
-export function yForValue(value: number, yDomain: YDomain): number {
+export function yForValue(value: number, yDomain: YDomain, plotH: number = PLOT_H): number {
+  const height = Number.isFinite(plotH) && plotH > 2 * PLOT_PAD_Y ? plotH : PLOT_H;
   if (!Number.isFinite(value) || !Number.isFinite(yDomain.min) || !Number.isFinite(yDomain.max)) {
-    return PLOT_H - PLOT_PAD_Y;
+    return height - PLOT_PAD_Y;
   }
   const span = Math.max(0.0001, yDomain.max - yDomain.min);
   const clamped = Math.max(yDomain.min, Math.min(yDomain.max, value));
-  const innerH = PLOT_H - 2 * PLOT_PAD_Y;
-  return PLOT_H - PLOT_PAD_Y - ((clamped - yDomain.min) / span) * innerH;
+  const innerH = height - 2 * PLOT_PAD_Y;
+  return height - PLOT_PAD_Y - ((clamped - yDomain.min) / span) * innerH;
 }
 
 function _buildSegmentLinePath(
@@ -1867,16 +1794,18 @@ function _buildSegmentLinePath(
   endMs: number,
   yDomain: YDomain,
   stepMode: ChartStepMode = "linear",
+  plotW: number = PLOT_W,
+  plotH: number = PLOT_H,
 ): string {
   if (points.length === 1) {
-    const x = xForTime(points[0].t, startMs, endMs).toFixed(2);
-    const y = yForValue(points[0].v, yDomain).toFixed(2);
+    const x = xForTime(points[0].t, startMs, endMs, plotW).toFixed(2);
+    const y = yForValue(points[0].v, yDomain, plotH).toFixed(2);
     return `M${x},${y} L${x},${y}`;
   }
   return points
     .map((pt, idx) => {
-      const x = xForTime(pt.t, startMs, endMs).toFixed(2);
-      const y = yForValue(pt.v, yDomain).toFixed(2);
+      const x = xForTime(pt.t, startMs, endMs, plotW).toFixed(2);
+      const y = yForValue(pt.v, yDomain, plotH).toFixed(2);
       if (idx === 0) return `M${x},${y}`;
       if (stepMode === "step-after") return `H${x} V${y}`;
       return `L${x},${y}`;
@@ -1890,10 +1819,12 @@ export function buildLinePath(
   endMs: number,
   yDomain: YDomain,
   stepMode: ChartStepMode = "linear",
+  plotW: number = PLOT_W,
+  plotH: number = PLOT_H,
 ): string {
   if (points.length === 0) return "";
   return splitSeriesSegments(points)
-    .map((seg) => _buildSegmentLinePath(seg, startMs, endMs, yDomain, stepMode))
+    .map((seg) => _buildSegmentLinePath(seg, startMs, endMs, yDomain, stepMode, plotW, plotH))
     .join(" ");
 }
 
@@ -1903,15 +1834,17 @@ export function buildAreaPath(
   endMs: number,
   yDomain: YDomain,
   stepMode: ChartStepMode = "linear",
+  plotW: number = PLOT_W,
+  plotH: number = PLOT_H,
 ): string {
   if (points.length < 2) return "";
-  const baseY = yForValue(yDomain.min, yDomain).toFixed(2);
+  const baseY = yForValue(yDomain.min, yDomain, plotH).toFixed(2);
   const parts: string[] = [];
   for (const seg of splitSeriesSegments(points)) {
     if (seg.length < 2) continue;
-    const line = _buildSegmentLinePath(seg, startMs, endMs, yDomain, stepMode);
-    const lastX = xForTime(seg[seg.length - 1].t, startMs, endMs).toFixed(2);
-    const firstX = xForTime(seg[0].t, startMs, endMs).toFixed(2);
+    const line = _buildSegmentLinePath(seg, startMs, endMs, yDomain, stepMode, plotW, plotH);
+    const lastX = xForTime(seg[seg.length - 1].t, startMs, endMs, plotW).toFixed(2);
+    const firstX = xForTime(seg[0].t, startMs, endMs, plotW).toFixed(2);
     parts.push(`${line} L${lastX},${baseY} L${firstX},${baseY} Z`);
   }
   return parts.join(" ");
@@ -1936,18 +1869,20 @@ function _encodeEnvelopeRun(
   startMs: number,
   endMs: number,
   yDomain: YDomain,
+  plotW: number = PLOT_W,
+  plotH: number = PLOT_H,
 ): string {
   const cmds: string[] = [];
   for (let i = 0; i < run.length; i += 1) {
     const pt = run[i];
-    const x = xForTime(pt.t, startMs, endMs).toFixed(2);
-    const y = yForValue(pt.max, yDomain).toFixed(2);
+    const x = xForTime(pt.t, startMs, endMs, plotW).toFixed(2);
+    const y = yForValue(pt.max, yDomain, plotH).toFixed(2);
     cmds.push(`${i === 0 ? "M" : "L"}${x},${y}`);
   }
   for (let i = run.length - 1; i >= 0; i -= 1) {
     const pt = run[i];
-    const x = xForTime(pt.t, startMs, endMs).toFixed(2);
-    const y = yForValue(pt.min, yDomain).toFixed(2);
+    const x = xForTime(pt.t, startMs, endMs, plotW).toFixed(2);
+    const y = yForValue(pt.min, yDomain, plotH).toFixed(2);
     cmds.push(`L${x},${y}`);
   }
   cmds.push("Z");
@@ -1959,6 +1894,8 @@ export function buildMinMaxBandPath(
   startMs: number,
   endMs: number,
   yDomain: YDomain,
+  plotW: number = PLOT_W,
+  plotH: number = PLOT_H,
 ): string {
   const parts: string[] = [];
   for (const seg of splitSeriesSegments(points)) {
@@ -1968,13 +1905,13 @@ export function buildMinMaxBandPath(
         run.push(pt);
       } else {
         if (run.length >= 2) {
-          parts.push(_encodeEnvelopeRun(run, startMs, endMs, yDomain));
+          parts.push(_encodeEnvelopeRun(run, startMs, endMs, yDomain, plotW, plotH));
         }
         run = [];
       }
     }
     if (run.length >= 2) {
-      parts.push(_encodeEnvelopeRun(run, startMs, endMs, yDomain));
+      parts.push(_encodeEnvelopeRun(run, startMs, endMs, yDomain, plotW, plotH));
     }
   }
   return parts.join(" ");
@@ -1992,18 +1929,20 @@ function _encodeTempDeltaRun(
   startMs: number,
   endMs: number,
   yDomain: YDomain,
+  plotW: number = PLOT_W,
+  plotH: number = PLOT_H,
 ): string {
   const cmds: string[] = [];
   for (let i = 0; i < pairs.length; i += 1) {
     const p = pairs[i];
-    const x = xForTime(p.t, startMs, endMs).toFixed(2);
-    const y = yForValue(p.sup, yDomain).toFixed(2);
+    const x = xForTime(p.t, startMs, endMs, plotW).toFixed(2);
+    const y = yForValue(p.sup, yDomain, plotH).toFixed(2);
     cmds.push(`${i === 0 ? "M" : "L"}${x},${y}`);
   }
   for (let i = pairs.length - 1; i >= 0; i -= 1) {
     const p = pairs[i];
-    const x = xForTime(p.t, startMs, endMs).toFixed(2);
-    const y = yForValue(p.out, yDomain).toFixed(2);
+    const x = xForTime(p.t, startMs, endMs, plotW).toFixed(2);
+    const y = yForValue(p.out, yDomain, plotH).toFixed(2);
     cmds.push(`L${x},${y}`);
   }
   cmds.push("Z");
@@ -2021,6 +1960,8 @@ export function buildTempDeltaPolygons(
   startMs: number,
   endMs: number,
   yDomain: YDomain,
+  plotW: number = PLOT_W,
+  plotH: number = PLOT_H,
 ): TempDeltaPolygons {
   if (supplyPts.length < 2 || outdoorPts.length === 0) {
     return { gainPath: "", coolingPath: "", avgDelta: null, mode: "none" };
@@ -2134,10 +2075,10 @@ export function buildTempDeltaPolygons(
   }
 
   const gainPath = gainRuns
-    .map((pairs) => _encodeTempDeltaRun(pairs, startMs, endMs, yDomain))
+    .map((pairs) => _encodeTempDeltaRun(pairs, startMs, endMs, yDomain, plotW, plotH))
     .join(" ");
   const coolingPath = coolingRuns
-    .map((pairs) => _encodeTempDeltaRun(pairs, startMs, endMs, yDomain))
+    .map((pairs) => _encodeTempDeltaRun(pairs, startMs, endMs, yDomain, plotW, plotH))
     .join(" ");
   const avgDelta = totalWeight > 0 ? Math.round((weightedSum / totalWeight) * 10) / 10 || 0 : null;
   const mode: TempDeltaPolygons["mode"] =
@@ -2180,21 +2121,7 @@ export function metricYAxisUnit(
   metric: MeltemChartMetric,
   humidityMode: HumidityChartMode = "rh",
 ): string {
-  switch (metric) {
-    case "airflow":
-      return "m³/h";
-    case "temp":
-      return "°C";
-    case "co2":
-    case "voc":
-      return "ppm";
-    case "humidity":
-      return humidityMode === "abs" ? "g/m³" : "%";
-    case "hrv":
-      return "%";
-    case "thermal":
-      return "W";
-  }
+  return getMetricViewSpec(metric).defaultUnit(humidityMode);
 }
 
 export function formatChartValue(
@@ -2268,18 +2195,133 @@ export function formatSignedChartDelta(
   return `${formatSignedDecimal(value, 1, lang)}\u00a0${u}`;
 }
 
-export function formatAxisTime(tsMs: number, range: MeltemChartRange, lang: string): string {
-  if (range === "365d") {
+const _VALID_TZ_CACHE = new Map<string, boolean>();
+const _ZONED_PARTS_FMT_CACHE = new Map<string, Intl.DateTimeFormat>();
+
+/** Validate an optional IANA timezone string cleanly for `Intl.DateTimeFormat`, falling back to `undefined`. */
+export function resolveValidTimeZone(timeZone?: string | null): string | undefined {
+  if (typeof timeZone !== "string") return undefined;
+  const trimmed = timeZone.trim();
+  if (!trimmed) return undefined;
+  const cached = _VALID_TZ_CACHE.get(trimmed);
+  if (cached !== undefined) return cached ? trimmed : undefined;
+  let valid = false;
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: trimmed }).format(0);
+    valid = true;
+  } catch {
+    valid = false;
+  }
+  if (_VALID_TZ_CACHE.size >= 32) {
+    for (const first of _VALID_TZ_CACHE.keys()) {
+      _VALID_TZ_CACHE.delete(first);
+      break;
+    }
+  }
+  _VALID_TZ_CACHE.set(trimmed, valid);
+  return valid ? trimmed : undefined;
+}
+
+interface CalendarParts {
+  readonly year: number;
+  readonly month: number;
+  readonly day: number;
+  readonly hour: number;
+  readonly minute: number;
+  readonly second: number;
+}
+
+function _getZonedPartsFormatter(timeZone: string): Intl.DateTimeFormat {
+  let fmt = _ZONED_PARTS_FMT_CACHE.get(timeZone);
+  if (!fmt) {
+    fmt = new Intl.DateTimeFormat("en-US", {
+      timeZone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hourCycle: "h23",
+    });
+    if (_ZONED_PARTS_FMT_CACHE.size >= 32) {
+      for (const first of _ZONED_PARTS_FMT_CACHE.keys()) {
+        _ZONED_PARTS_FMT_CACHE.delete(first);
+        break;
+      }
+    }
+    _ZONED_PARTS_FMT_CACHE.set(timeZone, fmt);
+  }
+  return fmt;
+}
+
+function _extractCalendarParts(tsMs: number, timeZone?: string): CalendarParts {
+  if (!timeZone) {
     const dt = new Date(tsMs);
+    return {
+      year: dt.getFullYear(),
+      month: dt.getMonth() + 1,
+      day: dt.getDate(),
+      hour: dt.getHours(),
+      minute: dt.getMinutes(),
+      second: dt.getSeconds(),
+    };
+  }
+  const parts = _getZonedPartsFormatter(timeZone).formatToParts(tsMs);
+  let year = 1970;
+  let month = 1;
+  let day = 1;
+  let hour = 0;
+  let minute = 0;
+  let second = 0;
+  for (const part of parts) {
+    const num = Number(part.value);
+    if (!Number.isFinite(num)) continue;
+    if (part.type === "year") year = num;
+    else if (part.type === "month") month = num;
+    else if (part.type === "day") day = num;
+    else if (part.type === "hour") hour = num === 24 ? 0 : num;
+    else if (part.type === "minute") minute = num;
+    else if (part.type === "second") second = num;
+  }
+  return { year, month, day, hour, minute, second };
+}
+
+function _zonedMidnightEpochMs(year: number, month: number, day: number, timeZone: string): number {
+  const targetUtc = Date.UTC(year, month - 1, day, 0, 0, 0);
+  const p1 = _extractCalendarParts(targetUtc, timeZone);
+  const obs1 = Date.UTC(p1.year, p1.month - 1, p1.day, p1.hour, p1.minute, p1.second);
+  const candidate = targetUtc - (obs1 - targetUtc);
+  const p2 = _extractCalendarParts(candidate, timeZone);
+  const obs2 = Date.UTC(p2.year, p2.month - 1, p2.day, p2.hour, p2.minute, p2.second);
+  return targetUtc - (obs2 - candidate);
+}
+
+function _withTimeZone(
+  opts: Readonly<Intl.DateTimeFormatOptions>,
+  timeZone?: string,
+): Intl.DateTimeFormatOptions {
+  return timeZone ? { ...opts, timeZone } : opts;
+}
+
+export function formatAxisTime(
+  tsMs: number,
+  range: MeltemChartRange,
+  lang: string,
+  timeZone?: string,
+): string {
+  const tz = resolveValidTimeZone(timeZone);
+  if (range === "365d") {
+    const parts = _extractCalendarParts(tsMs, tz);
     return formatDateTime(
       tsMs,
-      dt.getMonth() === 0 ? _AXIS_365D_YEAR_OPTS : _AXIS_365D_MONTH_OPTS,
+      _withTimeZone(parts.month === 1 ? _AXIS_365D_YEAR_OPTS : _AXIS_365D_MONTH_OPTS, tz),
       lang,
     );
   }
-  if (range === "30d") return formatDateTime(tsMs, _AXIS_30D_DATE_OPTS, lang);
-  if (range === "7d") return formatDateTime(tsMs, _AXIS_7D_DATE_OPTS, lang);
-  return formatDateTime(tsMs, _AXIS_TIME_OPTS, lang);
+  if (range === "30d") return formatDateTime(tsMs, _withTimeZone(_AXIS_30D_DATE_OPTS, tz), lang);
+  if (range === "7d") return formatDateTime(tsMs, _withTimeZone(_AXIS_7D_DATE_OPTS, tz), lang);
+  return formatDateTime(tsMs, _withTimeZone(_AXIS_TIME_OPTS, tz), lang);
 }
 
 export interface XAxisTick {
@@ -2299,17 +2341,18 @@ function _evenlySpacedTicks(
   span: number,
   range: MeltemChartRange,
   lang: string,
+  timeZone?: string,
 ): XAxisTick[] {
   const fracs = [0, 0.25, 0.5, 0.75, 1] as const;
   return fracs.map((f, idx) => ({
     frac: f,
-    label: formatAxisTime(startMs + f * span, range, lang),
+    label: formatAxisTime(startMs + f * span, range, lang, timeZone),
     align: idx === 0 ? "start" : idx === fracs.length - 1 ? "end" : "mid",
     isSecondary: idx === 1 || idx === 3,
   }));
 }
 
-function _collectLocalMidnights(startMs: number, endMs: number): number[] {
+function _collectLocalMidnights(startMs: number, endMs: number, timeZone?: string): number[] {
   if (
     !Number.isFinite(startMs) ||
     !Number.isFinite(endMs) ||
@@ -2319,27 +2362,37 @@ function _collectLocalMidnights(startMs: number, endMs: number): number[] {
   ) {
     return [];
   }
-  const startDate = new Date(startMs);
-  const cursor = new Date(
-    startDate.getFullYear(),
-    startDate.getMonth(),
-    startDate.getDate() + 1,
-    0,
-    0,
-    0,
-    0,
-  );
+  const tz = resolveValidTimeZone(timeZone);
+  const startParts = _extractCalendarParts(startMs, tz);
   const midnights: number[] = [];
-  while (midnights.length < _MAX_LOCAL_MIDNIGHTS) {
-    const ts = cursor.getTime();
+  for (let step = 1; step <= _MAX_LOCAL_MIDNIGHTS + 2; step += 1) {
+    const rolled = new Date(Date.UTC(startParts.year, startParts.month - 1, startParts.day + step));
+    const ts = tz
+      ? _zonedMidnightEpochMs(
+          rolled.getUTCFullYear(),
+          rolled.getUTCMonth() + 1,
+          rolled.getUTCDate(),
+          tz,
+        )
+      : new Date(
+          startParts.year,
+          startParts.month - 1,
+          startParts.day + step,
+          0,
+          0,
+          0,
+          0,
+        ).getTime();
     if (!Number.isFinite(ts) || ts >= endMs) break;
-    midnights.push(ts);
-    cursor.setDate(cursor.getDate() + 1);
+    if (ts > startMs) {
+      midnights.push(ts);
+      if (midnights.length >= _MAX_LOCAL_MIDNIGHTS) break;
+    }
   }
   return midnights;
 }
 
-function _collectLocalMonthStarts(startMs: number, endMs: number): number[] {
+function _collectLocalMonthStarts(startMs: number, endMs: number, timeZone?: string): number[] {
   if (
     !Number.isFinite(startMs) ||
     !Number.isFinite(endMs) ||
@@ -2349,63 +2402,72 @@ function _collectLocalMonthStarts(startMs: number, endMs: number): number[] {
   ) {
     return [];
   }
-  const startDate = new Date(startMs);
-  const cursor = new Date(startDate.getFullYear(), startDate.getMonth() + 1, 1, 0, 0, 0, 0);
+  const tz = resolveValidTimeZone(timeZone);
+  const startParts = _extractCalendarParts(startMs, tz);
   const starts: number[] = [];
-  while (starts.length < 24) {
-    const ts = cursor.getTime();
+  for (let step = 1; step <= 26; step += 1) {
+    const rolled = new Date(Date.UTC(startParts.year, startParts.month - 1 + step, 1));
+    const ts = tz
+      ? _zonedMidnightEpochMs(rolled.getUTCFullYear(), rolled.getUTCMonth() + 1, 1, tz)
+      : new Date(startParts.year, startParts.month - 1 + step, 1, 0, 0, 0, 0).getTime();
     if (!Number.isFinite(ts) || ts >= endMs) break;
-    starts.push(ts);
-    cursor.setMonth(cursor.getMonth() + 1);
+    if (ts > startMs) {
+      starts.push(ts);
+      if (starts.length >= 24) break;
+    }
   }
   return starts;
 }
 
 /**
- * Compute X-axis ticks aligned cleanly to local calendar day/month boundaries for
- * `7d` / `30d` / `365d` statistics windows, and evenly spaced 25% ticks for `6h` / `24h`.
+ * Compute X-axis ticks aligned cleanly to calendar day/month boundaries in `timeZone`
+ * (or browser local timezone) for `7d` / `30d` / `365d` statistics windows,
+ * and evenly spaced 25% ticks for `6h` / `24h`.
  */
 export function computeXAxisTicks(
   startMs: number,
   endMs: number,
   range: MeltemChartRange,
   lang: string,
+  timeZone?: string,
 ): XAxisTick[] {
+  const tz = resolveValidTimeZone(timeZone);
   const span = Math.max(1, endMs - startMs);
   if (range === "6h" || range === "24h") {
-    return _evenlySpacedTicks(startMs, span, range, lang);
+    return _evenlySpacedTicks(startMs, span, range, lang, tz);
   }
 
   if (range === "365d") {
-    const months = _collectLocalMonthStarts(startMs, endMs);
+    const months = _collectLocalMonthStarts(startMs, endMs, tz);
     const stride = months.length <= 3 ? 1 : 2;
     const inBoundsJanIdx = months.findIndex((ts) => {
       const f = (ts - startMs) / span;
-      return f >= 0.05 && f <= 0.95 && new Date(ts).getMonth() === 0;
+      return f >= 0.08 && f <= 0.92 && _extractCalendarParts(ts, tz).month === 1;
     });
     const janIdx =
       inBoundsJanIdx >= 0
         ? inBoundsJanIdx
-        : months.findIndex((ts) => new Date(ts).getMonth() === 0);
+        : months.findIndex((ts) => _extractCalendarParts(ts, tz).month === 1);
     const startIdx = stride === 2 && janIdx >= 0 ? janIdx % 2 : 0;
     const chosen: number[] = [];
     for (let i = startIdx; i < months.length; i += stride) {
       const f = (months[i] - startMs) / span;
-      if (f >= 0.05 && f <= 0.95) {
+      if (f >= 0.08 && f <= 0.92) {
         chosen.push(months[i]);
       }
     }
     if (chosen.length >= 2) {
       return chosen.map((ts, idx) => ({
         frac: (ts - startMs) / span,
-        label: formatAxisTime(ts, range, lang),
+        label: formatAxisTime(ts, range, lang, tz),
         align: "mid",
-        isSecondary: new Date(ts).getMonth() !== 0 && chosen.length >= 3 && idx % 2 === 1,
+        isSecondary:
+          _extractCalendarParts(ts, tz).month !== 1 && chosen.length >= 3 && idx % 2 === 1,
       }));
     }
     const seen = new Set<string>();
     const deduped: XAxisTick[] = [];
-    for (const tick of _evenlySpacedTicks(startMs, span, range, lang)) {
+    for (const tick of _evenlySpacedTicks(startMs, span, range, lang, tz)) {
       if (seen.has(tick.label)) continue;
       seen.add(tick.label);
       deduped.push(tick);
@@ -2416,11 +2478,11 @@ export function computeXAxisTicks(
     }));
   }
 
-  const midnights = _collectLocalMidnights(startMs, endMs);
+  const midnights = _collectLocalMidnights(startMs, endMs, tz);
   const stride =
     range === "7d" ? (midnights.length > 5 ? 2 : 1) : Math.max(1, Math.round(midnights.length / 5));
   const startIdx = range === "7d" ? 0 : Math.floor(stride / 2);
-  const edgePad = range === "7d" ? 0.04 : 0.06;
+  const edgePad = 0.08;
   const chosen: number[] = [];
   for (let i = startIdx; i < midnights.length; i += stride) {
     const f = (midnights[i] - startMs) / span;
@@ -2431,30 +2493,32 @@ export function computeXAxisTicks(
   if (chosen.length >= 2) {
     return chosen.map((ts, idx) => ({
       frac: (ts - startMs) / span,
-      label: formatAxisTime(ts, range, lang),
+      label: formatAxisTime(ts, range, lang, tz),
       align: "mid",
       isSecondary: chosen.length >= 3 && idx % 2 === 1,
     }));
   }
-  return _evenlySpacedTicks(startMs, span, range, lang);
+  return _evenlySpacedTicks(startMs, span, range, lang, tz);
 }
 
-/** Return local midnight boundary markers inside a `24h` window (empty for other ranges). */
+/** Return midnight boundary markers inside a `24h` window (empty for other ranges). */
 export function computeMidnightMarkers(
   startMs: number,
   endMs: number,
   range: MeltemChartRange,
   lang: string,
+  timeZone?: string,
 ): DayBoundaryMarker[] {
   if (range !== "24h") return [];
+  const tz = resolveValidTimeZone(timeZone);
   const span = Math.max(1, endMs - startMs);
   const markers: DayBoundaryMarker[] = [];
-  for (const ts of _collectLocalMidnights(startMs, endMs)) {
+  for (const ts of _collectLocalMidnights(startMs, endMs, tz)) {
     const frac = (ts - startMs) / span;
     if (frac >= 0.08 && frac <= 0.92) {
       markers.push({
         frac,
-        label: formatDateTime(ts, _AXIS_7D_DATE_OPTS, lang),
+        label: formatDateTime(ts, _withTimeZone(_AXIS_7D_DATE_OPTS, tz), lang),
       });
     }
   }
@@ -2471,14 +2535,10 @@ export function findSeriesPeak(points: readonly ChartPoint[]): ChartPoint | null
   return peak;
 }
 
-function _isDifferentCalendarDay(tsMs: number, referenceMs: number): boolean {
-  const a = new Date(tsMs);
-  const b = new Date(referenceMs);
-  return (
-    a.getFullYear() !== b.getFullYear() ||
-    a.getMonth() !== b.getMonth() ||
-    a.getDate() !== b.getDate()
-  );
+function _isDifferentCalendarDay(tsMs: number, referenceMs: number, timeZone?: string): boolean {
+  const a = _extractCalendarParts(tsMs, timeZone);
+  const b = _extractCalendarParts(referenceMs, timeZone);
+  return a.year !== b.year || a.month !== b.month || a.day !== b.day;
 }
 
 export function formatTooltipTime(
@@ -2486,25 +2546,27 @@ export function formatTooltipTime(
   range: MeltemChartRange,
   lang: string,
   referenceEndMs?: number,
+  timeZone?: string,
 ): string {
+  const tz = resolveValidTimeZone(timeZone);
   if (range === "365d") {
-    return formatDateTime(tsMs, _TOOLTIP_365D_OPTS, lang);
+    return formatDateTime(tsMs, _withTimeZone(_TOOLTIP_365D_OPTS, tz), lang);
   }
   if (range === "30d") {
-    return formatDateTime(tsMs, _TOOLTIP_30D_OPTS, lang);
+    return formatDateTime(tsMs, _withTimeZone(_TOOLTIP_30D_OPTS, tz), lang);
   }
   if (range === "7d") {
-    return formatDateTime(tsMs, _TOOLTIP_7D_OPTS, lang);
+    return formatDateTime(tsMs, _withTimeZone(_TOOLTIP_7D_OPTS, tz), lang);
   }
   if (
     referenceEndMs !== undefined &&
     Number.isFinite(referenceEndMs) &&
     Number.isFinite(tsMs) &&
-    _isDifferentCalendarDay(tsMs, referenceEndMs)
+    _isDifferentCalendarDay(tsMs, referenceEndMs, tz)
   ) {
-    return formatDateTime(tsMs, _TOOLTIP_CROSS_DAY_OPTS, lang);
+    return formatDateTime(tsMs, _withTimeZone(_TOOLTIP_CROSS_DAY_OPTS, tz), lang);
   }
-  return formatDateTime(tsMs, _TOOLTIP_TIME_OPTS, lang);
+  return formatDateTime(tsMs, _withTimeZone(_TOOLTIP_TIME_OPTS, tz), lang);
 }
 
 /**
@@ -2891,6 +2953,67 @@ export function deriveCrossVentIntervals(
     }
   }
   return mergeStatusIntervals("cross_vent", raw);
+}
+
+/** Subtract `exclude` intervals from `source` intervals (e.g. suppress false cross-ventilation during frost protection). */
+export function subtractStatusIntervals(
+  kind: StatusBandKind,
+  source: readonly StatusBandInterval[],
+  exclude: readonly StatusBandInterval[],
+): StatusBandInterval[] {
+  if (source.length === 0) return [];
+  if (exclude.length === 0) return [...source];
+  const sortedExcl = [...exclude].sort((a, b) => a.startMs - b.startMs || a.endMs - b.endMs);
+  const out: Array<{ readonly startMs: number; readonly endMs: number }> = [];
+  for (const iv of source) {
+    let cursor = iv.startMs;
+    for (const ex of sortedExcl) {
+      if (ex.endMs <= cursor) continue;
+      if (ex.startMs >= iv.endMs) break;
+      if (ex.startMs > cursor) {
+        out.push({ startMs: cursor, endMs: Math.min(ex.startMs, iv.endMs) });
+      }
+      cursor = Math.max(cursor, ex.endMs);
+      if (cursor >= iv.endMs) break;
+    }
+    if (cursor < iv.endMs) {
+      out.push({ startMs: cursor, endMs: iv.endMs });
+    }
+  }
+  return mergeStatusIntervals(kind, out);
+}
+
+/** Pick up to `maxCount` default focus rooms (highest + lowest live values) for band + focus mode. */
+export function selectDefaultFocusedRooms(
+  roomSeries: readonly ChartSeriesDescriptor[],
+  states: HassEntities | undefined,
+  meta: ClimateHistoryMetaPayload | null,
+  metric: MeltemChartMetric,
+  displayUnit?: string,
+  maxCount = 2,
+): string[] {
+  if (roomSeries.length === 0 || maxCount <= 0) return [];
+  const scored: Array<{ readonly key: string; readonly val: number }> = [];
+  for (const desc of roomSeries) {
+    const res = resolveSeriesLiveValue(desc, states, meta, metric, displayUnit);
+    if (!res.unavailable && res.value !== null && Number.isFinite(res.value)) {
+      scored.push({ key: desc.key, val: res.value });
+    }
+  }
+  if (scored.length === 0) {
+    return roomSeries.slice(0, maxCount).map((s) => s.key);
+  }
+  scored.sort((a, b) => b.val - a.val);
+  const chosen: string[] = [scored[0].key];
+  if (maxCount >= 2 && scored.length >= 2) {
+    const lowest = scored[scored.length - 1].key;
+    if (!chosen.includes(lowest)) chosen.push(lowest);
+  }
+  for (const item of scored) {
+    if (chosen.length >= maxCount) break;
+    if (!chosen.includes(item.key)) chosen.push(item.key);
+  }
+  return chosen;
 }
 
 /** Return active status band kinds covering timestamp `tsMs` (deduplicated in canonical order). */

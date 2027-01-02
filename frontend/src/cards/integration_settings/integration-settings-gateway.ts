@@ -239,6 +239,23 @@ export function renderGatewayManagementBlock(
     onOpenRebootConfirm: ctx.onOpenRebootConfirm,
   });
 
+  const clockAlertKey: IntegrationSettingsCardI18nKey | null =
+    gw.clock_status === "no_ntp"
+      ? "gateway_clock_alert_no_ntp"
+      : gw.clock_status === "tz_mismatch"
+        ? "gateway_clock_alert_tz_mismatch"
+        : gw.clock_status === "clock_drift"
+          ? "gateway_clock_alert_clock_drift"
+          : null;
+  const clockAlert =
+    !gatewayOffline && clockAlertKey
+      ? renderAlertRow({
+          severity: "warning",
+          icon: "mdi:clock-alert-outline",
+          title: t(clockAlertKey),
+        })
+      : nothing;
+
   const statusNote = gatewayOffline
     ? html`<p class="ig-hint">${t("gateway_mgmt_offline_hint")}</p>`
     : selfTestRunning
@@ -283,6 +300,7 @@ export function renderGatewayManagementBlock(
         </div>
         ${hwSubtitle ? html`<span class="ig-gw-hw-sub">${hwSubtitle}</span>` : nothing}
         <p class="ig-hint">${t("empty_units_onboarding_body")}</p>
+        ${clockAlert}
         ${statusNote}
         ${actionButtons}
         ${errorRegion}
@@ -335,6 +353,7 @@ export function renderGatewayManagementBlock(
       </div>
 
       <p class="ig-hint">${t("gateway_mgmt_hint")}</p>
+      ${clockAlert}
       ${statusNote}
       ${actionButtons}
       ${errorRegion}
@@ -441,6 +460,15 @@ export function renderGatewayConfirmModal(opts: GatewayConfirmModalOptions): Tem
                 </div>
                 <div class="mv-dialog-body">
                   <p id="ig-confirm-dialog-body" class="mv-dialog-body-text">${body}</p>
+                  ${
+                    modal.kind === "reboot" && actionBusy && actionKind === "reboot"
+                      ? renderAlertRow({
+                          severity: "info",
+                          icon: "mdi:progress-clock",
+                          title: t("gateway_mgmt_reboot_progress"),
+                        })
+                      : nothing
+                  }
                   ${renderLiveRegion({
                     content: actionError
                       ? renderDismissibleErrorBox(

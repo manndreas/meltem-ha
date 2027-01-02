@@ -88,7 +88,7 @@ describe("climate matrix pure logic", () => {
     });
     expect(countMatrixColumns(fullCols)).toBe(8);
     expect(buildMatrixGridTemplate(fullCols)).toBe(
-      "minmax(124px, 1.5fr) minmax(68px, 0.85fr) minmax(56px, 0.72fr) minmax(68px, 0.78fr) minmax(76px, 0.86fr) minmax(72px, 0.82fr) minmax(56px, 0.72fr) minmax(40px, 0.48fr)",
+      "minmax(8.25rem, 1.5fr) minmax(5.25rem, 0.9fr) minmax(3.9rem, 0.72fr) minmax(4.75rem, 0.8fr) minmax(5.5rem, 0.9fr) minmax(5.25rem, 0.84fr) minmax(4rem, 0.72fr) minmax(4.25rem, 0.56fr)",
     );
 
     const plainCols = detectMatrixColumns([sampleMatrix().units[2]]);
@@ -101,7 +101,9 @@ describe("climate matrix pure logic", () => {
       hasDehum: false,
     });
     expect(countMatrixColumns(plainCols)).toBe(2);
-    expect(buildMatrixGridTemplate(plainCols)).toBe("minmax(124px, 1.5fr) minmax(68px, 0.85fr)");
+    expect(buildMatrixGridTemplate(plainCols)).toBe(
+      "minmax(8.25rem, 1.5fr) minmax(5.25rem, 0.9fr)",
+    );
 
     expect(detectMatrixColumns([])).toEqual({
       hasTemp: false,
@@ -221,7 +223,7 @@ describe("climate matrix pure logic", () => {
     } as const;
     expect(countMatrixColumns(partialCols)).toBe(5);
     expect(buildMatrixGridTemplate(partialCols)).toBe(
-      "minmax(124px, 1.5fr) minmax(68px, 0.85fr) minmax(56px, 0.72fr) minmax(76px, 0.86fr) minmax(56px, 0.72fr)",
+      "minmax(8.25rem, 1.5fr) minmax(5.25rem, 0.9fr) minmax(3.9rem, 0.72fr) minmax(5.5rem, 0.9fr) minmax(4rem, 0.72fr)",
     );
 
     // Mixed installations filter out plain sensorless units; plain-only installations keep all units.
@@ -1470,7 +1472,7 @@ describe("meltem-climate-matrix-card element", () => {
     const table = el.shadowRoot?.querySelector<HTMLElement>(".cm-table");
     expect(table?.getAttribute("data-cols")).toBe("2");
     expect(table?.style.getPropertyValue("--cm-cols")).toBe(
-      "minmax(124px, 1.5fr) minmax(68px, 0.85fr)",
+      "minmax(8.25rem, 1.5fr) minmax(5.25rem, 0.9fr)",
     );
     expect(
       Array.from(table?.querySelectorAll(".cm-col-head") ?? []).map((h) => h.textContent?.trim()),
@@ -1774,5 +1776,34 @@ describe("meltem-climate-matrix-card element", () => {
     el.hass = sub.hass;
     expect(reqSpy).toHaveBeenCalledTimes(1);
     reqSpy.mockRestore();
+  });
+
+  it("collapses 16-room matrices with attention-first priority and expands all rows on demand", async () => {
+    const units = Array.from({ length: 16 }, (_, idx) =>
+      sampleUnit({
+        key: `slave_${idx + 2}`,
+        name: `Room ${idx + 1}`,
+        co2_extract_air: idx === 11 ? 1520 : 520,
+        available: idx !== 14,
+      }),
+    );
+    const sub = makeSubHass(sampleMatrix({ units }));
+    const el = mountMatrixCard({ show_header: true, language: "en" }, sub.hass);
+    await settle(el);
+
+    const root = el.shadowRoot as ShadowRoot;
+    expect(root.querySelector(".cm-table.is-many-rooms")).not.toBeNull();
+    const collapsedRows = Array.from(root.querySelectorAll(".cm-row"));
+    expect(collapsedRows).toHaveLength(6);
+    // Offline (Room 15) and high-CO₂ (Room 12) rooms are surfaced first above healthy rooms.
+    expect(collapsedRows[0].textContent).toContain("Room 15");
+    expect(collapsedRows[1].textContent).toContain("Room 12");
+
+    const toggleBtn = root.querySelector<HTMLButtonElement>(".cm-overflow-toggle");
+    expect(toggleBtn?.textContent).toContain("Show all 16 rooms (+10)");
+    toggleBtn?.click();
+    await el.updateComplete;
+    expect(root.querySelectorAll(".cm-row")).toHaveLength(16);
+    expect(toggleBtn?.textContent).toContain("Show fewer rooms");
   });
 });

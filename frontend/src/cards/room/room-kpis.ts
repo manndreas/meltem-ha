@@ -335,7 +335,7 @@ export function renderRoomKpisAndFooter(
     else callouts.push(moldChip);
   }
 
-  // Both full and compact layouts surface filter chips ONLY when <= 30 d or due (and not duplicated by an alert).
+  // Both full and compact layouts surface filter chips ONLY when <= 14 d or due (and not duplicated by an alert).
   const filterTone = filterChipTone(data.days_until_filter_change, data.filter_change_due);
   const filterDays = finiteNumber(data.days_until_filter_change);
   const roundedFilterDays = filterDays !== null ? Math.round(filterDays) : null;

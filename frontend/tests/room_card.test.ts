@@ -813,15 +813,15 @@ describe("<meltem-room-card> modes, power, KPIs & drill-down", () => {
   it("supports KPI modes, hides healthy filter chips in full layout, shows urgent filters, and hardens non-finite KPIs", async () => {
     const { card, push } = await mountSubscribedRoomCard(
       {
-        days_until_filter_change: 22,
+        days_until_filter_change: 12,
         dehumidification_possible: true,
       },
       { unit: "slave_3", layout: "compact" },
     );
 
-    // Compact layout keeps filter warning & drying tooltip inside metrics grid.
+    // Compact layout keeps filter warning (<= 14 d) & drying tooltip inside metrics grid.
     const compactKpiText = queryRequired(card, ".mv-metrics-grid").textContent ?? "";
-    expect(compactKpiText).toContain("Filter: 22 d");
+    expect(compactKpiText).toContain("Filter: 12 d");
     expect(shadowOf(card).querySelector(".mv-metrics-grid mv-tooltip")).not.toBeNull();
     expect(shadowOf(card).querySelector(".mv-metrics-grid .mv-metric-item.is-warn")).not.toBeNull();
 
@@ -837,7 +837,7 @@ describe("<meltem-room-card> modes, power, KPIs & drill-down", () => {
         co2_extract_air: 685,
         heat_recovery_efficiency: 86,
         dehumidification_possible: true,
-        days_until_filter_change: 22,
+        days_until_filter_change: 12,
       }),
     );
     await card.updateComplete;
@@ -845,12 +845,12 @@ describe("<meltem-room-card> modes, power, KPIs & drill-down", () => {
     expect(overviewText).toContain("21.5");
     expect(overviewText).toContain("52%");
     expect(overviewText).toContain("685\u00a0ppm");
-    expect(overviewText).toContain("Filter: 22 d");
+    expect(overviewText).toContain("Filter: 12 d");
     expect(overviewText).not.toContain("19.4");
     expect(overviewText).not.toContain("86%");
     expect(overviewText).not.toContain("Drying possible");
 
-    // In full layout, healthy filter (> 30 d) is omitted (zero healthy filter footer bar);
+    // In full layout, healthy filter (> 14 d) is omitted (zero healthy filter footer bar);
     // kpi_mode="air_quality" renders only CO₂/VOC.
     card.setConfig({ unit: "slave_3", layout: "full", kpi_mode: "air_quality" });
     push(
@@ -859,14 +859,14 @@ describe("<meltem-room-card> modes, power, KPIs & drill-down", () => {
         co2_extract_air: 685,
         supports_voc: true,
         voc_supply_air: 310,
-        days_until_filter_change: 95,
+        days_until_filter_change: 22,
       }),
     );
     await card.updateComplete;
     const kpiRow = queryRequired(card, ".mv-kpi-row");
     expect(kpiRow.textContent).toContain("685\u00a0ppm");
     expect(kpiRow.textContent).toContain("310\u00a0ppm");
-    expect(kpiRow.textContent).not.toContain("Filter: 95 d");
+    expect(kpiRow.textContent).not.toContain("Filter: 22 d");
     expect(kpiRow.textContent).not.toContain("21.5");
 
     // Legacy show_kpis=false maps to kpi_mode="none" and omits KPI row completely when filter is healthy.
@@ -874,10 +874,10 @@ describe("<meltem-room-card> modes, power, KPIs & drill-down", () => {
     await card.updateComplete;
     expect(shadowOf(card).querySelector(".mv-kpi-row")).toBeNull();
 
-    // When filter is <= 30 d with show_kpis=false, urgent filter warning still surfaces cleanly.
-    push(makeRoomPayload({ days_until_filter_change: 18, filter_change_due: false }));
+    // When filter is <= 14 d with show_kpis=false, urgent filter warning still surfaces cleanly.
+    push(makeRoomPayload({ days_until_filter_change: 10, filter_change_due: false }));
     await card.updateComplete;
-    expect(queryRequired(card, ".mv-callouts-row .is-warn").textContent).toContain("Filter: 18 d");
+    expect(queryRequired(card, ".mv-callouts-row .is-warn").textContent).toContain("Filter: 10 d");
 
     // filter_change_due=true with a unit_filter alert omits duplicate bottom filter chip.
     push(
@@ -1192,7 +1192,7 @@ describe("<meltem-room-card> modes, power, KPIs & drill-down", () => {
 
     // pending_balanced renders pulsing arrow transition inside <bdi dir="ltr">;
     // unverifiable write status renders inline without Retry button; measured divergence renders
-    // Measured divergence surfaces via slider .measuredText & track dot (no extra .mv-measured-note row) in full & compact layouts.
+    // both slider .measuredText and visible .mv-measured-note across full and compact layouts.
     push(
       makeRoomPayload({
         level_source: "pending",
@@ -1225,13 +1225,32 @@ describe("<meltem-room-card> modes, power, KPIs & drill-down", () => {
     const sliders = querySliders(card);
     expect(sliders[0].measuredText).toBe("Measured 28 m³/h");
     expect(sliders[1].measuredText).toBe("");
-    expect(shadowOf(card).querySelector(".mv-measured-note")).toBeNull();
+    expect(queryRequired(card, ".mv-measured-note").textContent).toContain(
+      "Measured: 28/50\u00a0m³/h",
+    );
+    expect(queryRequired(card, ".mv-measured-note mv-tooltip")).not.toBeNull();
 
-    // Compact layout also relies on the slider measured marker + tooltip text without adding a separate note row.
+    // Compact layout also renders the visible measured note alongside slider measuredText.
     card.setConfig({ unit: "slave_2", layout: "compact" });
     await card.updateComplete;
-    expect(shadowOf(card).querySelector(".mv-measured-note")).toBeNull();
+    expect(queryRequired(card, ".mv-measured-note").textContent).toContain(
+      "Measured: 28/50\u00a0m³/h",
+    );
     expect(querySliders(card)[0].measuredText).toBe("Measured 28 m³/h");
+
+    // Automated modes enable autoModulated hatching on sliders even when level_source is "target".
+    push(
+      makeRoomPayload({
+        operation_mode: "co2_control",
+        level_source: "target",
+        supply_level: 50,
+        extract_level: 50,
+        supply_measured: 50,
+        extract_measured: 50,
+      }),
+    );
+    await card.updateComplete;
+    expect(querySliders(card).every((slider) => slider.autoModulated)).toBe(true);
   });
 
   it("renders single-signal offline states for gateway outage, single-unit offline, and headerless fallback", async () => {

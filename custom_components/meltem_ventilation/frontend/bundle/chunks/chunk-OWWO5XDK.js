@@ -1,5 +1,5 @@
 // Meltem Modbus Frontend Bundle (TypeScript + Lit + esbuild). Edit frontend/src/ and run `npm run build`.
-import{b as l}from"./chunk-EXCYIKYG.js";function r(){return typeof HTMLDialogElement<"u"&&"closedBy"in HTMLDialogElement.prototype}function d(i,t){if(t.target!==i)return!1;let e=i.getBoundingClientRect();return e.width===0&&e.height===0?!0:!(e.top<=t.clientY&&t.clientY<=e.top+e.height&&e.left<=t.clientX&&t.clientX<=e.left+e.width)}function m(i,t,e={}){let o=e.canDismiss??(()=>!0);if(e.manageAttribute!==!1&&i.setAttribute("closedby",o()?"any":"none"),r())return()=>{};let n=a=>{o()&&d(i,a)&&t()};return i.addEventListener("click",n),()=>{i.removeEventListener("click",n)}}var g=l`
+import{b as l}from"./chunk-W6QFGIZO.js";function r(){return typeof HTMLDialogElement<"u"&&"closedBy"in HTMLDialogElement.prototype}function d(i,t){if(t.target!==i)return!1;let e=i.getBoundingClientRect();return e.width===0&&e.height===0?!0:!(e.top<=t.clientY&&t.clientY<=e.top+e.height&&e.left<=t.clientX&&t.clientX<=e.left+e.width)}function m(i,t,e={}){let o=e.canDismiss??(()=>!0);if(e.manageAttribute!==!1&&i.setAttribute("closedby",o()?"any":"none"),r())return()=>{};let n=a=>{o()&&d(i,a)&&t()};return i.addEventListener("click",n),()=>{i.removeEventListener("click",n)}}var g=l`
   dialog.mv-dialog {
     max-height: min(92dvh, 720px);
     overflow: hidden;

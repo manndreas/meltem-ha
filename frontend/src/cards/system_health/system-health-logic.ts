@@ -52,9 +52,9 @@ const _URL_CONTROL_CHAR_RE = /\p{Cc}/u;
 const _SELFTEST_STEPS_PER_UNIT = 3;
 
 const _SELFTEST_STEP_ORDER: Readonly<Record<SelfTestStepKey, number>> = {
-  low: 0,
-  medium: 1,
-  high: 2,
+  low: 1,
+  medium: 2,
+  high: 3,
 };
 
 const _SELFTEST_STEP_TARGETS: Readonly<Record<SelfTestStepKey, number>> = {
@@ -387,6 +387,21 @@ export function unitNeedsAttention(
 }
 
 /**
+ * Decide whether a unit drawer should auto-expand on payload arrival.
+ * During a gateway-wide disconnect, avoid expanding every offline room drawer
+ * at once — only units carrying their own fault or write issue auto-expand.
+ */
+export function unitShouldAutoExpand(
+  unit: Readonly<SystemHealthUnitPayload>,
+  gatewayOffline = false,
+): boolean {
+  if (gatewayOffline) {
+    return unitHasFault(unit) || unitHasWriteIssue(unit);
+  }
+  return unitNeedsAttention(unit, false);
+}
+
+/**
  * Map one unit to a sortable urgency tier (lower = higher priority):
  * `0` offline, `1` fault, `2` write issue, `3` stale, `4` waiting/unknown, `5` ok.
  */
@@ -694,6 +709,39 @@ export function normalizeSafeGitHubIssueUrl(raw: string | null | undefined): str
   return trimmed;
 }
 
+const _ISSUE_PREVIEW_IGNORED_PARAMS: ReadonlySet<string> = new Set([
+  "template",
+  "labels",
+  "projects",
+  "assignees",
+]);
+const _ISSUE_PREVIEW_MAX_CHARS = 3_000;
+
+/**
+ * Extract a concise, human-readable preview of pre-filled diagnostic query
+ * parameters from a validated GitHub issue URL on demand.
+ */
+export function extractIssueReportPreview(safeUrl: string): string {
+  let parsed: URL;
+  try {
+    parsed = new URL(safeUrl);
+  } catch {
+    return "";
+  }
+  const sections: string[] = [];
+  for (const [rawKey, rawValue] of parsed.searchParams.entries()) {
+    const key = rawKey.trim();
+    const value = rawValue.trim();
+    if (!key || !value || _ISSUE_PREVIEW_IGNORED_PARAMS.has(key.toLowerCase())) {
+      continue;
+    }
+    sections.push(key === "body" ? value : `${key}: ${value}`);
+  }
+  const combined = sections.join("\n\n").trim();
+  if (combined.length <= _ISSUE_PREVIEW_MAX_CHARS) return combined;
+  return `${combined.slice(0, _ISSUE_PREVIEW_MAX_CHARS).trimEnd()}…`;
+}
+
 /** Map the unit self-test payload's status and unit outcomes to a compact header badge tone. */
 export function selfTestOverallTone(st: Readonly<SystemHealthSelfTestPayload>): BadgeTone | null {
   if (st.status === "running") return "info";
@@ -750,8 +798,15 @@ export function selfTestStepTargetAirflow(step: SelfTestStepKey): number {
   return _ownLookup(_SELFTEST_STEP_TARGETS, step) ?? 0;
 }
 
-/** Compute deterministic step progress and 1-based current unit index for `<progress>`. */
-export function selfTestProgress(st: Readonly<SystemHealthSelfTestPayload>): {
+/**
+ * Compute monotonic step progress and 1-based current unit index for `<progress>`.
+ * Passing the previous high-water step count for the active run guarantees
+ * progress never jumps backwards during per-unit restore transitions.
+ */
+export function selfTestProgress(
+  st: Readonly<SystemHealthSelfTestPayload>,
+  highWaterSteps = 0,
+): {
   readonly completedSteps: number;
   readonly totalSteps: number;
   readonly currentUnitIndex: number;
@@ -762,10 +817,9 @@ export function selfTestProgress(st: Readonly<SystemHealthSelfTestPayload>): {
     ? Math.max(0, Math.min(totalUnits, Math.trunc(st.completed_units)))
     : 0;
   const stepOffset = st.current_step ? (_ownLookup(_SELFTEST_STEP_ORDER, st.current_step) ?? 0) : 0;
-  const completedSteps = Math.min(
-    totalSteps,
-    completedUnits * _SELFTEST_STEPS_PER_UNIT + stepOffset,
-  );
+  const rawSteps = Math.min(totalSteps, completedUnits * _SELFTEST_STEPS_PER_UNIT + stepOffset);
+  const floor = isFiniteNumber(highWaterSteps) ? Math.max(0, Math.trunc(highWaterSteps)) : 0;
+  const completedSteps = Math.min(totalSteps, Math.max(rawSteps, floor));
   const currentUnitIndex = Math.min(totalUnits, completedUnits + 1);
   return { completedSteps, totalSteps, currentUnitIndex };
 }

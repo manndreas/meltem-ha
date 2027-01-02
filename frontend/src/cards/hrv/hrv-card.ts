@@ -24,6 +24,8 @@ import {
   formatPercent,
   formatTemperature,
   ownGet,
+  resolveAirflowUnit,
+  resolvePowerUnit,
   resolveTemperatureUnit,
 } from "../../shared/format.ts";
 import { CLIMATE_CHART_SELECT_UNIT_EVENT, WS_COMMANDS } from "../../shared/ws_commands.ts";
@@ -35,6 +37,7 @@ import {
   MV_KPI_TILE_STYLES,
   MV_TOKENS,
 } from "../../styles/tokens.ts";
+import type { HomeAssistant } from "../../types.ts";
 import {
   type ConfigResetAction,
   cleanConfigString,
@@ -76,8 +79,10 @@ import {
   formatSignedTemp,
   type HrvCardConfig,
   type HrvCorePillTone,
+  type HrvFlowMode,
   type HrvFlowModeBadge,
   type HrvLabels,
+  hrvContextualTooltip,
   hrvCoreSubLabel,
   hrvExplanationText,
   hrvFlowModeBadge,
@@ -203,6 +208,18 @@ export class MeltemHeatRecoveryCard extends MeltemWidgetCard<HrvCardConfig, Room
       this._widget.hass?.states,
       _WATCH_ENTITY_KEYS.map((key) => ownGet(data.entities, key)),
     );
+  }
+
+  protected override _hassReactivitySignature(hass: HomeAssistant | null | undefined): string {
+    const data = this._widget.data;
+    if (!hass || !data?.found) return "";
+    const entities = data.entities ?? {};
+    return [
+      this._resolveTempUnit(entities),
+      resolveAirflowUnit(hass, cleanEntityId(entities.supply_air_flow)),
+      resolvePowerUnit(hass, cleanEntityId(entities.heat_recovery_power)),
+      resolvePowerUnit(hass, cleanEntityId(entities.heat_loss_power)),
+    ].join("|");
   }
 
   private _resolveTempUnit(entities: Readonly<Record<string, string>>): string {
@@ -671,6 +688,7 @@ export class MeltemHeatRecoveryCard extends MeltemWidgetCard<HrvCardConfig, Room
     data: Readonly<RoomOverviewPayload>;
     entities: Readonly<Record<string, string>>;
     dark: boolean;
+    flowMode: HrvFlowMode;
     supplyRate: number;
     extractRate: number;
     supplyRatio: number;
@@ -687,6 +705,7 @@ export class MeltemHeatRecoveryCard extends MeltemWidgetCard<HrvCardConfig, Room
       data,
       entities,
       dark,
+      flowMode,
       supplyRate,
       extractRate,
       supplyRatio,
@@ -721,7 +740,7 @@ export class MeltemHeatRecoveryCard extends MeltemWidgetCard<HrvCardConfig, Room
             gatewayOffline,
             unitInitializing,
           )
-        : "";
+        : hrvContextualTooltip(data, flowMode, lang);
     const ariaSchematic = buildSchematicAriaLabel(data, labels, lang, tempUnit);
 
     return html`
@@ -920,6 +939,7 @@ export class MeltemHeatRecoveryCard extends MeltemWidgetCard<HrvCardConfig, Room
               data,
               entities,
               dark,
+              flowMode,
               supplyRate: flowPlaybackRate(supply, data.max_airflow),
               extractRate: flowPlaybackRate(extract, data.max_airflow),
               supplyRatio:

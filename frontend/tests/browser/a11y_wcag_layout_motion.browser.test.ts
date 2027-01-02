@@ -86,18 +86,30 @@ describe("WCAG 2.2 AA — Raw DOM Touch Target Size >= 24×24 CSS px (SC 2.5.8)"
             const root = requireShadowRoot(card, `${spec.id}@${width}`);
             await settleNestedLitComponents(root);
 
-            // On narrow climate chart, pin a touch scrub so `.mc-scrub-dismiss` is also measured.
+            // On narrow climate chart, pin a touch scrub tap so `.mc-scrub-dismiss` is also measured.
             if (spec.id === "climate_chart" && width === 360) {
               const plotWrap = queryRequired<HTMLElement>(root, ".mc-plot-wrap", "chart@360");
               const rect = plotWrap.getBoundingClientRect();
+              const tapX = rect.left + rect.width * 0.5;
+              const tapY = rect.top + rect.height * 0.5;
               plotWrap.dispatchEvent(
                 new PointerEvent("pointerdown", {
                   bubbles: true,
                   button: 0,
                   pointerType: "touch",
                   pointerId: 1,
-                  clientX: rect.left + rect.width * 0.5,
-                  clientY: rect.top + rect.height * 0.5,
+                  clientX: tapX,
+                  clientY: tapY,
+                }),
+              );
+              plotWrap.dispatchEvent(
+                new PointerEvent("pointerup", {
+                  bubbles: true,
+                  button: 0,
+                  pointerType: "touch",
+                  pointerId: 1,
+                  clientX: tapX,
+                  clientY: tapY,
                 }),
               );
               await vi.waitFor(

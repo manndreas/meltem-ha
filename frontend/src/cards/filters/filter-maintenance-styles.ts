@@ -472,7 +472,8 @@ export const FILTER_MAINTENANCE_CARD_STYLES = css`
     overflow-wrap: anywhere;
   }
 
-  .fm-ack-btn {
+  .fm-ack-btn,
+  .fm-ack-all-btn {
     min-height: 24px;
     padding: 2px 9px;
     gap: 4px;
@@ -484,7 +485,15 @@ export const FILTER_MAINTENANCE_CARD_STYLES = css`
     max-width: 100%;
   }
 
-  .fm-ack-btn ha-icon {
+  .fm-ack-all-btn {
+    margin-inline-start: auto;
+    min-height: 26px;
+    padding: 3px 10px;
+    background: var(--mv-surface-card);
+  }
+
+  .fm-ack-btn ha-icon,
+  .fm-ack-all-btn ha-icon {
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -495,7 +504,8 @@ export const FILTER_MAINTENANCE_CARD_STYLES = css`
     flex-shrink: 0;
   }
 
-  .fm-ack-btn:hover:not(:disabled) {
+  .fm-ack-btn:hover:not(:disabled),
+  .fm-ack-all-btn:hover:not(:disabled) {
     background: var(--mv-active-fill-hover);
   }
 
@@ -968,6 +978,7 @@ export const FILTER_MAINTENANCE_CARD_STYLES = css`
     }
 
     .fm-ack-btn,
+    .fm-ack-all-btn,
     .fm-guide-trigger {
       min-height: 44px;
     }
@@ -987,7 +998,8 @@ export const FILTER_MAINTENANCE_CARD_STYLES = css`
       border-color: Highlight;
     }
 
-    .fm-ack-btn {
+    .fm-ack-btn,
+    .fm-ack-all-btn {
       box-shadow: none;
     }
 

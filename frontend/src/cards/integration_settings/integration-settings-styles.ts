@@ -123,7 +123,8 @@ export const INTEGRATION_SETTINGS_STYLES = css`
     font-weight: 600;
     line-height: var(--mv-lh-tight);
     color: var(--primary-text-color, #212121);
-    overflow-wrap: anywhere;
+    hyphens: auto;
+    overflow-wrap: break-word;
   }
 
   .ig-disclosure-sub {
@@ -453,7 +454,8 @@ export const INTEGRATION_SETTINGS_STYLES = css`
     font-size: var(--mv-font-m);
     font-weight: 600;
     color: var(--primary-text-color, #212121);
-    overflow-wrap: anywhere;
+    hyphens: auto;
+    overflow-wrap: break-word;
   }
 
   .ig-room-meta {
@@ -887,7 +889,7 @@ export const INTEGRATION_SETTINGS_STYLES = css`
   /* ── Split-Pane Settings Workspace (layout: "workspace") ───────────────── */
   ha-card.ig-ws-card {
     padding: 0;
-    overflow: hidden;
+    overflow: visible;
   }
 
   .ig-ws-header {
@@ -895,15 +897,17 @@ export const INTEGRATION_SETTINGS_STYLES = css`
     align-items: center;
     justify-content: space-between;
     flex-wrap: wrap;
-    gap: 10px 12px;
-    padding: 14px 16px;
+    gap: 6px 10px;
+    padding: 10px 12px;
     border-bottom: 1px solid var(--mv-divider);
+    border-start-start-radius: inherit;
+    border-start-end-radius: inherit;
   }
 
   .ig-ws-header-lead {
     display: flex;
     align-items: center;
-    gap: 12px;
+    gap: 10px;
     min-width: 0;
   }
 
@@ -915,6 +919,7 @@ export const INTEGRATION_SETTINGS_STYLES = css`
   }
 
   .ig-ws-header-sub {
+    display: none;
     margin: 0;
     font-size: var(--mv-font-s);
     line-height: 1.3;
@@ -932,8 +937,8 @@ export const INTEGRATION_SETTINGS_STYLES = css`
   .ig-ws-mobile-nav {
     display: grid;
     grid-template-columns: 1fr;
-    gap: 10px 12px;
-    padding: 12px 16px;
+    gap: 6px 8px;
+    padding: 8px 12px;
     border-bottom: 1px solid var(--mv-divider);
     background: var(--mv-surface-recessed);
   }
@@ -945,8 +950,38 @@ export const INTEGRATION_SETTINGS_STYLES = css`
   .ig-ws-mobile-field {
     display: flex;
     flex-direction: column;
-    gap: 5px;
+    gap: 0;
     min-width: 0;
+  }
+
+  .ig-ws-mobile-nav .ig-select {
+    height: 36px;
+    min-height: 36px;
+    padding-block: 4px;
+  }
+
+  .ig-ws-dirty-guard {
+    margin: 10px 14px 0;
+    align-items: center;
+  }
+
+  .ig-ws-dirty-guard-text {
+    margin: 0;
+    flex: 1 1 200px;
+    font-size: var(--mv-font-s);
+    font-weight: 600;
+    line-height: var(--mv-lh-normal);
+    color: var(--primary-text-color, #212121);
+    overflow-wrap: break-word;
+  }
+
+  .ig-ws-dirty-guard-actions {
+    flex-shrink: 0;
+  }
+
+  .ig-ws-dirty-stay,
+  .ig-ws-dirty-discard {
+    white-space: nowrap;
   }
 
   .ig-ws-split {
@@ -1162,6 +1197,11 @@ export const INTEGRATION_SETTINGS_STYLES = css`
     color: var(--primary-text-color, #212121);
   }
 
+  .ig-embed-state {
+    display: block;
+    min-width: 0;
+  }
+
   .ig-ws-status-dot {
     width: 7px;
     height: 7px;
@@ -1315,7 +1355,7 @@ export const INTEGRATION_SETTINGS_STYLES = css`
     min-width: 0;
   }
 
-  @container ig-section (min-width: 540px) {
+  @container ig-section (min-width: 33.75rem) {
     .ig-field-row,
     .ig-link-row {
       display: grid;
@@ -1346,13 +1386,22 @@ export const INTEGRATION_SETTINGS_STYLES = css`
     }
   }
 
-  @container ig-settings-card (min-width: 740px) {
+  @container ig-settings-card (min-width: 45rem) {
+    .ig-ws-header {
+      padding: 14px 16px;
+      gap: 10px 12px;
+    }
+
+    .ig-ws-header-sub {
+      display: block;
+    }
+
     .ig-ws-mobile-nav {
       display: none;
     }
 
     .ig-ws-split {
-      grid-template-columns: 280px minmax(0, 1fr);
+      grid-template-columns: clamp(13.5rem, 27cqi, 17rem) minmax(0, 1fr);
       min-height: 540px;
     }
 
@@ -1361,25 +1410,17 @@ export const INTEGRATION_SETTINGS_STYLES = css`
     }
   }
 
-  @container ig-settings-card (max-width: 440px) {
-    .ig-ws-mobile-nav.has-subpage {
-      grid-template-columns: 1fr;
+  @container ig-settings-card (max-width: 36rem) {
+    .ig-ws-room-head .ig-ws-detail-desc {
+      display: none;
+    }
+
+    .ig-ws-room-head {
+      padding-bottom: 8px;
     }
   }
 
-  @container ig-settings-card (max-width: 520px) {
-    .ig-disclosure-body {
-      padding-inline-start: 0;
-    }
-
-    .ig-ws-detail-body {
-      padding: 14px 14px 16px;
-    }
-
-    .ig-ws-save-bar {
-      padding: 10px 14px;
-    }
-
+  @container ig-section (max-width: 32.5rem) {
     .ig-field-grid,
     .ig-planner-grid,
     .ig-room-physics-row,
@@ -1397,6 +1438,20 @@ export const INTEGRATION_SETTINGS_STYLES = css`
 
     .ig-inline-cell-label {
       display: block;
+    }
+  }
+
+  @container ig-settings-card (max-width: 32.5rem) {
+    .ig-disclosure-body {
+      padding-inline-start: 0;
+    }
+
+    .ig-ws-detail-body {
+      padding: 12px 12px 16px;
+    }
+
+    .ig-ws-save-bar {
+      padding: 10px 12px;
     }
   }
 
@@ -1418,7 +1473,8 @@ export const INTEGRATION_SETTINGS_STYLES = css`
 
   @media (forced-colors: active) {
     .ig-gw-empty-onboarding,
-    .ig-din-preview {
+    .ig-din-preview,
+    .ig-ws-dirty-guard {
       border: 1px solid CanvasText;
     }
 

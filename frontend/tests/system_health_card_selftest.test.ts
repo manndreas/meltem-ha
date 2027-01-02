@@ -33,11 +33,11 @@ const WS_CANCEL_SELF_TEST = "meltem_ventilation/cancel_self_test";
 defineElementOnce(CARD_TAG, MeltemSystemHealthCard);
 
 describe("MeltemSystemHealthCard report-a-problem link and unit self-test", () => {
-  it("renders safe GitHub report-a-problem link in EN/DE and drops null or unsafe URLs", async () => {
+  it("renders on-demand GitHub issue report panel with preview/copy/link in EN/DE and drops null or unsafe URLs", async () => {
     const validUrl =
-      "https://github.com/manndreas/meltem-ha/issues/new?template=bug_report.yml&environment=ha";
+      "https://github.com/manndreas/meltem-ha/issues/new?template=bug_report.yml&environment=ha+2026.1&diagnostics=gateway+ok";
 
-    // Standalone issue_report_url renders .sh-links-footer even when other admin links are absent.
+    // Standalone issue_report_url renders on-demand trigger in .sh-links-footer without eagerly exposing <a>.
     const soloCard = mountHealthCard(
       { show_header: true },
       makeMockHass({
@@ -51,21 +51,45 @@ describe("MeltemSystemHealthCard report-a-problem link and unit self-test", () =
       }),
     );
     await vi.waitFor(() => {
-      expect(query(soloCard, ".sh-report-issue-link")).not.toBeNull();
+      expect(query(soloCard, ".sh-report-issue-trigger")).not.toBeNull();
     });
-    const link = mustQuery<HTMLAnchorElement>(soloCard, ".sh-report-issue-link");
+    expect(query(soloCard, "#sh-issue-report-panel")).toBeNull();
+    expect(query(soloCard, ".sh-report-issue-link")).toBeNull();
+
+    const trigger = mustQuery<HTMLButtonElement>(soloCard, ".sh-report-issue-trigger");
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    expect(trigger.textContent?.trim()).toBe("Report a problem");
+    expect(mustQuery(trigger, 'ha-icon[icon="mdi:bug-outline"]').getAttribute("aria-hidden")).toBe(
+      "true",
+    );
+
+    // Clicking trigger opens on-demand preview, copy button, and external GitHub link.
+    trigger.click();
+    await soloCard.updateComplete;
+    expect(trigger.getAttribute("aria-expanded")).toBe("true");
+    expect(trigger.getAttribute("aria-controls")).toBe("sh-issue-report-panel");
+    const panel = mustQuery(soloCard, "#sh-issue-report-panel");
+    expect(mustQuery(panel, ".sh-issue-preview").textContent).toContain("environment: ha 2026.1");
+    expect(mustQuery(panel, ".sh-issue-preview").textContent).toContain("diagnostics: gateway ok");
+
+    const link = mustQuery<HTMLAnchorElement>(panel, ".sh-report-issue-link");
     expect(link.getAttribute("href")).toBe(validUrl);
     expect(link.getAttribute("target")).toBe("_blank");
     expect(link.getAttribute("rel")).toBe("noopener noreferrer");
-    expect(link.getAttribute("aria-label")).toBe("Report a problem (opens in a new tab)");
-    expect(link.textContent?.trim()).toBe("Report a problem");
+    expect(link.getAttribute("aria-label")).toBe("Open on GitHub (opens in a new tab)");
+    expect(link.textContent?.trim()).toBe("Open on GitHub");
     expect(mustQuery(link, 'ha-icon[icon="mdi:bug-outline"]').getAttribute("aria-hidden")).toBe(
       "true",
     );
     expect(mustQuery(link, "ha-icon.mv-ext-link-icon").getAttribute("aria-hidden")).toBe("true");
+
+    // Closing collapses the on-demand panel cleanly.
+    mustQuery<HTMLButtonElement>(panel, ".sh-report-issue-close").click();
+    await soloCard.updateComplete;
+    expect(query(soloCard, "#sh-issue-report-panel")).toBeNull();
     soloCard.remove();
 
-    // Unsafe URLs and null are omitted cleanly without rendering .sh-links-footer.
+    // Unsafe URLs and null are omitted cleanly without rendering trigger or .sh-links-footer.
     for (const badUrl of [
       null,
       "javascript:alert(1)",
@@ -88,6 +112,7 @@ describe("MeltemSystemHealthCard report-a-problem link and unit self-test", () =
       await vi.waitFor(() => {
         expect(query(card, ".sh-kpi-grid")).not.toBeNull();
       });
+      expect(query(card, ".sh-report-issue-trigger")).toBeNull();
       expect(query(card, ".sh-report-issue-link")).toBeNull();
       expect(query(card, ".sh-links-footer")).toBeNull();
       card.remove();
@@ -210,7 +235,7 @@ describe("MeltemSystemHealthCard report-a-problem link and unit self-test", () =
     mustQuery<HTMLButtonElement>(card, ".sh-selftest-toggle").click();
     await card.updateComplete;
 
-    // 1. Start for single unit with double-click guard + fallback refresh after resolve.
+    // 1. Start requires 2-step confirmation for single unit, with cancel + double-click guard + fallback refresh.
     const select = mustQuery<HTMLSelectElement>(card, "#sh-selftest-target");
     select.value = "slave_3";
     select.dispatchEvent(new Event("change"));
@@ -219,13 +244,30 @@ describe("MeltemSystemHealthCard report-a-problem link and unit self-test", () =
     const startBtn = mustQuery<HTMLButtonElement>(card, ".sh-selftest-start");
     startBtn.click();
     await card.updateComplete;
+    expect(callWS.mock.calls.filter(([m]) => m.type === WS_START_SELF_TEST)).toHaveLength(0);
+    const confirmBar = mustQuery(card, "#sh-selftest-confirm-bar");
+    expect(confirmBar.textContent).toContain("Bath");
+    expect(confirmBar.textContent).toContain("80 m³/h");
+
+    // Cancelling confirmation closes the bar without calling WS.
+    mustQuery<HTMLButtonElement>(confirmBar, ".sh-selftest-confirm-cancel").click();
+    await card.updateComplete;
+    expect(query(card, "#sh-selftest-confirm-bar")).toBeNull();
+    expect(callWS.mock.calls.filter(([m]) => m.type === WS_START_SELF_TEST)).toHaveLength(0);
+
+    // Reopen confirmation and confirm -> sends WS call and guards double-click.
+    startBtn.click();
+    await card.updateComplete;
+    const confirmSubmit = mustQuery<HTMLButtonElement>(card, ".sh-selftest-confirm-submit");
+    confirmSubmit.click();
+    await card.updateComplete;
     expect(startBtn.disabled).toBe(true);
     expect(startBtn.getAttribute("aria-busy")).toBe("true");
     expect(startBtn.textContent).toContain("Starting…");
     expect(select.disabled).toBe(true);
 
     // Double-click while in flight is ignored.
-    startBtn.click();
+    confirmSubmit.click();
     expect(callWS.mock.calls.filter(([m]) => m.type === WS_START_SELF_TEST)).toHaveLength(1);
     expect(callWS).toHaveBeenCalledWith({
       type: WS_START_SELF_TEST,
@@ -298,6 +340,8 @@ describe("MeltemSystemHealthCard report-a-problem link and unit self-test", () =
     selectAfter.dispatchEvent(new Event("change"));
     await card.updateComplete;
     mustQuery<HTMLButtonElement>(card, ".sh-selftest-start").click();
+    await card.updateComplete;
+    mustQuery<HTMLButtonElement>(card, ".sh-selftest-confirm-submit").click();
     await vi.waitFor(() => {
       expect(mustQuery(errorRegion, ".mv-error-box").textContent).toContain(
         "Self-test already active",
@@ -360,13 +404,28 @@ describe("MeltemSystemHealthCard report-a-problem link and unit self-test", () =
     expect(query(card, "#sh-selftest-panel")).not.toBeNull();
     const progressEl = mustQuery<HTMLProgressElement>(card, "progress.sh-selftest-progress");
     expect(progressEl.max).toBe(6);
-    expect(progressEl.value).toBe(1);
+    expect(progressEl.value).toBe(2);
     expect(mustQuery(card, ".sh-selftest-progress-text").textContent?.trim()).toBe(
       "Testing Living Room — Medium (50 m³/h), unit 1/2",
     );
     expect(mustQuery(card, ".sh-selftest-toggle .mv-chip.is-info").textContent?.trim()).toBe(
       "Running",
     );
+
+    // Restore transition clearing current_step before completed_units advances never drops progress backwards.
+    push({
+      ...basePayload,
+      self_test: makeSystemHealthSelfTest({
+        status: "running",
+        can_run: false,
+        current_room_key: "slave_2",
+        current_step: null,
+        completed_units: 0,
+        total_units: 2,
+      }),
+    });
+    await card.updateComplete;
+    expect(mustQuery<HTMLProgressElement>(card, "progress.sh-selftest-progress").value).toBe(2);
 
     // Preflight progress (current_step: null) uses selftest_progress_unit; missing room falls back to raw key / Running.
     push({
@@ -460,6 +519,8 @@ describe("MeltemSystemHealthCard report-a-problem link and unit self-test", () =
       await card.updateComplete;
     }
     mustQuery<HTMLButtonElement>(card, ".sh-selftest-start").click();
+    await card.updateComplete;
+    mustQuery<HTMLButtonElement>(card, ".sh-selftest-confirm-submit").click();
     await card.updateComplete;
     expect(callWS).toHaveBeenCalledWith({ type: WS_START_SELF_TEST, language: "en" });
     card.hass = null;
@@ -576,8 +637,12 @@ describe("MeltemSystemHealthCard report-a-problem link and unit self-test", () =
     const unitCards = queryAll(panel, '.sh-selftest-unit[role="listitem"]');
     expect(unitCards).toHaveLength(4);
 
-    // Living Room: semantic table with caption, <th scope="col">, signed deviations, and detail tooltips.
-    const livingTable = mustQuery(unitCards[0], "table.sh-selftest-table");
+    // Living Room: accessible scrollable table wrapper + semantic table with caption, <th scope="col">, signed deviations, and detail tooltips.
+    const tableWrap = mustQuery(unitCards[0], ".sh-selftest-table-wrap");
+    expect(tableWrap.getAttribute("role")).toBe("region");
+    expect(tableWrap.getAttribute("tabindex")).toBe("0");
+    expect(tableWrap.getAttribute("aria-label")).toBe("Self-test step results for Living Room");
+    const livingTable = mustQuery(tableWrap, "table.sh-selftest-table");
     expect(mustQuery(livingTable, "caption.mv-sr-only").textContent?.trim()).toBe(
       "Self-test step results for Living Room",
     );
@@ -723,5 +788,94 @@ describe("MeltemSystemHealthCard report-a-problem link and unit self-test", () =
     expect(mustQuery<HTMLButtonElement>(card, ".sh-selftest-start").disabled).toBe(false);
     card.remove();
     localStorage.clear();
+  });
+
+  it("handles already-finished cancel responses, closes self-test confirm on target change, and copies on-demand diagnostics", async () => {
+    const validUrl =
+      "https://github.com/manndreas/meltem-ha/issues/new?template=bug_report.yml&body=diag-text";
+    const callWS = mockCallWS(async (msg) => {
+      if (msg.type === WS_CANCEL_SELF_TEST) return { cancelled: false };
+      return makePayload({
+        language: "de",
+        issue_report_url: validUrl,
+        units: [
+          makeUnit({ key: "slave_2", name: "Wohnzimmer", slave: 2 }),
+          makeUnit({ key: "slave_3", name: "Bad", slave: 3 }),
+        ],
+        self_test: makeSystemHealthSelfTest({ status: "idle", can_run: true }),
+      });
+    });
+
+    const { hass, push } = makeSubHass(
+      makePayload({
+        language: "de",
+        issue_report_url: validUrl,
+        units: [
+          makeUnit({ key: "slave_2", name: "Wohnzimmer", slave: 2 }),
+          makeUnit({ key: "slave_3", name: "Bad", slave: 3 }),
+        ],
+        self_test: makeSystemHealthSelfTest({ status: "idle", can_run: true }),
+      }),
+      { callWS, language: "de" },
+    );
+    const toasts = captureEvents<{ message: string }>(window, "hass-notification");
+    const card = mountHealthCard({ show_header: true, language: "de" }, hass);
+    await vi.waitFor(() => {
+      expect(query(card, ".sh-selftest-toggle")).not.toBeNull();
+    });
+
+    // Open self-test confirm in German -> changing target closes confirm cleanly.
+    mustQuery<HTMLButtonElement>(card, ".sh-selftest-toggle").click();
+    await card.updateComplete;
+    mustQuery<HTMLButtonElement>(card, ".sh-selftest-start").click();
+    await card.updateComplete;
+    expect(mustQuery(card, "#sh-selftest-confirm-bar").textContent).toContain("alle 2 Geräte");
+    const select = mustQuery<HTMLSelectElement>(card, "#sh-selftest-target");
+    select.value = "slave_2";
+    select.dispatchEvent(new Event("change"));
+    await card.updateComplete;
+    expect(query(card, "#sh-selftest-confirm-bar")).toBeNull();
+
+    // Cancel when backend reports { cancelled: false } surfaces calm already-finished German toast.
+    push(
+      makePayload({
+        language: "de",
+        issue_report_url: validUrl,
+        units: [makeUnit({ key: "slave_2", name: "Wohnzimmer", slave: 2 })],
+        self_test: makeSystemHealthSelfTest({ status: "running", can_run: false }),
+      }),
+    );
+    await card.updateComplete;
+    mustQuery<HTMLButtonElement>(card, ".sh-selftest-cancel").click();
+    await vi.waitFor(() => {
+      expect(toasts.events.some((e) => e.message === "Selbsttest ist bereits beendet")).toBe(true);
+    });
+
+    // Copy diagnostics inside on-demand issue report panel.
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    const prevClipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText },
+    });
+    try {
+      mustQuery<HTMLButtonElement>(card, ".sh-report-issue-trigger").click();
+      await card.updateComplete;
+      mustQuery<HTMLButtonElement>(card, ".sh-report-issue-copy").click();
+      await vi.waitFor(() => {
+        expect(writeText).toHaveBeenCalledWith("diag-text");
+        expect(
+          toasts.events.some((e) => e.message === "Diagnosebericht in die Zwischenablage kopiert"),
+        ).toBe(true);
+      });
+    } finally {
+      if (prevClipboard) {
+        Object.defineProperty(navigator, "clipboard", prevClipboard);
+      } else {
+        Object.defineProperty(navigator, "clipboard", { configurable: true, value: undefined });
+      }
+      card.remove();
+      localStorage.clear();
+    }
   });
 });

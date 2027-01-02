@@ -28,7 +28,7 @@ describe("<meltem-room-card> tile layout & accessibility", () => {
         co2_extract_air: 840,
         supports_voc: true,
         voc_supply_air: 260,
-        days_until_filter_change: 20,
+        days_until_filter_change: 10,
         alerts: [
           makeAlertItem({
             code: "unit_frost",

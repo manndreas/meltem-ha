@@ -9,9 +9,37 @@
 import { css } from "lit";
 
 export const ROOM_CARD_STYLES = css`
+  :host {
+    height: 100%;
+    --mv-extract-color: #c2416b;
+    --mv-extract-accent: color-mix(
+      in oklab,
+      var(--mv-extract-color) 68%,
+      var(--primary-text-color, #212121)
+    );
+  }
+
   :host(:has(.mv-menu-panel)) {
     position: relative;
     z-index: 30;
+  }
+
+  .mv-room-card {
+    box-sizing: border-box;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .mv-room-card > .mv-stack {
+    flex: 1 1 auto;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .mv-room-card .mv-kpi-row,
+  .mv-room-card.is-tile .mv-tile-kpis {
+    margin-block-start: auto;
   }
 
   .mv-room-card > .mv-card-header {
@@ -523,6 +551,16 @@ export const ROOM_CARD_STYLES = css`
   .mv-split-slider {
     --mv-slider-height: 30px;
     --mv-track-radius: var(--mv-radius-s);
+    --mv-extract-color: #c2416b;
+    --mv-slider-fill-extract: color-mix(in oklab, #c2416b 88%, #ffd6e4);
+  }
+
+  @supports (color: oklab(from white l a b)) {
+    .mv-split-slider {
+      --mv-slider-fill-extract: oklab(
+        from #c2416b clamp(0.61, l, 0.63) calc(a * 0.9) calc(b * 0.9)
+      );
+    }
   }
 
   /* Keep hover feedback focused on the circular link node and bracket arms instead of a rectangular box. */
@@ -871,7 +909,8 @@ export const ROOM_CARD_STYLES = css`
     align-items: center;
     gap: 10px;
     min-width: 0;
-    flex: 1 1 auto;
+    flex: 1 1 0;
+    overflow: hidden;
   }
 
   .mv-tile-main-btn {
@@ -902,7 +941,8 @@ export const ROOM_CARD_STYLES = css`
     flex-direction: column;
     gap: 2px;
     min-width: 0;
-    flex: 1 1 auto;
+    flex: 1 1 0;
+    overflow: hidden;
   }
 
   .mv-tile-name {
@@ -920,8 +960,10 @@ export const ROOM_CARD_STYLES = css`
     align-items: center;
     gap: 6px;
     min-width: 0;
+    max-width: 100%;
     min-height: 22px;
     flex-wrap: nowrap;
+    overflow: hidden;
   }
 
   .mv-tile-flow {
@@ -1124,9 +1166,72 @@ export const ROOM_CARD_STYLES = css`
     }
   }
 
-  @container (max-width: 215px) {
+  @container (max-width: 220px) {
+    .mv-room-card.is-tile {
+      padding: 10px;
+      --mv-stack-gap: 6px;
+    }
+
+    .mv-room-card.is-tile .mv-tile-row {
+      align-items: flex-start;
+      gap: 6px;
+    }
+
+    .mv-room-card.is-tile .mv-tile-main {
+      gap: 6px;
+    }
+
+    .mv-room-card.is-tile .mv-tile-main-btn {
+      padding: 2px 4px;
+      margin: -2px -4px;
+    }
+
+    .mv-room-card.is-tile .mv-tile-icon {
+      width: 24px;
+      height: 24px;
+      --mdc-icon-size: 15px;
+      margin-top: 2px;
+    }
+
+    .mv-room-card.is-tile .mv-tile-name {
+      font-size: var(--mv-font-m);
+    }
+
+    .mv-room-card.is-tile .mv-tile-flow {
+      font-size: var(--mv-font-s);
+      gap: 2px;
+    }
+
+    .mv-room-card.is-tile .mv-split-nums {
+      gap: 2px;
+    }
+
     .mv-room-card.is-tile .mv-tile-mode-chip:not(.is-write) {
       display: none;
+    }
+
+    .mv-room-card.is-tile .mv-tile-actions {
+      flex-direction: column-reverse;
+      align-items: flex-end;
+      gap: 4px;
+    }
+
+    .mv-room-card.is-tile .mv-tile-power {
+      width: 30px;
+      height: 30px;
+      --mdc-icon-size: 16px;
+    }
+
+    .mv-room-card.is-tile .mv-tile-alert {
+      min-width: 24px;
+      height: 24px;
+      padding: 0 5px;
+      --mdc-icon-size: 13px;
+    }
+
+    .mv-room-card.is-tile .mv-tile-alert ha-icon {
+      width: 13px;
+      height: 13px;
     }
   }
 
@@ -1153,6 +1258,36 @@ export const ROOM_CARD_STYLES = css`
 
     .mv-intensive-btn {
       padding-inline: 11px;
+    }
+  }
+
+  @container (max-width: 340px) {
+    .mv-room-card:not(.is-tile) {
+      padding: 12px;
+    }
+
+    .mv-hero-row {
+      flex-wrap: wrap;
+      row-gap: 4px;
+    }
+
+    .mv-slider-group {
+      gap: 4px;
+    }
+
+    .mv-slider-rows {
+      gap: 6px 6px;
+    }
+
+    .mv-split-slider-label {
+      gap: 4px;
+      font-size: var(--mv-font-s);
+      --mdc-icon-size: 16px;
+    }
+
+    .mv-split-slider-label ha-icon {
+      width: 16px;
+      height: 16px;
     }
   }
 

@@ -35,6 +35,9 @@ _NON_FINITE_FALLBACK: Final = "—"
 # and never read at Python runtime (house_card & common_ui stay loaded for backend widgets).
 _JS_ONLY_CARD_SECTIONS: Final[frozenset[str]] = frozenset(
     {
+        "errors_ui",
+        "strategy_ui",
+        "card_meta",
         "room_card",
         "cross_vent_card",
         "hrv_card",
@@ -43,6 +46,7 @@ _JS_ONLY_CARD_SECTIONS: Final[frozenset[str]] = frozenset(
         "unit_settings_card",
         "schedule_card",
         "device_config_hub_card",
+        "integration_settings_card",
         "filter_maintenance_card",
         "system_health_card",
     }

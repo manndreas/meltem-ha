@@ -1852,4 +1852,136 @@ describe("MeltemFilterMaintenanceCard DOM & interactions", () => {
     card1.remove();
     expect(dialog1.open).toBe(false);
   });
+
+  it("supports bulk-acknowledging multiple check-recommended units with partial-failure recovery and displays 2× 200095 in the lazy guide", async () => {
+    const wsCalls: Array<Record<string, unknown>> = [];
+    let failUnitKey: string | null = null;
+
+    const { hass, push } = makeSubHass(
+      makePayload({
+        can_manage: true,
+        entry_id: "entry_bulk",
+        filters: [
+          makeFilter({
+            unit_key: "slave_2",
+            name: "Living Room",
+            days_until_filter_change: 150,
+            check_recommended: true,
+          }),
+          makeFilter({
+            unit_key: "slave_3",
+            name: "Bedroom",
+            days_until_filter_change: 145,
+            check_recommended: true,
+          }),
+          makeFilter({
+            unit_key: "slave_4",
+            name: "Bath",
+            filter_change_due: true,
+            days_until_filter_change: 0,
+            check_recommended: true,
+          }),
+        ],
+        reference_guides: [
+          makeGuide({
+            series: "m_wrg_s",
+            series_label: "M-WRG-S / -K",
+            recommended_kit_articles: "200095",
+            shop_url: "https://shop.meltem.com/m-wrg-ersatzfilter",
+          }),
+        ],
+      }),
+    );
+
+    const callWS = mockCallWS(async (msg) => {
+      wsCalls.push({ ...msg });
+      if (msg.type === WS_ACK_CHECK_TYPE && msg.unit === failUnitKey) {
+        throw new Error("Modbus busy");
+      }
+      return { acknowledged: true };
+    });
+
+    const card = mountCard<MeltemFilterMaintenanceCard>(CARD_TAG, { show_header: true });
+    const toasts = captureEvents<{ message: string }>(card, "hass-notification");
+    card.hass = { ...hass, callWS };
+
+    await vi.waitFor(() => {
+      expect(card.shadowRoot?.querySelector(".fm-ack-all-btn")).not.toBeNull();
+    });
+
+    // Lazy guide modal body is absent while closed; opening renders accurate 2× 200095 pair for M-WRG-S.
+    expect(card.shadowRoot?.querySelector(".fm-guide-body")).toBeNull();
+    card.shadowRoot!.querySelector<HTMLButtonElement>(".fm-guide-trigger")!.click();
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelector(".fm-guide-kit-text")?.textContent).toContain(
+      "Standard kit: 2× 200095",
+    );
+    card.shadowRoot!.querySelector<HTMLButtonElement>(".fm-guide-dialog-close")!.click();
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelector(".fm-guide-body")).toBeNull();
+
+    // Bulk button counts only non-due check-recommended units (2, excluding due Bath).
+    const bulkBtn = card.shadowRoot!.querySelector<HTMLButtonElement>(".fm-ack-all-btn")!;
+    expect(bulkBtn.textContent?.trim()).toBe("Mark all checked (2)");
+
+    // Partial failure: slave_2 fails, slave_3 still completes cleanly.
+    failUnitKey = "slave_2";
+    bulkBtn.click();
+    await vi.waitFor(() => {
+      expect(wsCalls.filter((m) => m.type === WS_ACK_CHECK_TYPE)).toHaveLength(2);
+    });
+    await vi.waitFor(() => {
+      expect(
+        toasts.events.some((e) => e.message === "Marked 1 of 2 filter checks (1 failed)"),
+      ).toBe(true);
+    });
+    // Only 1 remaining unacknowledged check unit -> bulk button hides cleanly.
+    expect(card.shadowRoot?.querySelector(".fm-ack-all-btn")).toBeNull();
+    expect(card.shadowRoot?.querySelectorAll(".fm-ack-btn")).toHaveLength(1);
+    expect(card.shadowRoot?.querySelectorAll(".fm-checked-pill")).toHaveLength(1);
+
+    // Non-admin never sees bulk-acknowledge button even with multiple check-recommended units.
+    push(
+      makePayload({
+        can_manage: false,
+        filters: [
+          makeFilter({ unit_key: "slave_2", check_recommended: true }),
+          makeFilter({ unit_key: "slave_3", check_recommended: true }),
+        ],
+      }),
+    );
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelector(".fm-ack-all-btn")).toBeNull();
+
+    // German bulk-acknowledge all-success path.
+    wsCalls.length = 0;
+    toasts.clear();
+    failUnitKey = null;
+    push(
+      makePayload({
+        language: "de",
+        can_manage: true,
+        entry_id: "entry_bulk",
+        filters: [
+          makeFilter({ unit_key: "slave_5", name: "Flur", check_recommended: true }),
+          makeFilter({ unit_key: "slave_6", name: "Büro", check_recommended: true }),
+        ],
+      }),
+    );
+    card.setConfig({ show_header: true, language: "de" });
+    await vi.waitFor(() => {
+      expect(card.shadowRoot?.querySelector(".fm-ack-all-btn")?.textContent?.trim()).toBe(
+        "Alle bestätigen (2)",
+      );
+    });
+    card.shadowRoot!.querySelector<HTMLButtonElement>(".fm-ack-all-btn")!.click();
+    await vi.waitFor(() => {
+      expect(card.shadowRoot?.querySelector(".fm-check-banner")).toBeNull();
+      expect(toasts.events.some((e) => e.message === "2 Filterprüfungen bestätigt")).toBe(true);
+    });
+    expect(wsCalls.filter((m) => m.type === WS_ACK_CHECK_TYPE).map((m) => m.unit)).toEqual([
+      "slave_5",
+      "slave_6",
+    ]);
+  });
 });

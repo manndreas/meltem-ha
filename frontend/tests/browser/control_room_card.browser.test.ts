@@ -424,10 +424,11 @@ describe("Meltem room control card in real Chromium", () => {
     );
     await cls.card.updateComplete;
     expect(cls.card.shadowRoot?.querySelector(".mv-slider-group.is-split")).toBeNull();
+    expect(cls.card.shadowRoot?.querySelector(".mv-measured-note")).toBeNull();
     expect(Math.abs(toolbarEl.getBoundingClientRect().top - baselineTop)).toBeLessThanOrEqual(1);
     cls.cleanup();
 
-    // Verify split hero alignment, removed per-slider value columns & redundant .mv-measured-note, and slider title/aria-valuetext + marker.
+    // Verify split hero alignment, visible measured divergence note on diverged airflow, and slider title/aria-valuetext + marker.
     const divergence = await mountCard<MeltemRoomCard>({
       tag: "mv-browser-room-card",
       width: 520,
@@ -458,7 +459,11 @@ describe("Meltem room control card in real Chromium", () => {
     expect(divergence.card.shadowRoot?.querySelector(".mv-hero-actual")).toBeNull();
     expect(divergence.card.shadowRoot?.querySelector(".mv-split-slider-val")).toBeNull();
     expect(divergence.card.shadowRoot?.querySelector(".mv-slider-measured-val")).toBeNull();
-    expect(divergence.card.shadowRoot?.querySelector(".mv-measured-note")).toBeNull();
+    const measuredNote = requireEl(divergence.card.shadowRoot, ".mv-measured-note");
+    expect(measuredNote.getBoundingClientRect().height).toBeGreaterThan(0);
+    expect(measuredNote.textContent).toContain("50/50");
+    expect(measuredNote.textContent).toContain("m³/h");
+    expect(measuredNote.querySelector("mv-tooltip")).not.toBeNull();
 
     const divSliders = Array.from(
       divergence.card.shadowRoot?.querySelectorAll<HTMLElement>(".mv-split-slider") ?? [],

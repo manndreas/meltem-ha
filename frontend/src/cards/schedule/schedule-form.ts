@@ -35,6 +35,7 @@ export interface ScheduleCopyPanelOptions {
   readonly copyOpen: boolean;
   readonly copyTargets: ReadonlySet<string>;
   readonly copyRunning: boolean;
+  readonly copyCancelling: boolean;
   readonly copyDone: number;
   readonly copyTotal: number;
   readonly effectiveAvailable: boolean;
@@ -73,6 +74,7 @@ export function renderScheduleCopyPanel(
     copyOpen,
     copyTargets,
     copyRunning,
+    copyCancelling,
     copyDone,
     copyTotal,
     effectiveAvailable,
@@ -151,16 +153,17 @@ export function renderScheduleCopyPanel(
               <div class="sc-copy-progress" role="status" aria-live="polite">
                 <span>
                   ${tCard(SCHEDULE_CARD_I18N, lang, "copy_progress", {
-                    done: Math.min(copyDone + 1, copyTotal),
+                    done: Math.max(1, copyDone),
                     total: copyTotal,
                   })}
                 </span>
                 <button
                   type="button"
                   class="mv-btn-secondary"
+                  ?disabled=${copyCancelling}
                   @click=${opts.onCancelCopy}
                 >
-                  <span>${common.cancel}</span>
+                  <span>${copyCancelling ? common.cancelling : common.cancel}</span>
                 </button>
               </div>
             `

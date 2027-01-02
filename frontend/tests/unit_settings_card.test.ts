@@ -1647,11 +1647,17 @@ describe("MeltemUnitSettingsCard rendering & flat hairline layout", () => {
       });
     });
 
-    // Entryless copy + disconnect mid-flight.
+    // Entryless copy blocks Apply while unsaved drafts exist, then runs cleanly after discard + disconnects mid-flight.
     requireEl<HTMLButtonElement>(el, '[data-action="copy"]').click();
     await el.updateComplete;
     requireEl<HTMLButtonElement>(el, '[data-copy-target="slave_3"]').click();
     await el.updateComplete;
+    expect(requireEl<HTMLButtonElement>(el, "[data-copy-apply]").disabled).toBe(true);
+
+    // Discard unsaved standby switch draft -> copy apply becomes enabled and executes cleanly.
+    el.discardUnsavedChanges();
+    await el.updateComplete;
+    expect(requireEl<HTMLButtonElement>(el, "[data-copy-apply]").disabled).toBe(false);
     requireEl<HTMLButtonElement>(el, "[data-copy-apply]").click();
     await el.updateComplete;
     el.remove();

@@ -251,9 +251,13 @@ describe("MeltemScheduleCard rendering, permissions & interactions", () => {
       minute: 15,
     });
 
-    // 3. Delete switchpoint -> sends slot + expected_day/hour/minute.
+    // 3. Delete switchpoint uses 2-step confirmation -> sends slot + expected_day/hour/minute.
     wsCalls.length = 0;
     el.shadowRoot?.querySelector<HTMLButtonElement>(".sc-point-del")?.click();
+    await el.updateComplete;
+    expect(el.shadowRoot?.querySelector(".sc-point-delete-confirm")).not.toBeNull();
+    expect(wsCalls.some((c) => c.type === WS_COMMANDS.deleteSchedulePoint)).toBe(false);
+    el.shadowRoot?.querySelector<HTMLButtonElement>("[data-delete-confirm]")?.click();
     await vi.waitFor(() => {
       expect(wsCalls.some((c) => c.type === WS_COMMANDS.deleteSchedulePoint)).toBe(true);
     });
@@ -753,6 +757,8 @@ describe("MeltemScheduleCard rendering, permissions & interactions", () => {
 
     failMode = "delete";
     el.shadowRoot?.querySelector<HTMLButtonElement>(".sc-point-del")?.click();
+    await el.updateComplete;
+    el.shadowRoot?.querySelector<HTMLButtonElement>("[data-delete-confirm]")?.click();
     await vi.waitFor(() => {
       expect(el.shadowRoot?.querySelector(".mv-error-box")?.textContent).toContain("Delete error");
     });
@@ -1507,5 +1513,92 @@ describe("MeltemScheduleCard rendering, permissions & interactions", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("surfaces manual-override notice, gateway clock warning, conflict recovery resync, weekday-grouped Show all, and DirtyGuard hooks", async () => {
+    const wsCalls: Record<string, unknown>[] = [];
+    let failSaveConflict = true;
+    const basePayload = makeUnitSchedulePayload({
+      time_program_active: true,
+      points: [
+        {
+          slot: 0,
+          day_of_week: 0,
+          hour: 7,
+          minute: 0,
+          supply_airflow: 40,
+          extract_airflow: 40,
+          mode: "manual",
+        },
+        {
+          slot: 1,
+          day_of_week: 2,
+          hour: 19,
+          minute: 30,
+          supply_airflow: 20,
+          extract_airflow: 20,
+          mode: "manual",
+        },
+      ],
+    });
+    const { hass } = makeSubHass(basePayload, {
+      states: {
+        "switch.living_time_program": {
+          state: "on",
+          attributes: { manual_override: true },
+        },
+      },
+      callWS: async (msg) => {
+        wsCalls.push(msg);
+        if (msg.type === WS_COMMANDS.saveSchedulePoint && failSaveConflict) {
+          throw { code: "conflict", message: "slot modified externally" };
+        }
+        return { ok: true };
+      },
+    });
+
+    const el = mountScheduleCard(
+      { unit: "slave_2", language: "en", gateway_clock_status: "no_ntp" },
+      hass,
+    );
+    await vi.waitFor(() => {
+      expect(el.shadowRoot?.querySelector(".sc-status-notices")).not.toBeNull();
+    });
+    const notices = el.shadowRoot!.querySelector(".sc-status-notices")!.textContent ?? "";
+    expect(notices).toContain("Manual override");
+    expect(notices).toContain("NTP");
+
+    // Show all groups switchpoints under weekday headers.
+    el.shadowRoot!.querySelector<HTMLButtonElement>("button.mv-chip[aria-pressed]")!.click();
+    await el.updateComplete;
+    const dayGroups = el.shadowRoot!.querySelectorAll(".sc-day-group");
+    expect(dayGroups.length).toBe(2);
+
+    // Opening form & modifying time marks schedule dirty for DirtyGuard; conflict surfaces resync bar.
+    expect(el.hasUnsavedChanges()).toBe(false);
+    el.shadowRoot!.querySelector<HTMLButtonElement>(".sc-point-edit")!.click();
+    await el.updateComplete;
+    const timeInp = el.shadowRoot!.querySelector<HTMLInputElement>(".sc-time-input")!;
+    timeInp.value = "08:15";
+    timeInp.dispatchEvent(new Event("input", { bubbles: true }));
+    await el.updateComplete;
+    expect(el.hasUnsavedChanges()).toBe(true);
+
+    el.shadowRoot!.querySelector("form.sc-form-panel")!.dispatchEvent(
+      new Event("submit", { cancelable: true, bubbles: true }),
+    );
+    await vi.waitFor(() => {
+      expect(el.shadowRoot?.querySelector(".sc-conflict-bar")).not.toBeNull();
+    });
+
+    failSaveConflict = false;
+    el.shadowRoot!.querySelector<HTMLButtonElement>('[data-action="resync"]')!.click();
+    await vi.waitFor(() => {
+      expect(wsCalls.some((c) => c.type === WS_COMMANDS.refreshSchedule)).toBe(true);
+    });
+    el.discardUnsavedChanges();
+    await vi.waitFor(() => {
+      expect(el.hasUnsavedChanges()).toBe(false);
+    });
   });
 });

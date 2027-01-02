@@ -6,6 +6,7 @@
  * `getGridOptions()`.
  */
 
+import { CARD_META_I18N, type CardMetaI18nKey } from "../generated/i18n/card_meta.ts";
 import { detectLang, isGermanLang } from "../shared/format.ts";
 import type { CustomCardRegistration } from "../types.ts";
 
@@ -239,10 +240,14 @@ function _makeComputeHelper(
   };
 }
 
+function _resolveMetaText(key: CardMetaI18nKey, de: boolean): string {
+  return CARD_META_I18N[de ? "de" : "en"][key];
+}
+
 interface CardMetaSpec<TTag extends string> {
   readonly tagName: TTag;
-  readonly name: BilingualText;
-  readonly description: BilingualText;
+  readonly nameKey: CardMetaI18nKey;
+  readonly descKey: CardMetaI18nKey;
   readonly stubDefaults: Readonly<Record<string, unknown>>;
   readonly schema: (de: boolean) => HaFormField[];
   readonly labels?: FieldTextMap;
@@ -256,7 +261,7 @@ interface CardMetaSpec<TTag extends string> {
 function _defineCardMeta<const TTag extends string>(
   spec: CardMetaSpec<TTag>,
 ): WidgetCardMeta<TTag> {
-  const { tagName, name, description, stubDefaults, schema, labels, helpers, cardSize } = spec;
+  const { tagName, nameKey, descKey, stubDefaults, schema, labels, helpers, cardSize } = spec;
   const gridOptions = spec.gridOptions ?? _DEFAULT_GRID_OPTIONS;
   const computeLabel = _makeComputeLabel(labels);
   const computeHelper = _makeComputeHelper(helpers);
@@ -266,17 +271,17 @@ function _defineCardMeta<const TTag extends string>(
     card: {
       type: tagName,
       get name(): string {
-        return _resolveBilingual(name, _isEditorGerman());
+        return _resolveMetaText(nameKey, _isEditorGerman());
       },
       get description(): string {
-        return _resolveBilingual(description, _isEditorGerman());
+        return _resolveMetaText(descKey, _isEditorGerman());
       },
       preview: true,
       documentationURL: _DOCS_URL,
     },
     cardName: (lang?: string): string => {
       const trimmed = lang?.trim();
-      return _resolveBilingual(name, trimmed ? isGermanLang(trimmed) : _isEditorGerman());
+      return _resolveMetaText(nameKey, trimmed ? isGermanLang(trimmed) : _isEditorGerman());
     },
     stubConfig: () => ({
       type: `custom:${tagName}`,
@@ -322,14 +327,8 @@ export function resolveGridOptions(
 export const CARD_METAS = Object.freeze([
   _defineCardMeta({
     tagName: "meltem-room-card",
-    name: {
-      en: "Meltem Room Ventilation",
-      de: "Meltem Raumlüftung",
-    },
-    description: {
-      en: "Native m³/h airflow control (coupled or split), quick modes, intensive override, sensor control, write-confirmation status, and air-quality metrics for one Meltem M-WRG unit.",
-      de: "Luftstromsteuerung in m³/h (gekoppelt oder getrennt), Schnellmodi, Intensivlüftung, Sensorregelung, Befehlsbestätigung und Luftqualitätswerte für ein Meltem-M-WRG-Gerät.",
-    },
+    nameKey: "name_room",
+    descKey: "desc_room",
     stubDefaults: {
       layout: "full",
       show_header: true,
@@ -401,14 +400,8 @@ export const CARD_METAS = Object.freeze([
   }),
   _defineCardMeta({
     tagName: "meltem-house-control-card",
-    name: {
-      en: "Meltem Whole-House Control",
-      de: "Meltem Gesamtlüftung",
-    },
-    description: {
-      en: "House-wide airflow balance gauge, total supply/extract flows, optional heat recovery summary, active cross-ventilation banner, house alerts, and all-unit quick modes.",
-      de: "Hausweite Luftstrombilanz, Gesamt-Zu- und Abluft, optionale Wärmerückgewinnung, aktives Querlüftungsbanner, Hinweise und Schnellsteuerung für alle Geräte.",
-    },
+    nameKey: "name_house",
+    descKey: "desc_house",
     stubDefaults: {
       show_header: true,
     },
@@ -446,14 +439,8 @@ export const CARD_METAS = Object.freeze([
   }),
   _defineCardMeta({
     tagName: "meltem-cross-ventilation-card",
-    name: {
-      en: "Meltem Cross-Ventilation Studio",
-      de: "Meltem Querlüftungs-Studio",
-    },
-    description: {
-      en: "Interactive supply/unchanged/extract room assignment with real-time frost-protection guards, live airflow distribution preview, direction swap, scene presets, and one-tap balanced return.",
-      de: "Interaktive Zuordnung von Zuluft, Unverändert und Abluft mit Frostschutzprüfung, Live-Verteilungsvorschau, Richtungsumkehr, Vorlagen und schneller Rückkehr zum ausgeglichenen Betrieb.",
-    },
+    nameKey: "name_cross_vent",
+    descKey: "desc_cross_vent",
     stubDefaults: {
       show_header: true,
       default_airflow: 30,
@@ -489,14 +476,8 @@ export const CARD_METAS = Object.freeze([
   }),
   _defineCardMeta({
     tagName: "meltem-heat-recovery-card",
-    name: {
-      en: "Meltem Heat Recovery Schematic",
-      de: "Meltem Wärmerückgewinnung",
-    },
-    description: {
-      en: "4-airstream heat exchanger diagram (outdoor, supply, extract, exhaust) with flow-proportional animation, sensible HRV efficiency tooltip, ΔT gain, dehumidification, and optional thermal metrics.",
-      de: "Wärmetauscher-Schema mit vier Luftströmen (Außenluft, Zuluft, Abluft, Fortluft), luftstromproportionaler Animation, WRG-Wirkungsgrad, Temperaturgewinn, Entfeuchtung und optionalen Wärmewerten.",
-    },
+    nameKey: "name_hrv",
+    descKey: "desc_hrv",
     stubDefaults: {
       show_header: true,
       show_unit_badge: true,
@@ -533,14 +514,8 @@ export const CARD_METAS = Object.freeze([
   }),
   _defineCardMeta({
     tagName: "meltem-climate-chart-card",
-    name: {
-      en: "Meltem Climate & Ventilation History",
-      de: "Meltem Lüftungs- & Klimaverlauf",
-    },
-    description: {
-      en: "Interactive 6h, 24h, 7d, and 30d Recorder trend charts for airflow, HRV temperatures, multi-room climate comparison, CO₂, VOC, humidity (% RH & g/m³), HRV efficiency, and optional thermal power.",
-      de: "Interaktive Recorder-Verlaufsdiagramme (6\u00a0Std., 24\u00a0Std., 7\u00a0Tage, 30\u00a0Tage) für Luftstrom, WRG-Temperaturen, Raumklima-Vergleich, CO₂, VOC, Feuchte (%\u00a0rF & g/m³), WRG-Wirkungsgrad und optionale Wärmeleistung.",
-    },
+    nameKey: "name_climate_chart",
+    descKey: "desc_climate_chart",
     stubDefaults: {
       scope: "room",
       default_metric: "airflow",
@@ -585,6 +560,7 @@ export const CARD_METAS = Object.freeze([
           ["24h", { en: "24 hours", de: "24\u00a0Stunden" }],
           ["7d", { en: "7 days", de: "7\u00a0Tage" }],
           ["30d", { en: "30 days", de: "30\u00a0Tage" }],
+          ["365d", { en: "1 year", de: "1\u00a0Jahr" }],
         ],
         de,
       ),
@@ -615,14 +591,8 @@ export const CARD_METAS = Object.freeze([
   }),
   _defineCardMeta({
     tagName: "meltem-climate-matrix-card",
-    name: {
-      en: "Meltem Room Climate Matrix",
-      de: "Meltem Raumklima-Übersicht",
-    },
-    description: {
-      en: "Compact live room-by-room comparison table showing airflow, temperature, relative humidity, CO₂/VOC, HRV efficiency, and dehumidification status across all configured Meltem M-WRG units.",
-      de: "Kompakte Vergleichstabelle aller eingerichteten Meltem-M-WRG-Geräte mit Luftstrom, Temperatur, relativer Feuchte, CO₂/VOC, WRG-Wirkungsgrad und Entfeuchtungsstatus.",
-    },
+    nameKey: "name_climate_matrix",
+    descKey: "desc_climate_matrix",
     stubDefaults: {
       show_header: true,
     },
@@ -631,14 +601,8 @@ export const CARD_METAS = Object.freeze([
   }),
   _defineCardMeta({
     tagName: "meltem-unit-settings-card",
-    name: {
-      en: "Meltem Unit Settings",
-      de: "Meltem Geräteeinstellungen",
-    },
-    description: {
-      en: "Full local device settings for one Meltem M-WRG unit: keypad presets, intensive boost, app programs, cross-ventilation defaults, standby, humidity/CO₂/VOC curves, external 230 V input, and room-to-room copy.",
-      de: "Vollständige lokale Geräteeinstellungen für ein Meltem-M-WRG-Gerät: Tastenfeld-Stufen, Intensivlüftung, App-Programme, Querlüftung-Vorgaben, Standby, Feuchte-/CO₂-/VOC-Kurven, externer 230-V-Eingang und Raum-Kopie.",
-    },
+    nameKey: "name_unit_settings",
+    descKey: "desc_unit_settings",
     stubDefaults: {
       show_header: true,
       show_unit_badge: true,
@@ -669,14 +633,8 @@ export const CARD_METAS = Object.freeze([
   }),
   _defineCardMeta({
     tagName: "meltem-schedule-card",
-    name: {
-      en: "Meltem Weekly Schedule",
-      de: "Meltem Wochenzeitprogramm",
-    },
-    description: {
-      en: "Unified 24-hour weekly timeline to view, add, edit, delete, and copy on-device ventilation switchpoints.",
-      de: "Einheitliche 24-Stunden-Wochenzeitleiste zum Anzeigen, Bearbeiten, Löschen und Kopieren geräteinterner Schaltpunkte.",
-    },
+    nameKey: "name_schedule",
+    descKey: "desc_schedule",
     stubDefaults: {
       show_header: true,
       show_unit_badge: true,
@@ -693,14 +651,8 @@ export const CARD_METAS = Object.freeze([
   }),
   _defineCardMeta({
     tagName: "meltem-device-config-hub-card",
-    name: {
-      en: "Meltem Device Config Hub",
-      de: "Meltem Geräte-Konfigurationsübersicht",
-    },
-    description: {
-      en: "Whole-house comparison matrix for persistent device settings and weekly schedules with cross-room difference highlighting, sync-all, and reference-unit alignment.",
-      de: "Hausweite Vergleichstabelle für Geräteeinstellungen und Wochenzeitprogramme mit Abweichungsmarkierung, Komplett-Synchronisierung und Referenz-Angleichung.",
-    },
+    nameKey: "name_device_config_hub",
+    descKey: "desc_device_config_hub",
     stubDefaults: {
       show_header: true,
     },
@@ -709,14 +661,8 @@ export const CARD_METAS = Object.freeze([
   }),
   _defineCardMeta({
     tagName: "meltem-integration-settings-card",
-    name: {
-      en: "Meltem Integration & Dashboard Settings",
-      de: "Meltem Integrations- & Dashboard-Einstellungen",
-    },
-    description: {
-      en: "Centralized settings for room ordering, sidebar dashboard, DIN 1946-6 ventilation concept, room volumes, external temperature sensors, filter reminders, gateway management & unit pairing, and Modbus request rate.",
-      de: "Zentrale Einstellungen für Raumreihenfolge, Seitenleisten-Dashboard, DIN-1946-6-Lüftungskonzept, Raumvolumina, externe Temperatursensoren, Filtererinnerungen, Gateway-Verwaltung & Gerätekopplung sowie Modbus-Abfragerate.",
-    },
+    nameKey: "name_integration_settings",
+    descKey: "desc_integration_settings",
     stubDefaults: {
       show_header: true,
       show_support_links: true,
@@ -746,14 +692,8 @@ export const CARD_METAS = Object.freeze([
   }),
   _defineCardMeta({
     tagName: "meltem-filter-maintenance-card",
-    name: {
-      en: "Meltem Filter Maintenance",
-      de: "Meltem Filterwartung",
-    },
-    description: {
-      en: "Urgency-sorted filter replacement countdown with estimated due dates, usage progress bars, and optional operating and fan motor hours across all Meltem M-WRG units.",
-      de: "Nach Dringlichkeit sortierter Filterwechsel-Countdown mit geschätztem Fälligkeitsdatum, Fortschrittsbalken und optionalen Betriebs- und Lüfterstunden aller Meltem-M-WRG-Geräte.",
-    },
+    nameKey: "name_filter_maintenance",
+    descKey: "desc_filter_maintenance",
     stubDefaults: {
       show_header: true,
     },
@@ -762,14 +702,8 @@ export const CARD_METAS = Object.freeze([
   }),
   _defineCardMeta({
     tagName: "meltem-system-health-card",
-    name: {
-      en: "Meltem System & Modbus Health",
-      de: "Meltem System- & Modbus-Status",
-    },
-    description: {
-      en: "Gateway Modbus link telemetry, expandable per-unit read-group and command health, unit self-test, optional cumulative diagnostics with confirmation before reset, and diagnostic quick links.",
-      de: "Gateway-Verbindungsstatus, aufklappbare Lesegruppen und Befehlsrückmeldungen je Gerät, Geräte-Selbsttest, optionale kumulative Diagnosezähler mit Rücksetzbestätigung sowie Diagnose-Schnelllinks.",
-    },
+    nameKey: "name_system_health",
+    descKey: "desc_system_health",
     stubDefaults: {
       show_header: true,
     },

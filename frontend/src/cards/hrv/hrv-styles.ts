@@ -11,63 +11,109 @@ import { css } from "lit";
 
 export const HRV_CARD_STYLES = css`
   :host {
-    /* Light theme 2.5D Iso Glass-Slate Core palette matching the house stage */
-    --mv-hrv-outdoor: #0d9488;
-    --mv-hrv-exhaust: #64748b;
-    --mv-hrv-extract: #d9480f;
-    --mv-hrv-supply: #0284c7;
+    /* Theme-adaptive 2.5D Iso Glass Core palette grounded in MV_TOKENS */
+    --mv-extract-color: #c2416b;
+    --mv-extract-accent: color-mix(
+      in oklab,
+      var(--mv-extract-color) 68%,
+      var(--primary-text-color, #212121)
+    );
+    --mv-hrv-outdoor: color-mix(
+      in oklab,
+      var(--mv-outdoor-color, #26a69a) 82%,
+      var(--primary-text-color, #212121)
+    );
+    --mv-hrv-exhaust: var(--mv-exhaust-color, #78909c);
+    --mv-hrv-extract: var(--mv-extract-color);
+    --mv-hrv-supply: var(--mv-supply-color, #0288d1);
 
-    --mv-hex-roof-a: #e7edf5;
-    --mv-hex-roof-b: #d5dfe9;
-    --mv-hex-wl-a: #dce4ee;
-    --mv-hex-wl-b: #cbd5e1;
-    --mv-hex-wf-a: #cbd5e1;
-    --mv-hex-wf-b: #b8c5d6;
-    --mv-hex-wr-a: #c3cfe0;
-    --mv-hex-wr-b: #aebdcc;
-    --mv-hex-edge: rgba(15, 23, 42, 0.24);
-    --mv-hex-highlight: rgba(15, 23, 42, 0.56);
-    --mv-hex-shadow: rgba(15, 23, 42, 0.16);
+    --mv-hex-roof-a: color-mix(
+      in oklab,
+      var(--primary-text-color, #212121) 10%,
+      var(--mv-surface-card)
+    );
+    --mv-hex-roof-b: color-mix(
+      in oklab,
+      var(--primary-text-color, #212121) 16%,
+      var(--mv-surface-card)
+    );
+    --mv-hex-wl-a: color-mix(
+      in oklab,
+      var(--primary-text-color, #212121) 14%,
+      var(--mv-surface-card)
+    );
+    --mv-hex-wl-b: color-mix(
+      in oklab,
+      var(--primary-text-color, #212121) 20%,
+      var(--mv-surface-card)
+    );
+    --mv-hex-wf-a: color-mix(
+      in oklab,
+      var(--primary-text-color, #212121) 18%,
+      var(--mv-surface-card)
+    );
+    --mv-hex-wf-b: color-mix(
+      in oklab,
+      var(--primary-text-color, #212121) 25%,
+      var(--mv-surface-card)
+    );
+    --mv-hex-wr-a: color-mix(
+      in oklab,
+      var(--primary-text-color, #212121) 21%,
+      var(--mv-surface-card)
+    );
+    --mv-hex-wr-b: color-mix(
+      in oklab,
+      var(--primary-text-color, #212121) 28%,
+      var(--mv-surface-card)
+    );
+    --mv-hex-edge: color-mix(in oklab, var(--primary-text-color, #212121) 26%, transparent);
+    --mv-hex-highlight: color-mix(in oklab, var(--primary-text-color, #212121) 54%, transparent);
+    --mv-hex-shadow: color-mix(in oklab, var(--primary-text-color, #212121) 16%, transparent);
     --mv-hrv-vent-recess: var(--mv-surface-card);
 
     --mv-hrv-pill-bg: var(--mv-surface-card);
-    --mv-hrv-pill-tint: color-mix(in srgb, var(--mv-recovery-color) 5%, transparent);
-    --mv-hrv-ring-track: rgba(15, 23, 42, 0.14);
-    --mv-hrv-ring-good: #16a34a;
-    --mv-hrv-ring-good-glow: rgba(22, 163, 74, 0.28);
-    --mv-hrv-ring-low: #d9480f;
-    --mv-hrv-ring-low-glow: rgba(217, 72, 15, 0.28);
-    --mv-hrv-pill-shadow: 0 3px 12px rgba(15, 23, 42, 0.12);
+    --mv-hrv-pill-tint: color-mix(in oklab, var(--mv-recovery-color) 6%, transparent);
+    --mv-hrv-ring-track: color-mix(in oklab, var(--primary-text-color, #212121) 14%, transparent);
+    --mv-hrv-ring-good: var(--mv-recovery-accent);
+    --mv-hrv-ring-good-glow: color-mix(in oklab, var(--mv-recovery-color) 32%, transparent);
+    --mv-hrv-ring-low: var(--mv-extract-accent);
+    --mv-hrv-ring-low-glow: color-mix(in oklab, var(--mv-extract-color) 32%, transparent);
+    --mv-hrv-pill-shadow: 0 3px 12px color-mix(in oklab, var(--primary-text-color, #212121) 14%, transparent);
     --mv-hrv-svg-scale: 1;
   }
 
   ha-card.is-dark {
-    --mv-hrv-outdoor: #2dd4bf;
-    --mv-hrv-exhaust: #94a3b8;
-    --mv-hrv-extract: #fb923c;
-    --mv-hrv-supply: #38bdf8;
+    --mv-hrv-outdoor: color-mix(in oklab, var(--mv-outdoor-color) 76%, var(--primary-text-color));
+    --mv-hrv-exhaust: color-mix(in oklab, var(--mv-exhaust-color) 72%, var(--primary-text-color));
+    --mv-hrv-extract: color-mix(in oklab, var(--mv-extract-color) 74%, var(--primary-text-color));
+    --mv-hrv-supply: color-mix(in oklab, var(--mv-supply-color) 76%, var(--primary-text-color));
 
-    --mv-hex-roof-a: #363e4a;
-    --mv-hex-roof-b: #242a33;
-    --mv-hex-wl-a: #2a313c;
-    --mv-hex-wl-b: #1e232b;
-    --mv-hex-wf-a: #222831;
-    --mv-hex-wf-b: #171b22;
-    --mv-hex-wr-a: #1d222a;
-    --mv-hex-wr-b: #14181e;
-    --mv-hex-edge: rgba(255, 255, 255, 0.25);
-    --mv-hex-highlight: rgba(255, 255, 255, 0.62);
-    --mv-hex-shadow: rgba(0, 0, 0, 0.56);
-    --mv-hrv-vent-recess: #111418;
+    --mv-hex-roof-a: color-mix(in oklab, var(--primary-text-color) 18%, var(--mv-surface-card));
+    --mv-hex-roof-b: color-mix(in oklab, var(--primary-text-color) 11%, var(--mv-surface-card));
+    --mv-hex-wl-a: color-mix(in oklab, var(--primary-text-color) 14%, var(--mv-surface-card));
+    --mv-hex-wl-b: color-mix(in oklab, var(--primary-text-color) 8%, var(--mv-surface-card));
+    --mv-hex-wf-a: color-mix(in oklab, var(--primary-text-color) 10%, var(--mv-surface-card));
+    --mv-hex-wf-b: color-mix(in oklab, var(--primary-text-color) 5%, var(--mv-surface-card));
+    --mv-hex-wr-a: color-mix(in oklab, var(--primary-text-color) 8%, var(--mv-surface-card));
+    --mv-hex-wr-b: color-mix(in oklab, var(--primary-text-color) 4%, var(--mv-surface-card));
+    --mv-hex-edge: color-mix(in oklab, var(--primary-text-color) 28%, transparent);
+    --mv-hex-highlight: color-mix(in oklab, var(--primary-text-color) 62%, transparent);
+    --mv-hex-shadow: color-mix(
+      in oklab,
+      var(--primary-background-color, var(--mv-surface-card)) 72%,
+      transparent
+    );
+    --mv-hrv-vent-recess: var(--mv-surface-recessed);
 
-    --mv-hrv-pill-bg: #161b1e;
-    --mv-hrv-pill-tint: rgba(74, 222, 128, 0.05);
-    --mv-hrv-ring-track: rgba(255, 255, 255, 0.14);
-    --mv-hrv-ring-good: #4ade80;
-    --mv-hrv-ring-good-glow: rgba(74, 222, 128, 0.42);
-    --mv-hrv-ring-low: #fb923c;
-    --mv-hrv-ring-low-glow: rgba(251, 146, 60, 0.42);
-    --mv-hrv-pill-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
+    --mv-hrv-pill-bg: var(--mv-surface-card);
+    --mv-hrv-pill-tint: color-mix(in oklab, var(--mv-recovery-color) 8%, transparent);
+    --mv-hrv-ring-track: color-mix(in oklab, var(--primary-text-color) 16%, transparent);
+    --mv-hrv-ring-good: var(--mv-recovery-accent);
+    --mv-hrv-ring-good-glow: color-mix(in oklab, var(--mv-recovery-color) 42%, transparent);
+    --mv-hrv-ring-low: var(--mv-hrv-extract);
+    --mv-hrv-ring-low-glow: color-mix(in oklab, var(--mv-extract-color) 42%, transparent);
+    --mv-hrv-pill-shadow: 0 4px 16px color-mix(in oklab, var(--primary-background-color, var(--mv-surface-card)) 68%, transparent);
   }
 
   /* Keep HRV card headers strictly single-line so multi-column Climate rows stay aligned. */
@@ -207,7 +253,7 @@ export const HRV_CARD_STYLES = css`
 
   .mv-hrv-stage {
     position: relative;
-    height: 156px;
+    min-height: max(156px, 9.75rem);
     width: 100%;
     min-width: 0;
   }
@@ -391,20 +437,21 @@ export const HRV_CARD_STYLES = css`
       stroke-width 0.7s var(--mv-ease-standard);
   }
 
-  /* Center HRV Dial: circular Apple-Fitness-style efficiency ring centered on top hexagon face (130, 71) */
+  /* Center HRV Dial: rem-scaled circular efficiency ring so 200% text zoom never bursts the ring */
   .mv-hrv-core-badge {
     box-sizing: border-box;
     position: absolute;
     left: 50%;
-    top: 71px;
+    top: max(71px, 4.45rem);
     transform: translate(-50%, -50%);
     pointer-events: auto;
     z-index: 6;
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 66px;
-    height: 66px;
+    width: clamp(66px, 4.65rem, 136px);
+    height: clamp(66px, 4.65rem, 136px);
+    padding: 5px;
     border-radius: 50%;
     background: linear-gradient(180deg, var(--mv-hrv-pill-tint), transparent), var(--mv-hrv-pill-bg);
     box-shadow: var(--mv-hrv-pill-shadow);
@@ -488,7 +535,7 @@ export const HRV_CARD_STYLES = css`
   }
 
   .mv-hrv-core-label {
-    font-size: var(--mv-font-s);
+    font-size: clamp(11px, 0.72rem, 1.05rem);
     font-weight: 600;
     letter-spacing: 0.04em;
     text-transform: uppercase;
@@ -497,10 +544,10 @@ export const HRV_CARD_STYLES = css`
   }
 
   .mv-hrv-core-val {
-    font-size: 1rem;
+    font-size: clamp(15px, 0.98rem, 1.45rem);
     font-weight: 700;
     color: var(--primary-text-color, #212121);
-    line-height: 1.1;
+    line-height: 1.05;
   }
 
   .mv-hrv-core-sub {
@@ -663,9 +710,7 @@ export const HRV_CARD_STYLES = css`
 
   .mv-hrv-kpi-head-main > span {
     min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    overflow-wrap: anywhere;
   }
 
   .mv-hrv-kpi-head-main ha-icon {
@@ -788,12 +833,12 @@ export const HRV_CARD_STYLES = css`
     }
 
     .mv-hrv-core-badge {
-      width: 58px;
-      height: 58px;
+      width: clamp(58px, 4.1rem, 118px);
+      height: clamp(58px, 4.1rem, 118px);
     }
 
     .mv-hrv-core-val {
-      font-size: 0.9375rem;
+      font-size: clamp(14px, 0.9rem, 1.3rem);
     }
   }
 
@@ -803,10 +848,63 @@ export const HRV_CARD_STYLES = css`
     }
   }
 
-  @container (min-width: 820px) {
+  /* Reflow schematic into non-overlapping rows under 200% text zoom or ultra-narrow rem containers */
+  @container mv-hrv-schematic (max-width: 17.5rem) {
+    .mv-hrv-stage {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      align-items: center;
+      gap: 8px 10px;
+      min-height: 0;
+      padding-block: 4px;
+    }
+
+    .mv-hrv-core {
+      display: none;
+    }
+
+    .mv-hrv-core-badge {
+      position: static;
+      grid-column: 1 / -1;
+      grid-row: 1;
+      justify-self: center;
+      transform: none;
+    }
+
+    .mv-hrv-node {
+      position: static;
+      transform: none;
+      margin: 0;
+      max-width: 100%;
+    }
+
+    .mv-hrv-node-outdoor {
+      grid-column: 1;
+      grid-row: 2;
+    }
+
+    .mv-hrv-node-extract {
+      grid-column: 2;
+      grid-row: 2;
+      justify-content: flex-end;
+    }
+
+    .mv-hrv-node-exhaust {
+      grid-column: 1;
+      grid-row: 3;
+    }
+
+    .mv-hrv-node-supply {
+      grid-column: 2;
+      grid-row: 3;
+      justify-content: flex-end;
+    }
+  }
+
+  @container (min-width: 51.25rem) {
     .mv-hrv-body {
       display: grid;
-      grid-template-columns: minmax(0, 1.85fr) minmax(240px, 1fr);
+      grid-template-columns: minmax(0, 1.85fr) minmax(15rem, 1fr);
       gap: 20px;
       align-items: center;
     }
@@ -823,15 +921,26 @@ export const HRV_CARD_STYLES = css`
     }
   }
 
-  @container (min-width: 1280px) {
+  @container (min-width: 80rem) {
     .mv-hrv-kpis:has(> :nth-child(3)) {
       --mv-kpi-cols: 2;
     }
   }
 
-  @container (max-width: 360px) {
+  @container (max-width: 28rem) {
     .mv-hrv-kpis {
       --mv-kpi-cols: 1;
+    }
+  }
+
+  @container (max-width: 23.75rem) {
+    .mv-card-header {
+      flex-wrap: wrap;
+      row-gap: 6px;
+    }
+
+    .mv-hrv-header-actions {
+      margin-inline-start: auto;
     }
   }
 

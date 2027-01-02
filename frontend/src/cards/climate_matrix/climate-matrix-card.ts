@@ -19,13 +19,18 @@ import {
   formatDashSep,
   formatInteger,
   formatPercent,
+  formatPower,
   formatTemperature,
+  isGermanLang,
   ownGet,
+  resolveAirflowUnit,
+  resolvePowerUnit,
   resolveTemperatureUnit,
 } from "../../shared/format.ts";
 import { WS_COMMANDS } from "../../shared/ws_commands.ts";
 import {
   MV_ALERT_STYLES,
+  MV_BUTTON_STYLES,
   MV_CARD_CHROME_STYLES,
   MV_CHIP_STYLES,
   MV_TOKENS,
@@ -68,10 +73,13 @@ import {
   matrixHumidityTone,
   matrixModeBadge,
   matrixVocTone,
+  prioritizeMatrixUnits,
   selectMatrixUnits,
   summarizeMatrix,
 } from "./climate-matrix-logic.ts";
 import { CLIMATE_MATRIX_CARD_STYLES } from "./climate-matrix-styles.ts";
+
+const _MANY_ROOMS_COLLAPSE_LIMIT = 6;
 
 const _ONLINE_FALLBACK_ENTITY_KEYS = [
   "extract_air_temperature",
@@ -115,9 +123,16 @@ export class MeltemClimateMatrixCard extends MeltemWidgetCard<
     MV_TOKENS,
     MV_CARD_CHROME_STYLES,
     MV_ALERT_STYLES,
+    MV_BUTTON_STYLES,
     MV_CHIP_STYLES,
     CLIMATE_MATRIX_CARD_STYLES,
   ];
+
+  static override properties = {
+    _showAllRooms: { state: true },
+  };
+
+  declare private _showAllRooms: boolean;
 
   constructor() {
     super({
@@ -125,6 +140,7 @@ export class MeltemClimateMatrixCard extends MeltemWidgetCard<
       fallbackType: WS_COMMANDS.climateMatrix,
       initialConfig: {},
     });
+    this._showAllRooms = false;
   }
 
   protected override _normalizeConfig(raw: Record<string, unknown>): ClimateMatrixCardConfig {
@@ -155,6 +171,8 @@ export class MeltemClimateMatrixCard extends MeltemWidgetCard<
       parts.push(
         resolveTemperatureUnit(hass, cleanEntityId(unit.entities?.extract_air_temperature)),
         resolveTemperatureUnit(hass, cleanEntityId(unit.entities?.dew_point_extract_air)),
+        resolveAirflowUnit(hass, cleanEntityId(unit.entities?.supply_air_flow)),
+        resolvePowerUnit(hass, cleanEntityId(unit.entities?.heat_recovery_power)),
       );
     }
     return parts.join("|");
@@ -446,22 +464,29 @@ export class MeltemClimateMatrixCard extends MeltemWidgetCard<
     common: CommonLabels,
     gatewayOffline: boolean,
   ): TemplateResult {
-    const isOnline = unit.available === true;
+    const isOnline = unit.available === true && !gatewayOffline;
     const entities = unit.entities ?? {};
     const unitName = unit.name.trim() || unit.key;
     const mode = matrixModeBadge(unit, labels, common, gatewayOffline);
 
     const supplyFlow = isOnline ? finiteNumber(unit.supply_air_flow) : null;
     const extractFlow = isOnline ? finiteNumber(unit.extract_air_flow) : null;
-    const airflow = formatMatrixAirflow(supplyFlow, extractFlow);
     const airflowEntity =
       supplyFlow === null && extractFlow !== null
         ? (cleanEntityId(entities.extract_air_flow) ?? cleanEntityId(entities.supply_air_flow))
         : (cleanEntityId(entities.supply_air_flow) ?? cleanEntityId(entities.extract_air_flow));
+    const airflowUnit = resolveAirflowUnit(this._widget.hass, airflowEntity);
+    const airflow = formatMatrixAirflow(supplyFlow, extractFlow, lang, airflowUnit);
     const airflowSr = airflow.split
       ? this._t("airflow_aria", {
-          supply: supplyFlow !== null ? formatAirflow(supplyFlow) : common.unknown,
-          extract: extractFlow !== null ? formatAirflow(extractFlow) : common.unknown,
+          supply:
+            supplyFlow !== null
+              ? formatAirflow(supplyFlow, false, lang, airflowUnit)
+              : common.unknown,
+          extract:
+            extractFlow !== null
+              ? formatAirflow(extractFlow, false, lang, airflowUnit)
+              : common.unknown,
         })
       : undefined;
 
@@ -536,10 +561,16 @@ export class MeltemClimateMatrixCard extends MeltemWidgetCard<
         : hrvPower !== null
           ? cleanEntityId(entities.heat_recovery_power)
           : undefined;
+    const hrvPowerUnit = resolvePowerUnit(
+      this._widget.hass,
+      cleanEntityId(entities.heat_recovery_power),
+    );
     const hrvText = hrvEff !== null ? formatPercent(hrvEff, 0, lang) : "—";
     const hrvPowerSub =
       hrvPower !== null
-        ? this._t("hrv_power_hint", { power: formatInteger(hrvPower, lang) })
+        ? hrvPowerUnit !== "W"
+          ? formatPower(hrvPower, 1, lang, hrvPowerUnit)
+          : this._t("hrv_power_hint", { power: formatInteger(hrvPower, lang) })
         : null;
 
     const dehumPossible =
@@ -555,7 +586,7 @@ export class MeltemClimateMatrixCard extends MeltemWidgetCard<
         ${this._renderRoomCell(unit, unitName, mode, canNav, fallbackEntity, common)}
 
         ${this._renderMetricCell(unitName, common.airflow, airflow.text, airflowEntity, lang, {
-          subText: airflow.split ? common.m3h_unit : null,
+          subText: airflow.split ? airflowUnit : null,
           subAriaHidden: airflow.split,
           srValueText: airflowSr,
           extraCls: "cm-cell-airflow",
@@ -659,6 +690,16 @@ export class MeltemClimateMatrixCard extends MeltemWidgetCard<
     const colCount = countMatrixColumns(cols);
     const summary = summarizeMatrix(visibleUnits);
     const gatewayOffline = resolvedData.gateway_connected === false;
+    const isManyRooms = visibleUnits.length > _MANY_ROOMS_COLLAPSE_LIMIT;
+    const orderedUnits = isManyRooms
+      ? prioritizeMatrixUnits(visibleUnits, gatewayOffline)
+      : visibleUnits;
+    const renderedUnits =
+      isManyRooms && !this._showAllRooms
+        ? orderedUnits.slice(0, _MANY_ROOMS_COLLAPSE_LIMIT)
+        : orderedUnits;
+    const hiddenRoomCount = orderedUnits.length - renderedUnits.length;
+    const de = isGermanLang(lang);
     const allInitializing =
       !gatewayOffline && summary.total > 0 && summary.initializing === summary.total;
     const badgeTone: IconBadgeTone =
@@ -693,7 +734,7 @@ export class MeltemClimateMatrixCard extends MeltemWidgetCard<
           }
         </div>
         <div
-          class="cm-table"
+          class="cm-table${isManyRooms ? " is-many-rooms" : ""}"
           role="table"
           data-cols=${colCount}
           aria-label=${labels.title}
@@ -736,11 +777,43 @@ export class MeltemClimateMatrixCard extends MeltemWidgetCard<
             </div>
           </div>
           <div class="cm-body" role="rowgroup">
-            ${visibleUnits.map((unit) =>
+            ${renderedUnits.map((unit) =>
               this._renderRow(unit, cols, lang, labels, common, gatewayOffline),
             )}
           </div>
         </div>
+        ${
+          isManyRooms
+            ? html`
+                <div class="cm-overflow-row">
+                  <button
+                    type="button"
+                    class="mv-btn-secondary cm-overflow-toggle"
+                    aria-expanded=${this._showAllRooms ? "true" : "false"}
+                    @click=${() => {
+                      this._showAllRooms = !this._showAllRooms;
+                    }}
+                  >
+                    <ha-icon
+                      icon=${this._showAllRooms ? "mdi:chevron-up" : "mdi:chevron-down"}
+                      aria-hidden="true"
+                    ></ha-icon>
+                    <span>
+                      ${
+                        this._showAllRooms
+                          ? de
+                            ? "Weniger anzeigen"
+                            : "Show fewer rooms"
+                          : de
+                            ? `Alle ${formatInteger(orderedUnits.length, lang)} Räume anzeigen (+${formatInteger(hiddenRoomCount, lang)})`
+                            : `Show all ${formatInteger(orderedUnits.length, lang)} rooms (+${formatInteger(hiddenRoomCount, lang)})`
+                      }
+                    </span>
+                  </button>
+                </div>
+              `
+            : nothing
+        }
       </ha-card>
     `;
   }

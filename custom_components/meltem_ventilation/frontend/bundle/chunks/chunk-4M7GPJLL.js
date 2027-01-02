@@ -1,87 +1,166 @@
 // Meltem Modbus Frontend Bundle (TypeScript + Lit + esbuild). Edit frontend/src/ and run `npm run build`.
-import{b as g,c as h}from"./chunk-JPR4MEZX.js";import{b as I,c as A,d,f as x}from"./chunk-EXCYIKYG.js";import{a as v,i as C}from"./chunk-ESRFGHRV.js";var ee=I`
+import{b as w,c as u}from"./chunk-JPR4MEZX.js";import{b as M,c as C,d,f as k}from"./chunk-W6QFGIZO.js";import{a as v,i as O}from"./chunk-25MXKWEI.js";var mr=M`
   :host {
-    /* Light theme Iso Glass-Slate palette harmonized with MV_TOKENS (WCAG AA text & icon contrast) */
-    --mv-hf-supply: #0284c7;
-    --mv-hf-supply-text: #075985;
-    --mv-hf-supply-soft: color-mix(in srgb, var(--mv-supply-color) 11%, transparent);
-    --mv-hf-supply-border: color-mix(in srgb, var(--mv-supply-color) 32%, transparent);
+    /* Theme-adaptive Iso Glass Stage palette derived from MV_TOKENS & public HA variables */
+    --mv-extract-color: #c2416b;
+    --mv-extract-accent: color-mix(
+      in oklab,
+      var(--mv-extract-color) 68%,
+      var(--primary-text-color, #212121)
+    );
 
-    --mv-hf-extract: #d9480f;
-    --mv-hf-extract-text: #9a3412;
-    --mv-hf-extract-soft: color-mix(in srgb, var(--mv-extract-color) 12%, transparent);
-    --mv-hf-extract-border: color-mix(in srgb, var(--mv-extract-color) 34%, transparent);
+    --mv-hf-supply: var(--mv-supply-color, #0288d1);
+    --mv-hf-supply-text: var(--mv-supply-accent);
+    --mv-hf-supply-soft: color-mix(in oklab, var(--mv-supply-color) 13%, var(--mv-surface-card));
+    --mv-hf-supply-border: color-mix(in oklab, var(--mv-supply-color) 34%, var(--mv-surface-card));
 
-    --mv-hf-balanced-strong: #475569;
-    --mv-hf-balanced-soft: color-mix(in srgb, var(--primary-text-color, #212121) 7%, transparent);
+    --mv-hf-extract: var(--mv-extract-color);
+    --mv-hf-extract-text: var(--mv-extract-accent);
+    --mv-hf-extract-soft: color-mix(in oklab, var(--mv-extract-color) 13%, var(--mv-surface-card));
+    --mv-hf-extract-border: color-mix(
+      in oklab,
+      var(--mv-extract-color) 34%,
+      var(--mv-surface-card)
+    );
+
+    --mv-hf-balanced-strong: color-mix(
+      in oklab,
+      var(--primary-text-color, #212121) 66%,
+      var(--mv-surface-card)
+    );
+    --mv-hf-balanced-soft: var(--mv-surface-tonal);
     --mv-hf-balanced-border: var(--mv-divider);
 
-    --mv-iso-roof-a: #cbd5e1;
-    --mv-iso-roof-b: #dce4ee;
-    --mv-iso-wall-left-a: #e7edf5;
-    --mv-iso-wall-left-b: #d9e2ec;
-    --mv-iso-wall-right-a: #d5dfe9;
-    --mv-iso-wall-right-b: #c7d2e0;
-    --mv-iso-edge: rgba(15, 23, 42, 0.24);
-    --mv-iso-highlight: rgba(15, 23, 42, 0.56);
-    --mv-iso-wire-back: rgba(15, 23, 42, 0.2);
-    --mv-iso-shadow: rgba(15, 23, 42, 0.12);
+    --mv-iso-roof-a: color-mix(
+      in oklab,
+      var(--primary-text-color, #212121) 20%,
+      var(--mv-surface-card)
+    );
+    --mv-iso-roof-b: color-mix(
+      in oklab,
+      var(--primary-text-color, #212121) 14%,
+      var(--mv-surface-card)
+    );
+    --mv-iso-wall-left-a: color-mix(
+      in oklab,
+      var(--primary-text-color, #212121) 9%,
+      var(--mv-surface-card)
+    );
+    --mv-iso-wall-left-b: color-mix(
+      in oklab,
+      var(--primary-text-color, #212121) 14%,
+      var(--mv-surface-card)
+    );
+    --mv-iso-wall-right-a: color-mix(
+      in oklab,
+      var(--primary-text-color, #212121) 15%,
+      var(--mv-surface-card)
+    );
+    --mv-iso-wall-right-b: color-mix(
+      in oklab,
+      var(--primary-text-color, #212121) 22%,
+      var(--mv-surface-card)
+    );
+    --mv-iso-edge: color-mix(in oklab, var(--primary-text-color, #212121) 26%, transparent);
+    --mv-iso-highlight: color-mix(in oklab, var(--primary-text-color, #212121) 54%, transparent);
+    --mv-iso-wire-back: color-mix(in oklab, var(--primary-text-color, #212121) 22%, transparent);
+    --mv-iso-shadow: color-mix(in oklab, var(--primary-text-color, #212121) 14%, transparent);
     --mv-hf-vent-recess: var(--mv-surface-card);
 
-    --mv-hf-tree-a: #7aa899;
-    --mv-hf-tree-b: #5c8a7c;
-    --mv-hf-tree-stroke: rgba(15, 23, 42, 0.16);
-    --mv-hf-tree-trunk: #8c7b6c;
-    --mv-hf-sky-accent: rgba(100, 116, 139, 0.45);
-    --mv-hf-sky-sun: #f59e0b;
+    --mv-hf-tree-a: color-mix(in oklab, var(--mv-outdoor-color) 56%, var(--mv-surface-card));
+    --mv-hf-tree-b: color-mix(in oklab, var(--mv-outdoor-accent) 64%, var(--mv-surface-card));
+    --mv-hf-tree-stroke: color-mix(in oklab, var(--primary-text-color, #212121) 20%, transparent);
+    --mv-hf-tree-trunk: color-mix(
+      in oklab,
+      var(--primary-text-color, #212121) 46%,
+      var(--mv-surface-card)
+    );
+    --mv-hf-sky-accent: color-mix(in oklab, var(--primary-text-color, #212121) 48%, transparent);
+    --mv-hf-sky-sun: var(--warning-color, #ffa600);
 
     /* WCAG 1.4.11 >= 3.0:1 non-text contrast for pressure track, center tick, and fills */
-    --mv-hf-track-bg: color-mix(in srgb, var(--primary-text-color, #212121) 11%, var(--mv-surface-tonal));
-    --mv-hf-zero-tick: color-mix(in srgb, var(--primary-text-color, #212121) 60%, var(--mv-surface-tonal));
-    --mv-hf-bar-supply: #0369a1;
-    --mv-hf-bar-extract: #c2410c;
+    --mv-hf-track-bg: color-mix(
+      in oklab,
+      var(--primary-text-color, #212121) 12%,
+      var(--mv-surface-tonal)
+    );
+    --mv-hf-zero-tick: color-mix(
+      in oklab,
+      var(--primary-text-color, #212121) 58%,
+      var(--mv-surface-tonal)
+    );
+    --mv-hf-bar-supply: var(--mv-supply-accent);
+    --mv-hf-bar-extract: var(--mv-extract-accent);
     --mv-hf-sway-deg: 0deg;
     --mv-hf-sway-dur: 6s;
   }
 
   .is-dark {
-    --mv-hf-supply: #38bdf8;
-    --mv-hf-supply-text: #38bdf8;
-    --mv-hf-supply-soft: rgba(56, 189, 248, 0.13);
-    --mv-hf-supply-border: rgba(56, 189, 248, 0.34);
+    --mv-hf-supply: color-mix(in oklab, var(--mv-supply-color) 76%, var(--primary-text-color));
+    --mv-hf-supply-text: var(--mv-supply-accent);
+    --mv-hf-supply-soft: color-mix(in oklab, var(--mv-supply-color) 16%, var(--mv-surface-card));
+    --mv-hf-supply-border: color-mix(in oklab, var(--mv-supply-color) 40%, var(--mv-surface-card));
 
-    --mv-hf-extract: #fb923c;
-    --mv-hf-extract-text: #fb923c;
-    --mv-hf-extract-soft: rgba(251, 146, 60, 0.13);
-    --mv-hf-extract-border: rgba(251, 146, 60, 0.35);
+    --mv-hf-extract: color-mix(in oklab, var(--mv-extract-color) 74%, var(--primary-text-color));
+    --mv-hf-extract-text: var(--mv-extract-accent);
+    --mv-hf-extract-soft: color-mix(in oklab, var(--mv-extract-color) 16%, var(--mv-surface-card));
+    --mv-hf-extract-border: color-mix(
+      in oklab,
+      var(--mv-extract-color) 40%,
+      var(--mv-surface-card)
+    );
 
-    --mv-hf-balanced-strong: #cbd5e1;
-    --mv-hf-balanced-soft: rgba(148, 163, 184, 0.12);
-    --mv-hf-balanced-border: rgba(148, 163, 184, 0.24);
+    --mv-hf-balanced-strong: color-mix(
+      in oklab,
+      var(--primary-text-color) 78%,
+      var(--mv-surface-card)
+    );
+    --mv-hf-balanced-soft: var(--mv-surface-tonal);
+    --mv-hf-balanced-border: var(--mv-divider);
 
-    --mv-iso-roof-a: #363e4a;
-    --mv-iso-roof-b: #252b34;
-    --mv-iso-wall-left-a: #29303a;
-    --mv-iso-wall-left-b: #20252d;
-    --mv-iso-wall-right-a: #21262e;
-    --mv-iso-wall-right-b: #191d24;
-    --mv-iso-edge: rgba(255, 255, 255, 0.25);
-    --mv-iso-highlight: rgba(255, 255, 255, 0.62);
-    --mv-iso-wire-back: rgba(255, 255, 255, 0.18);
-    --mv-iso-shadow: rgba(0, 0, 0, 0.36);
-    --mv-hf-vent-recess: #111418;
+    --mv-iso-roof-a: color-mix(in oklab, var(--primary-text-color) 18%, var(--mv-surface-card));
+    --mv-iso-roof-b: color-mix(in oklab, var(--primary-text-color) 10%, var(--mv-surface-card));
+    --mv-iso-wall-left-a: color-mix(
+      in oklab,
+      var(--primary-text-color) 12%,
+      var(--mv-surface-card)
+    );
+    --mv-iso-wall-left-b: color-mix(
+      in oklab,
+      var(--primary-text-color) 7%,
+      var(--mv-surface-card)
+    );
+    --mv-iso-wall-right-a: color-mix(
+      in oklab,
+      var(--primary-text-color) 8%,
+      var(--mv-surface-card)
+    );
+    --mv-iso-wall-right-b: color-mix(
+      in oklab,
+      var(--primary-text-color) 4%,
+      var(--mv-surface-card)
+    );
+    --mv-iso-edge: color-mix(in oklab, var(--primary-text-color) 28%, transparent);
+    --mv-iso-highlight: color-mix(in oklab, var(--primary-text-color) 62%, transparent);
+    --mv-iso-wire-back: color-mix(in oklab, var(--primary-text-color) 20%, transparent);
+    --mv-iso-shadow: color-mix(
+      in oklab,
+      var(--primary-background-color, var(--mv-surface-card)) 68%,
+      transparent
+    );
+    --mv-hf-vent-recess: var(--mv-surface-recessed);
 
-    --mv-hf-tree-a: #3b5e58;
-    --mv-hf-tree-b: #28423e;
-    --mv-hf-tree-stroke: rgba(134, 214, 196, 0.28);
-    --mv-hf-tree-trunk: #5b534b;
-    --mv-hf-sky-accent: rgba(203, 213, 225, 0.5);
-    --mv-hf-sky-sun: #fbbf24;
+    --mv-hf-tree-a: color-mix(in oklab, var(--mv-outdoor-color) 48%, var(--mv-surface-card));
+    --mv-hf-tree-b: color-mix(in oklab, var(--mv-outdoor-color) 32%, var(--mv-surface-card));
+    --mv-hf-tree-stroke: color-mix(in oklab, var(--mv-outdoor-accent) 36%, transparent);
+    --mv-hf-tree-trunk: color-mix(in oklab, var(--primary-text-color) 34%, var(--mv-surface-card));
+    --mv-hf-sky-accent: color-mix(in oklab, var(--primary-text-color) 52%, transparent);
+    --mv-hf-sky-sun: var(--warning-color, #ffa600);
 
-    --mv-hf-track-bg: rgba(255, 255, 255, 0.1);
-    --mv-hf-zero-tick: rgba(255, 255, 255, 0.56);
-    --mv-hf-bar-supply: #38bdf8;
-    --mv-hf-bar-extract: #fb923c;
+    --mv-hf-track-bg: color-mix(in oklab, var(--primary-text-color) 14%, var(--mv-surface-card));
+    --mv-hf-zero-tick: color-mix(in oklab, var(--primary-text-color) 58%, var(--mv-surface-card));
+    --mv-hf-bar-supply: var(--mv-hf-supply);
+    --mv-hf-bar-extract: var(--mv-hf-extract);
   }
 
   /* ── Unified House Airflow Stage Canvas (Stacked <= 439px, Side-Aligned >= 440px) */
@@ -599,66 +678,66 @@ import{b as g,c as h}from"./chunk-JPR4MEZX.js";import{b as I,c as A,d,f as x}fro
       background: CanvasText;
     }
   }
-`;var S=80,_=40,w=2,E=2.5,M=1.7,k=2,O=100,G=140,z=4;function $(e){return v(e)&&e>0?e:null}function K(e,t){let r=$(e),o=$(t);return r!==null&&o!==null?Math.min(r,o):r??o??O}function oe(e,t){if(!v(e)||e<=0)return 0;let r=$(t)??O;return Math.min(1,e/r)}function H(e){let t=v(e)&&e>0?Math.min(1,e):0;return t<=0?{deg:"0deg",dur:"6s"}:{deg:`${(.8+t*3).toFixed(2)}deg`,dur:`${(5.2-t*2.8).toFixed(2)}s`}}function se(e,t=G){if(!v(e))return{known:!1,direction:"balanced",fillStartPct:50,fillWidthPct:0,markerPct:50};let r=Math.round(e);if(r===0)return{known:!0,direction:"balanced",fillStartPct:50,fillWidthPct:0,markerPct:50};let o=$(t)??G,a=Math.min(1,Math.abs(r)/o)*50,n=Math.round(Math.max(z,a)*10)/10;if(r<0){let s=Math.round((50-n)*10)/10;return{known:!0,direction:"negative",fillStartPct:s,fillWidthPct:n,markerPct:s}}return{known:!0,direction:"positive",fillStartPct:50,fillWidthPct:n,markerPct:Math.round((50+n)*10)/10}}function ie(e){if(!e.active)return{supplyRate:0,extractRate:0,interiorRate:0};let t=g(e.supplyFlow,e.supplyMax),r=g(e.extractFlow,e.extractMax),o=K(e.supplyMax,e.extractMax),a=t>0&&r>0?g(Math.min(e.supplyFlow,e.extractFlow),o):0;return{supplyRate:t,extractRate:r,interiorRate:a}}function ne(e,t,r){return!r||!v(e)||!v(t)?{supplyWidth:w,extractWidth:w}:e>t?{supplyWidth:E,extractWidth:M}:t>e?{supplyWidth:M,extractWidth:E}:{supplyWidth:w,extractWidth:w}}function le(e,t,r,o){let a=[];for(let i of e){let c=i.name.trim();if(!c)continue;let m=v(i.supply_air_flow)?Math.round(i.supply_air_flow):null,f=v(i.extract_air_flow)?Math.round(i.extract_air_flow):null,p=m!==null&&m>0&&i.extract_air_flow===0,y=f!==null&&f>0&&i.supply_air_flow===0;t==="supply"&&p?a.push({name:c,flow:m}):t==="extract"&&y&&a.push({name:c,flow:f})}if(a.length>0){let i=C(o);a.sort((f,p)=>p.flow-f.flow||f.name.localeCompare(p.name,i));let c=a.slice(0,k).map(f=>`${f.name} ${f.flow}`).join(" \xB7 "),m=a.length-k;return m>0?`${c} +${m}`:c}let n=r.map(i=>i.trim()).filter(i=>i.length>0);if(n.length===0)return null;let s=n.slice(0,k).join(" \xB7 "),l=n.length-k;return l>0?`${s} +${l}`:s}function ce(e,t){let r=v(e)?e:0,o=v(t)?t:0,a=Math.round(r-o);return a===0?{delta:0,deltaText:"0",kind:"balanced"}:a>0?{delta:a,deltaText:`+${a}`,kind:"overpressure"}:{delta:a,deltaText:`\u2212${Math.abs(a)}`,kind:"underpressure"}}var q=["M 10 52 C 52 48, 88 61, 128 66 C 150 69, 164 71, 181 72","M 10 71 C 54 76, 92 67, 130 73 C 151 76, 165 75.5, 181 76.5","M 10 90 C 52 94, 90 80, 128 80.5 C 150 81, 164 81, 181 81"],X=["M239 71 C 258 69, 272 67, 294 64 C 334 59, 370 48, 410 52","M239 75.5 C 258 75, 272 76, 294 73 C 334 67, 370 76, 410 71","M239 80 C 258 80.5, 272 82, 294 82 C 334 82, 370 94, 410 89"],Y=["M178 70 C 198 66, 218 65, 240 69","M178 76 C 198 73, 218 73, 240 75","M178 82 C 198 81, 218 81, 240 81"],Z=[h(S,1400,0),h(S,1400,-260),h(S,1400,-520)],J=[h(_,1050,0),h(_,1050,-180),h(_,1050,-360)],B=0;function de(){return B+=1,B}function he(e,t,r){let o=new Set;if(e)for(let a of e.querySelectorAll(".mv-hf-flow-line[data-mv-flow-stream]")){let n=a.dataset.mvFlowStream,s=Number(a.dataset.mvFlowStrand??"0"),l=Number.isInteger(s)&&s>=0&&s<3?s:0,i=n==="supply"?r.supplyRate:n==="extract"?r.extractRate:n==="interior"?r.interiorRate:0,c=n==="interior"?J[l]:Z[l];if(o.add(a),t.sync(a,i,c),typeof a.getAnimations=="function")for(let m of a.getAnimations())m.finished?.catch?.(()=>{})}t.prune(o)}function R(e){return Number.isFinite(e)&&e>0?Math.min(1,e):0}function D(e){let t=e.stream==="supply"?"is-supply":"is-extract",r=e.active?R(e.ratio):0,o=(.45+r*.55).toFixed(2),a=(.42+r*.58).toFixed(2),n=e.baseStrokeWidth/2;return d`
-    <g mask=${e.maskUrl}>
-      ${e.active?d`
-              <g class="mv-hf-ribbon ${t}" filter=${e.blurUrl} opacity=${o}>
-                ${e.paths.map((s,l)=>d`
+`;var R=80,A=40,$=2,P=2.5,W=1.7,S=2,V=100,G=140,Z=4;function _(r){return v(r)&&r>0?r:null}function Q(r,t){let a=_(r),o=_(t);return a!==null&&o!==null?Math.min(a,o):a??o??V}function dr(r,t){if(!v(r)||r<=0)return 0;let a=_(t)??V;return Math.min(1,r/a)}function H(r){let t=v(r)&&r>0?Math.min(1,r):0;return t<=0?{deg:"0deg",dur:"6s"}:{deg:`${(.8+t*3).toFixed(2)}deg`,dur:`${(5.2-t*2.8).toFixed(2)}s`}}function ur(r,t=G){if(!v(r))return{known:!1,direction:"balanced",fillStartPct:50,fillWidthPct:0,markerPct:50};let a=Math.round(r);if(a===0)return{known:!0,direction:"balanced",fillStartPct:50,fillWidthPct:0,markerPct:50};let o=_(t)??G,e=Math.min(1,Math.abs(a)/o)*50,l=Math.round(Math.max(Z,e)*10)/10;if(a<0){let i=Math.round((50-l)*10)/10;return{known:!0,direction:"negative",fillStartPct:i,fillWidthPct:l,markerPct:i}}return{known:!0,direction:"positive",fillStartPct:50,fillWidthPct:l,markerPct:Math.round((50+l)*10)/10}}function hr(r){if(!r.active)return{supplyRate:0,extractRate:0,interiorRate:0};let t=w(r.supplyFlow,r.supplyMax),a=w(r.extractFlow,r.extractMax),o=Q(r.supplyMax,r.extractMax),e=t>0&&a>0?w(Math.min(r.supplyFlow,r.extractFlow),o):0;return{supplyRate:t,extractRate:a,interiorRate:e}}function yr(r,t,a){return!a||!v(r)||!v(t)?{supplyWidth:$,extractWidth:$}:r>t?{supplyWidth:P,extractWidth:W}:t>r?{supplyWidth:W,extractWidth:P}:{supplyWidth:$,extractWidth:$}}function xr(r,t,a,o){let e=[];for(let n of r){let m=n.name.trim();if(!m)continue;let c=v(n.supply_air_flow)?Math.round(n.supply_air_flow):null,f=v(n.extract_air_flow)?Math.round(n.extract_air_flow):null,p=c!==null&&c>0&&n.extract_air_flow===0,h=f!==null&&f>0&&n.supply_air_flow===0;t==="supply"&&p?e.push({name:m,flow:c}):t==="extract"&&h&&e.push({name:m,flow:f})}if(e.length>0){let n=O(o);e.sort((f,p)=>p.flow-f.flow||f.name.localeCompare(p.name,n));let m=e.slice(0,S).map(f=>`${f.name} ${f.flow}`).join(" \xB7 "),c=e.length-S;return c>0?`${m} +${c}`:m}let l=a.map(n=>n.trim()).filter(n=>n.length>0);if(l.length===0)return null;let i=l.slice(0,S).join(" \xB7 "),s=l.length-S;return s>0?`${i} +${s}`:i}function br(r,t){let a=v(r)?r:0,o=v(t)?t:0,e=Math.round(a-o);return e===0?{delta:0,deltaText:"0",kind:"balanced"}:e>0?{delta:e,deltaText:`+${e}`,kind:"overpressure"}:{delta:e,deltaText:`\u2212${Math.abs(e)}`,kind:"underpressure"}}var rr=["M 10 52 C 52 48, 88 61, 128 66 C 150 69, 164 71, 181 72","M 10 71 C 54 76, 92 67, 130 73 C 151 76, 165 75.5, 181 76.5","M 10 90 C 52 94, 90 80, 128 80.5 C 150 81, 164 81, 181 81"],tr=["M239 71 C 258 69, 272 67, 294 64 C 334 59, 370 48, 410 52","M239 75.5 C 258 75, 272 76, 294 73 C 334 67, 370 76, 410 71","M239 80 C 258 80.5, 272 82, 294 82 C 334 82, 370 94, 410 89"],er=["M178 70 C 198 66, 218 65, 240 69","M178 76 C 198 73, 218 73, 240 75","M178 82 C 198 81, 218 81, 240 81"],ar=[u(R,1400,0),u(R,1400,-260),u(R,1400,-520)],or=[u(A,1050,0),u(A,1050,-180),u(A,1050,-360)],L=0;function Sr(){return L+=1,L}function _r(r,t,a){let o=new Set;if(r)for(let e of r.querySelectorAll(".mv-hf-flow-line[data-mv-flow-stream]")){let l=e.dataset.mvFlowStream,i=Number(e.dataset.mvFlowStrand??"0"),s=Number.isInteger(i)&&i>=0&&i<3?i:0,n=l==="supply"?a.supplyRate:l==="extract"?a.extractRate:l==="interior"?a.interiorRate:0,m=l==="interior"?or[s]:ar[s];if(o.add(e),t.sync(e,n,m),typeof e.getAnimations=="function")for(let c of e.getAnimations())c.finished?.catch?.(()=>{})}t.prune(o)}function T(r){return Number.isFinite(r)&&r>0?Math.min(1,r):0}function N(r){let t=r.stream==="supply"?"is-supply":"is-extract",a=r.active?T(r.ratio):0,o=(.45+a*.55).toFixed(2),e=(.42+a*.58).toFixed(2),l=r.baseStrokeWidth/2;return d`
+    <g mask=${r.maskUrl}>
+      ${r.active?d`
+              <g class="mv-hf-ribbon ${t}" filter=${r.blurUrl} opacity=${o}>
+                ${r.paths.map((i,s)=>d`
                     <path
-                      d=${s}
-                      stroke-width=${l===1?6.5:5.5}
-                      opacity=${l===1?"0.28":"0.22"}
+                      d=${i}
+                      stroke-width=${s===1?6.5:5.5}
+                      opacity=${s===1?"0.28":"0.22"}
                     />
                   `)}
               </g>
-            `:x}
-      <g class="mv-hf-guide ${t}${e.active?"":" is-idle"}">
-        ${e.paths.map((s,l)=>d`
+            `:k}
+      <g class="mv-hf-guide ${t}${r.active?"":" is-idle"}">
+        ${r.paths.map((i,s)=>d`
             <path
-              d=${s}
-              stroke-width=${l===1?1.35:1.15}
-              opacity=${l===1?"0.30":"0.24"}
+              d=${i}
+              stroke-width=${s===1?1.35:1.15}
+              opacity=${s===1?"0.30":"0.24"}
             />
           `)}
       </g>
-      ${e.active?d`
+      ${r.active?d`
               <g>
-                ${e.paths.map((s,l)=>{let c=((l===1?2.2+r*.8:1.7+r*.6)*n).toFixed(2);return d`
+                ${r.paths.map((i,s)=>{let m=((s===1?2.2+a*.8:1.7+a*.6)*l).toFixed(2);return d`
                     <path
                       class="mv-hf-flow-line ${t}"
-                      data-mv-flow-stream=${e.stream}
-                      data-mv-flow-strand=${String(l)}
-                      d=${s}
-                      opacity=${a}
-                      stroke-width=${c}
-                      stroke-dasharray=${l===1?"40 40":"34 46"}
+                      data-mv-flow-stream=${r.stream}
+                      data-mv-flow-strand=${String(s)}
+                      d=${i}
+                      opacity=${e}
+                      stroke-width=${m}
+                      stroke-dasharray=${s===1?"40 40":"34 46"}
                     />
                   `})}
               </g>
-            `:x}
+            `:k}
     </g>
-  `}function ue(e){let t=e.uid,r=(e.variant==="cross_vent"||e.crossVent)&&e.interiorActive,o=e.supplyActive?R(e.supplyRatio):0,a=e.extractActive?R(e.extractRatio):0,n=H(a),s=`mv-hf-roof-${t}`,l=`mv-hf-left-${t}`,i=`mv-hf-right-${t}`,c=`mv-hf-glows-${t}`,m=`mv-hf-glowe-${t}`,f=`mv-hf-cv-${t}`,p=`mv-hf-tree-${t}`,y=`mv-hf-masks-g-${t}`,F=`mv-hf-masks-${t}`,P=`mv-hf-maske-g-${t}`,T=`mv-hf-maske-${t}`,b=`mv-hf-blur-${t}`,L=["mv-hf-svg",e.dark?"is-dark":"",e.variant==="cross_vent"?"is-cross-vent-variant":"is-overview-variant",r?"is-xray":"",e.unbalanced?"is-unbalanced":"",e.paused?"is-paused":""].filter(Boolean).join(" "),U=(.16+o*.65).toFixed(2),N=(.16+a*.65).toFixed(2),V=(.12+o*.42).toFixed(2),j=(.12+a*.42).toFixed(2);return A`
-    <svg class=${L} viewBox="0 0 420 132" direction="ltr" aria-hidden="true">
+  `}function Rr(r){let t=r.uid,a=(r.variant==="cross_vent"||r.crossVent)&&r.interiorActive,o=r.supplyActive?T(r.supplyRatio):0,e=r.extractActive?T(r.extractRatio):0,l=H(e),i=`mv-hf-roof-${t}`,s=`mv-hf-left-${t}`,n=`mv-hf-right-${t}`,m=`mv-hf-glows-${t}`,c=`mv-hf-glowe-${t}`,f=`mv-hf-cv-${t}`,p=`mv-hf-tree-${t}`,h=`mv-hf-masks-g-${t}`,b=`mv-hf-masks-${t}`,y=`mv-hf-maske-g-${t}`,E=`mv-hf-maske-${t}`,g=`mv-hf-blur-${t}`,K=["mv-hf-svg",r.dark?"is-dark":"",r.variant==="cross_vent"?"is-cross-vent-variant":"is-overview-variant",a?"is-xray":"",r.unbalanced?"is-unbalanced":"",r.paused?"is-paused":""].filter(Boolean).join(" "),X=(.16+o*.65).toFixed(2),q=(.16+e*.65).toFixed(2),Y=(.12+o*.42).toFixed(2),J=(.12+e*.42).toFixed(2);return C`
+    <svg class=${K} viewBox="0 0 420 132" direction="ltr" aria-hidden="true">
       <defs>
-        <linearGradient id=${s} x1="0%" y1="0%" x2="100%" y2="100%">
+        <linearGradient id=${i} x1="0%" y1="0%" x2="100%" y2="100%">
           <stop class="mv-hf-stop-roof-a" offset="0%" />
           <stop class="mv-hf-stop-roof-b" offset="100%" />
         </linearGradient>
-        <linearGradient id=${l} x1="0%" y1="0%" x2="0%" y2="100%">
+        <linearGradient id=${s} x1="0%" y1="0%" x2="0%" y2="100%">
           <stop class="mv-hf-stop-left-a" offset="0%" />
           <stop class="mv-hf-stop-left-b" offset="100%" />
         </linearGradient>
-        <linearGradient id=${i} x1="0%" y1="0%" x2="0%" y2="100%">
+        <linearGradient id=${n} x1="0%" y1="0%" x2="0%" y2="100%">
           <stop class="mv-hf-stop-right-a" offset="0%" />
           <stop class="mv-hf-stop-right-b" offset="100%" />
         </linearGradient>
 
-        <radialGradient id=${c} cx="50%" cy="50%" r="50%">
+        <radialGradient id=${m} cx="50%" cy="50%" r="50%">
           <stop class="mv-hf-stop-supply" offset="0%" stop-opacity="0.52" />
           <stop class="mv-hf-stop-supply" offset="55%" stop-opacity="0.15" />
           <stop class="mv-hf-stop-supply" offset="100%" stop-opacity="0" />
         </radialGradient>
-        <radialGradient id=${m} cx="50%" cy="50%" r="50%">
+        <radialGradient id=${c} cx="50%" cy="50%" r="50%">
           <stop class="mv-hf-stop-extract" offset="0%" stop-opacity="0.52" />
           <stop class="mv-hf-stop-extract" offset="55%" stop-opacity="0.15" />
           <stop class="mv-hf-stop-extract" offset="100%" stop-opacity="0" />
@@ -675,7 +754,7 @@ import{b as g,c as h}from"./chunk-JPR4MEZX.js";import{b as I,c as A,d,f as x}fro
           <stop class="mv-hf-stop-tree-b" offset="100%" />
         </linearGradient>
 
-        <linearGradient id=${y} x1="0%" y1="0%" x2="100%" y2="0%">
+        <linearGradient id=${h} x1="0%" y1="0%" x2="100%" y2="0%">
           <stop offset="0%" stop-color="#ffffff" stop-opacity="0" />
           <stop offset="28%" stop-color="#ffffff" stop-opacity="0" />
           <stop offset="46%" stop-color="#ffffff" stop-opacity="0.28" />
@@ -684,11 +763,11 @@ import{b as g,c as h}from"./chunk-JPR4MEZX.js";import{b as I,c as A,d,f as x}fro
           <stop offset="95%" stop-color="#ffffff" stop-opacity="0.55" />
           <stop offset="100%" stop-color="#ffffff" stop-opacity="0" />
         </linearGradient>
-        <mask id=${F}>
-          <rect x="6" y="0" width="177" height="132" fill=${`url(#${y})`} />
+        <mask id=${b}>
+          <rect x="6" y="0" width="177" height="132" fill=${`url(#${h})`} />
         </mask>
 
-        <linearGradient id=${P} x1="0%" y1="0%" x2="100%" y2="0%">
+        <linearGradient id=${y} x1="0%" y1="0%" x2="100%" y2="0%">
           <stop offset="0%" stop-color="#ffffff" stop-opacity="0" />
           <stop offset="5%" stop-color="#ffffff" stop-opacity="0.55" />
           <stop offset="12%" stop-color="#ffffff" stop-opacity="1" />
@@ -697,11 +776,11 @@ import{b as g,c as h}from"./chunk-JPR4MEZX.js";import{b as I,c as A,d,f as x}fro
           <stop offset="72%" stop-color="#ffffff" stop-opacity="0" />
           <stop offset="100%" stop-color="#ffffff" stop-opacity="0" />
         </linearGradient>
-        <mask id=${T}>
-          <rect x="237" y="0" width="177" height="132" fill=${`url(#${P})`} />
+        <mask id=${E}>
+          <rect x="237" y="0" width="177" height="132" fill=${`url(#${y})`} />
         </mask>
 
-        <filter id=${b} x="-12%" y="-30%" width="124%" height="160%">
+        <filter id=${g} x="-12%" y="-30%" width="124%" height="160%">
           <feGaussianBlur stdDeviation="2.5" />
         </filter>
       </defs>
@@ -723,7 +802,7 @@ import{b as g,c as h}from"./chunk-JPR4MEZX.js";import{b as I,c as A,d,f as x}fro
         <path class="mv-hf-tree-trunk" d="M290 76 L294 72" stroke-width="1.2" opacity="0.8" />
         <g
           class="mv-hf-tree-sway"
-          style=${`--mv-hf-sway-deg: ${n.deg}; --mv-hf-sway-dur: ${n.dur};`}
+          style=${`--mv-hf-sway-deg: ${l.deg}; --mv-hf-sway-dur: ${l.dur};`}
         >
           <ellipse
             class="mv-hf-tree-foliage"
@@ -765,8 +844,8 @@ import{b as g,c as h}from"./chunk-JPR4MEZX.js";import{b as I,c as A,d,f as x}fro
         cy="76"
         rx="28"
         ry="20"
-        fill=${`url(#${c})`}
-        opacity=${e.supplyActive?U:"0"}
+        fill=${`url(#${m})`}
+        opacity=${r.supplyActive?X:"0"}
       />
       <ellipse
         class="mv-hf-amb-glow"
@@ -774,53 +853,53 @@ import{b as g,c as h}from"./chunk-JPR4MEZX.js";import{b as I,c as A,d,f as x}fro
         cy="75"
         rx="28"
         ry="20"
-        fill=${`url(#${m})`}
-        opacity=${e.extractActive?N:"0"}
+        fill=${`url(#${c})`}
+        opacity=${r.extractActive?q:"0"}
       />
 
-      ${r?d`
+      ${a?d`
               <g class="mv-hf-wire-back">
                 <line x1="154" y1="93" x2="213" y2="73" />
                 <line x1="213" y1="73" x2="266" y2="89" />
                 <line x1="213" y1="73" x2="213" y2="39" />
               </g>
               <g>
-                ${Y.map((W,u)=>d`
+                ${er.map((I,x)=>d`
                     <path
                       class="mv-hf-interior-glow"
-                      d=${W}
+                      d=${I}
                       stroke=${`url(#${f})`}
-                      stroke-width=${u===1?5.5:4.5}
-                      opacity=${u===1?"0.22":"0.18"}
-                      filter=${`url(#${b})`}
+                      stroke-width=${x===1?5.5:4.5}
+                      opacity=${x===1?"0.22":"0.18"}
+                      filter=${`url(#${g})`}
                     />
                     <path
                       class="mv-hf-flow-line is-interior"
                       data-mv-flow-stream="interior"
-                      data-mv-flow-strand=${String(u)}
-                      d=${W}
+                      data-mv-flow-strand=${String(x)}
+                      d=${I}
                       stroke=${`url(#${f})`}
-                      stroke-width=${u===1?2.2:1.8}
-                      stroke-dasharray=${u===1?"22 18":"18 22"}
+                      stroke-width=${x===1?2.2:1.8}
+                      stroke-dasharray=${x===1?"22 18":"18 22"}
                     />
                   `)}
               </g>
-            `:x}
+            `:k}
 
       <polygon
         class="mv-hf-face-left"
         points="154,57 180,34 206,68 206,108 154,92"
-        fill=${`url(#${l})`}
+        fill=${`url(#${s})`}
       />
       <polygon
         class="mv-hf-face-right"
         points="206,68 266,49 266,88 206,108"
-        fill=${`url(#${i})`}
+        fill=${`url(#${n})`}
       />
       <polygon
         class="mv-hf-face-roof"
         points="180,32 239,20 270,48 207,68"
-        fill=${`url(#${s})`}
+        fill=${`url(#${i})`}
       />
       <polyline class="mv-hf-roof-hi" points="149,58 180,32 207,68" />
 
@@ -828,32 +907,32 @@ import{b as g,c as h}from"./chunk-JPR4MEZX.js";import{b as I,c as A,d,f as x}fro
       <polygon
         class="mv-hf-recess-glow is-supply"
         points="169,65 184,69.8 184,88.2 169,83.4"
-        opacity=${e.supplyActive?V:"0"}
+        opacity=${r.supplyActive?Y:"0"}
       />
       <polygon class="mv-hf-vent-recess" points="234,68.8 250,63.5 250,81.8 234,87.1" />
       <polygon
         class="mv-hf-recess-glow is-extract"
         points="234,68.8 250,63.5 250,81.8 234,87.1"
-        opacity=${e.extractActive?j:"0"}
+        opacity=${r.extractActive?J:"0"}
       />
 
-      ${D({stream:"supply",paths:q,maskUrl:`url(#${F})`,blurUrl:`url(#${b})`,active:e.supplyActive,ratio:o,baseStrokeWidth:e.supplyWidth})}
-      ${D({stream:"extract",paths:X,maskUrl:`url(#${T})`,blurUrl:`url(#${b})`,active:e.extractActive,ratio:a,baseStrokeWidth:e.extractWidth})}
+      ${N({stream:"supply",paths:rr,maskUrl:`url(#${b})`,blurUrl:`url(#${g})`,active:r.supplyActive,ratio:o,baseStrokeWidth:r.supplyWidth})}
+      ${N({stream:"extract",paths:tr,maskUrl:`url(#${E})`,blurUrl:`url(#${g})`,active:r.extractActive,ratio:e,baseStrokeWidth:r.extractWidth})}
 
-      <g class="mv-hf-vent is-supply${e.supplyActive?"":" is-idle"}">
+      <g class="mv-hf-vent is-supply${r.supplyActive?"":" is-idle"}">
         <polygon points="169,65 184,69.8 184,88.2 169,83.4" />
         <line x1="171.3" y1="69.8" x2="181.7" y2="73.1" />
         <line x1="171.3" y1="74.5" x2="181.7" y2="77.8" />
         <line x1="171.3" y1="79.2" x2="181.7" y2="82.5" />
       </g>
-      <g class="mv-hf-vent is-extract${e.extractActive?"":" is-idle"}">
+      <g class="mv-hf-vent is-extract${r.extractActive?"":" is-idle"}">
         <polygon points="234,68.8 250,63.5 250,81.8 234,87.1" />
         <line x1="236.4" y1="72.6" x2="247.6" y2="68.9" />
         <line x1="236.4" y1="77.3" x2="247.6" y2="73.6" />
         <line x1="236.4" y1="82.0" x2="247.6" y2="78.3" />
       </g>
     </svg>
-  `}function ye(e,t){let r=t&&e.direction!=="balanced",o=r?e.direction==="negative"?"dir-negative":"dir-positive":"dir-balanced",a=`inset-inline-start: ${e.markerPct}%;`;return A`
+  `}function Ar(r,t){let a=t&&r.direction!=="balanced",o=a?r.direction==="negative"?"dir-negative":"dir-positive":"dir-balanced",e=`inset-inline-start: ${r.markerPct}%;`;return C`
     <div class="mv-hf-bottom-bar" aria-hidden="true">
       <span class="mv-hf-sign">
         <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true">
@@ -864,15 +943,15 @@ import{b as g,c as h}from"./chunk-JPR4MEZX.js";import{b as I,c as A,d,f as x}fro
         <span class="mv-balance-center"></span>
         <span
           class="mv-balance-fill dir-negative"
-          style=${`width: ${e.direction==="negative"?e.fillWidthPct:0}%;`}
+          style=${`width: ${r.direction==="negative"?r.fillWidthPct:0}%;`}
         ></span>
         <span
           class="mv-balance-fill dir-positive"
-          style=${`width: ${e.direction==="positive"?e.fillWidthPct:0}%;`}
+          style=${`width: ${r.direction==="positive"?r.fillWidthPct:0}%;`}
         ></span>
         <span
-          class="mv-balance-marker ${o}${r?" is-glow":""}"
-          style=${a}
+          class="mv-balance-marker ${o}${a?" is-glow":""}"
+          style=${e}
         ></span>
       </span>
       <span class="mv-hf-sign">
@@ -882,4 +961,4 @@ import{b as g,c as h}from"./chunk-JPR4MEZX.js";import{b as I,c as A,d,f as x}fro
         </svg>
       </span>
     </div>
-  `}export{ee as a,oe as b,se as c,ie as d,ne as e,le as f,ce as g,de as h,he as i,ue as j,ye as k};
+  `}var sr="meltem_cross_vent_favorites_v1:",U=5,nr=40,B=30,D=100;function j(r){return typeof r=="object"&&r!==null&&!Array.isArray(r)}function F(r){if(typeof r=="string"){let o=r.trim();return o?[o]:[]}if(!Array.isArray(r))return[];let t=new Set,a=[];for(let o of r){if(typeof o!="string")continue;let e=o.trim();!e||t.has(e)||(t.add(e),a.push(e))}return a}function z(r){return typeof r!="string"?"":r.trim().slice(0,nr).trimEnd()}function ir(r){let t=r?.trim()||"default";return`${sr}${t}`}function lr(){try{let r=globalThis.localStorage;if(r&&typeof r.getItem=="function")return r}catch{}return null}function Tr(r){if(!Array.isArray(r))return[];let t=[],a=new Set;for(let o of r){if(!j(o))continue;let e=typeof o.id=="string"?o.id.trim():"",l=z(o.name),i=F(o.supply_rooms),s=new Set(i.map(c=>c.toLowerCase())),n=F(o.extract_rooms).filter(c=>!s.has(c.toLowerCase()));if(!e||a.has(e)||!l||i.length===0||n.length===0)continue;let m=v(o.flow)?Math.min(D,Math.max(1,Math.round(o.flow))):B;if(a.add(e),t.push({id:e,name:l,supply_units:i,extract_units:n,airflow:m,balance_airflow:!0}),t.length>=U)break}return t}function Er(r,t){let a=t===void 0?lr():t;if(!a)return[];let o;try{o=a.getItem(ir(r))}catch{return[]}if(!o)return[];let e;try{e=JSON.parse(o)}catch{return[]}if(!Array.isArray(e))return[];let l=[],i=new Set;for(let s of e){if(!j(s))continue;let n=typeof s.id=="string"?s.id.trim():"",m=z(s.name),c=F(s.supply_units),f=new Set(c.map(y=>y.toLowerCase())),p=F(s.extract_units).filter(y=>!f.has(y.toLowerCase()));if(!n||i.has(n)||!m||c.length===0||p.length===0)continue;let h=v(s.airflow)?Math.min(D,Math.max(1,Math.round(s.airflow))):B,b=typeof s.balance_airflow=="boolean"?s.balance_airflow:!0;if(i.add(n),l.push({id:n,name:m,supply_units:c,extract_units:p,airflow:h,balance_airflow:b}),l.length>=U)break}return l}export{mr as a,dr as b,ur as c,hr as d,yr as e,xr as f,br as g,Sr as h,_r as i,Rr as j,Ar as k,U as l,ir as m,Tr as n,Er as o};

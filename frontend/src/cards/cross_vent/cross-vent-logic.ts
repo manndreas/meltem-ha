@@ -20,6 +20,15 @@ import {
   computeWriteStatusBadge,
   isTerminalWriteIssue,
 } from "../shared.ts";
+import {
+  type CrossVentFavoriteRecord,
+  crossVentFavoritesStorageKey,
+  DEFAULT_CROSS_VENT_FAVORITE_AIRFLOW,
+  loadLocalCrossVentFavorites,
+  MAX_CROSS_VENT_FAVORITES,
+  normalizeFavoriteUnitRefList,
+  sanitizeFavoriteLabel,
+} from "./cross-vent-favorites-codec.ts";
 
 export type CrossVentRole = "supply" | "neutral" | "extract";
 
@@ -85,14 +94,7 @@ export interface CrossVentSuggestion {
   readonly peakHumidity?: number;
 }
 
-export interface CrossVentLocalFavorite {
-  readonly id: string;
-  readonly name: string;
-  readonly supply_units: readonly string[];
-  readonly extract_units: readonly string[];
-  readonly airflow: number;
-  readonly balance_airflow: boolean;
-}
+export type CrossVentLocalFavorite = CrossVentFavoriteRecord;
 
 export interface CrossVentStorageLike {
   getItem(key: string): string | null;
@@ -139,7 +141,6 @@ const _SUMMER_COOLING_MIN_ROOM_SPREAD = 0.5;
 const _TEMP_EPSILON = 1e-9;
 const _AIR_QUALITY_CO2_THRESHOLD = 900;
 const _AIR_QUALITY_HUMIDITY_THRESHOLD = 65;
-const _LOCAL_FAVORITES_STORAGE_PREFIX = "meltem_cross_vent_favorites_v1:";
 
 type OneSidedFlow =
   | { readonly role: "supply"; readonly flow: number }
@@ -448,23 +449,34 @@ function _computeSummerCoolingSuggestion(
   );
   const coolest = sorted[0].extract_air_temperature;
   const warmest = sorted[sorted.length - 1].extract_air_temperature;
+  const spread = warmest - coolest;
+  const outdoorDelta = warmest - outdoor;
   if (
     warmest < _SUMMER_COOLING_MIN_ROOM_TEMP ||
-    warmest - outdoor < _SUMMER_COOLING_MIN_OUTDOOR_DELTA - _TEMP_EPSILON ||
-    warmest - coolest < _SUMMER_COOLING_MIN_ROOM_SPREAD - _TEMP_EPSILON
+    outdoorDelta < _SUMMER_COOLING_MIN_OUTDOOR_DELTA - _TEMP_EPSILON
   ) {
     return null;
   }
 
-  const midpoint = coolest + (warmest - coolest) / 2;
-  const supplyKeys: string[] = [];
-  const extractKeys: string[] = [];
-  for (const unit of sorted) {
-    if (unit.extract_air_temperature <= midpoint) {
-      supplyKeys.push(unit.key);
-    } else {
-      extractKeys.push(unit.key);
+  let supplyKeys: string[];
+  let extractKeys: string[];
+  if (spread >= _SUMMER_COOLING_MIN_ROOM_SPREAD - _TEMP_EPSILON) {
+    const midpoint = coolest + spread / 2;
+    supplyKeys = [];
+    extractKeys = [];
+    for (const unit of sorted) {
+      if (unit.extract_air_temperature <= midpoint) {
+        supplyKeys.push(unit.key);
+      } else {
+        extractKeys.push(unit.key);
+      }
     }
+  } else if (outdoorDelta >= 2.0 - _TEMP_EPSILON) {
+    const splitIdx = Math.floor(sorted.length / 2);
+    supplyKeys = sorted.slice(0, splitIdx).map((unit) => unit.key);
+    extractKeys = sorted.slice(splitIdx).map((unit) => unit.key);
+  } else {
+    return null;
   }
   return {
     kind: "summer_cooling",
@@ -584,8 +596,7 @@ export function rolesMatchSuggestion(
 
 /** Per-config-entry localStorage key for studio favorites. */
 export function localFavoritesStorageKey(entryId: string | null | undefined): string {
-  const scope = entryId?.trim() || "default";
-  return `${_LOCAL_FAVORITES_STORAGE_PREFIX}${scope}`;
+  return crossVentFavoritesStorageKey(entryId);
 }
 
 function _safeBrowserStorage(): CrossVentStorageLike | null {
@@ -608,13 +619,10 @@ export function sanitizeLocalFavorites(raw: unknown): CrossVentLocalFavorite[] {
   for (const item of raw) {
     if (!_isPlainRecord(item)) continue;
     const id = typeof item.id === "string" ? item.id.trim() : "";
-    const name =
-      typeof item.name === "string"
-        ? item.name.trim().slice(0, MAX_FAVORITE_NAME_LENGTH).trimEnd()
-        : "";
-    const supplyUnits = _normalizeStringRefList(item.supply_units) ?? [];
+    const name = sanitizeFavoriteLabel(item.name);
+    const supplyUnits = normalizeFavoriteUnitRefList(item.supply_units);
     const supplyLower = new Set(supplyUnits.map((ref) => ref.toLowerCase()));
-    const extractUnits = (_normalizeStringRefList(item.extract_units) ?? []).filter(
+    const extractUnits = normalizeFavoriteUnitRefList(item.extract_units).filter(
       (ref) => !supplyLower.has(ref.toLowerCase()),
     );
     if (!id || seenIds.has(id) || !name || supplyUnits.length === 0 || extractUnits.length === 0) {
@@ -622,7 +630,7 @@ export function sanitizeLocalFavorites(raw: unknown): CrossVentLocalFavorite[] {
     }
     const airflow = isFiniteNumber(item.airflow)
       ? _clampConfiguredAirflow(item.airflow)
-      : DEFAULT_CROSS_VENT_AIRFLOW;
+      : DEFAULT_CROSS_VENT_FAVORITE_AIRFLOW;
     const balanceAirflow = typeof item.balance_airflow === "boolean" ? item.balance_airflow : true;
     seenIds.add(id);
     out.push({
@@ -633,7 +641,7 @@ export function sanitizeLocalFavorites(raw: unknown): CrossVentLocalFavorite[] {
       airflow,
       balance_airflow: balanceAirflow,
     });
-    if (out.length >= MAX_LOCAL_FAVORITES) break;
+    if (out.length >= MAX_CROSS_VENT_FAVORITES) break;
   }
   return out;
 }
@@ -643,15 +651,7 @@ export function loadLocalFavorites(
   entryId: string | null | undefined,
   storage?: CrossVentStorageLike | null,
 ): CrossVentLocalFavorite[] {
-  const store = storage === undefined ? _safeBrowserStorage() : storage;
-  if (!store) return [];
-  try {
-    const raw = store.getItem(localFavoritesStorageKey(entryId));
-    if (!raw) return [];
-    return sanitizeLocalFavorites(JSON.parse(raw));
-  } catch {
-    return [];
-  }
+  return loadLocalCrossVentFavorites(entryId, storage);
 }
 
 /** Persist local favorites for `entryId`, returning false if storage rejects the write. */
@@ -665,7 +665,7 @@ export function saveLocalFavorites(
   try {
     store.setItem(
       localFavoritesStorageKey(entryId),
-      JSON.stringify(favorites.slice(0, MAX_LOCAL_FAVORITES)),
+      JSON.stringify(favorites.slice(0, MAX_CROSS_VENT_FAVORITES)),
     );
     return true;
   } catch {

@@ -139,7 +139,10 @@ def _assert_valid_custom_card(card: Mapping[str, object], card_type: str) -> Non
     assert allowed is not None, f"Unexpected custom card type: {card_type!r}"
     assert set(card) <= allowed, f"Unexpected keys on {card_type}: {set(card) - allowed}"
     assert card["show_header"] is True
-    assert card["grid_options"] == {"columns": "full", "rows": "auto"}
+    expected_grid_columns: int | str = (
+        6 if card_type == "custom:meltem-room-card" and card.get("layout") == "tile" else "full"
+    )
+    assert card["grid_options"] == {"columns": expected_grid_columns, "rows": "auto"}
 
     if card_type in _UNIT_REQUIRED_CARDS:
         assert isinstance(card.get("unit"), str) and card["unit"]
@@ -1218,14 +1221,16 @@ class TestDashboardLayouts:
         assert dash_5c["sections"][0]["column_span"] == 2
         assert dash_5c["sections"][1]["column_span"] == 2
 
-    async def test_overview_tile_layout_threshold_at_seven_units(self, hass: HomeAssistant) -> None:
+    async def test_overview_tile_layout_threshold_and_sixteen_unit_scaling(
+        self, hass: HomeAssistant
+    ) -> None:
         rooms = [
             RoomConfig(key=f"slave_{idx}", name=f"Room {idx}", profile="ii_fc", slave=idx)
-            for idx in range(2, 9)
+            for idx in range(2, 18)
         ]
         _entry, coord = _attach_rooms(hass, rooms[:2])
 
-        # Grid columns avoid a 3+1 orphan row at 4 cards (2, 3, 2, 3, 3, 3 for 2..7 units).
+        # Grid columns avoid a 3+1 orphan row at 4 cards (2, 3, 2, 3, 3 for 2..6 compact units).
         for count, expected_cols in ((2, 2), (3, 3), (4, 2), (5, 3), (6, 3)):
             _set_rooms(coord, rooms[:count])
             dash_n = build_dashboard_config(hass, language="en")
@@ -1243,29 +1248,44 @@ class TestDashboardLayouts:
         assert len(six_cards) == 6
         assert all(c["layout"] == "compact" and c["kpi_mode"] == "overview" for c in six_cards)
 
-        _set_rooms(coord, rooms)
-        dash_seven = build_dashboard_config(hass, language="en")
-        _assert_valid_dashboard(dash_seven)
-        ov_seven = dash_seven["views"][0]
-        assert ov_seven["max_columns"] == 3
-        seven_cards = [sec["cards"][0] for sec in ov_seven["sections"][1:]]
-        assert len(seven_cards) == 7
-        assert all(
-            c["layout"] == "tile" and c["kpi_mode"] == "overview" and "navigation_path" in c
-            for c in seven_cards
-        )
+        # 7, 10, and 16 units group tile cards into one shared multi-column section (columns: 6)
+        # across max_columns=2 (4 tiles per row on desktop, 2-up on mobile, zero orphan sections).
+        for count in (7, 10, 16):
+            _set_rooms(coord, rooms[:count])
+            dash_tiles = build_dashboard_config(hass, language="en")
+            _assert_valid_dashboard(dash_tiles)
+            ov_tiles = dash_tiles["views"][0]
+            assert ov_tiles["max_columns"] == 2
+            assert len(ov_tiles["sections"]) == 2
+            assert ov_tiles["sections"][0]["column_span"] == 2
+            assert ov_tiles["sections"][1]["column_span"] == 2
+            tile_cards = ov_tiles["sections"][1]["cards"]
+            assert len(tile_cards) == count
+            assert all(
+                c["layout"] == "tile"
+                and c["kpi_mode"] == "overview"
+                and c["grid_options"] == {"columns": 6, "rows": "auto"}
+                and "navigation_path" in c
+                for c in tile_cards
+            )
 
-        # Standalone overview view strategy uses tile layout too, omitting dead relative links.
+        # Standalone overview view strategy uses the same shared tile section without dead links.
+        _set_rooms(coord, rooms[:7])
         standalone_ov = build_view_config(hass, view=OVERVIEW_VIEW_PATH, language="en")
         _assert_valid_view(standalone_ov)
-        assert standalone_ov["max_columns"] == 3
+        assert standalone_ov["max_columns"] == 2
+        assert len(standalone_ov["sections"]) == 2
         assert standalone_ov["sections"][0]["cards"] == [
             _expected_card("meltem-house-control-card", compact_alerts=True)
         ]
-        standalone_cards = [sec["cards"][0] for sec in standalone_ov["sections"][1:]]
+        assert standalone_ov["sections"][1]["column_span"] == 2
+        standalone_cards = standalone_ov["sections"][1]["cards"]
         assert len(standalone_cards) == 7
         assert all(
-            c["layout"] == "tile" and c["kpi_mode"] == "overview" and "navigation_path" not in c
+            c["layout"] == "tile"
+            and c["kpi_mode"] == "overview"
+            and c["grid_options"] == {"columns": 6, "rows": "auto"}
+            and "navigation_path" not in c
             for c in standalone_cards
         )
 

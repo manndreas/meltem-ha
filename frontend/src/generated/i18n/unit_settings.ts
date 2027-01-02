@@ -122,8 +122,10 @@ export const UNIT_SETTINGS_CARD_I18N = {
     "summary_keypad_locked": "Keypad locked",
     "summary_standby": "Pause {pause} min · Sample {sample} min",
     "summary_programs": "{count} programs",
+    "summary_programs_one": "1 program",
     "summary_cross_air": "Supply {s_sup}/{s_ext} · Extract {e_sup}/{e_ext} m³/h",
     "save_changes_count": "Save changes ({count})",
+    "save_changes_count_one": "Save 1 change",
     "copy_btn": "Copy",
     "copy_panel_title": "Copy settings to other rooms",
     "copy_select_targets": "Select target rooms",
@@ -135,6 +137,9 @@ export const UNIT_SETTINGS_CARD_I18N = {
     "copy_toast_done": "Settings copied to {count} rooms",
     "copy_toast_done_one": "Settings copied to 1 room",
     "copy_toast_cancelled": "Copy cancelled after {done} of {total} rooms",
+    "copy_unsaved_warning": "Save or discard your unsaved changes before copying settings to other rooms.",
+    "copy_sensor_curves_note": "Copies persistent device settings (presets, intensive, programs, standby). Humidity and CO₂ control curves are configured per room.",
+    "curve_schematic_note": "Schematic control curve (approximate response ramp)",
     "readonly_admin_hint": "Administrator privileges are required to modify device settings."
   },
   "de": {
@@ -185,7 +190,7 @@ export const UNIT_SETTINGS_CARD_I18N = {
     "sync_status_pending": "Einstellungen werden synchronisiert ({synced}/{total})…",
     "section_keypad_intensive": "Tastenfeld & Intensiv",
     "section_app_programs": "App-Programme",
-    "section_cross_air": "Querlüftung-Vorgaben",
+    "section_cross_air": "Querlüftungs-Vorgaben",
     "section_standby": "Standby & Akustik",
     "section_standby_leds": "Standby, Akustik & LEDs",
     "section_sensor_curves": "Feuchte-, CO₂- & VOC-Regelung",
@@ -254,8 +259,10 @@ export const UNIT_SETTINGS_CARD_I18N = {
     "summary_keypad_locked": "Tasten gesperrt",
     "summary_standby": "Pause {pause} Min. · Messen {sample} Min.",
     "summary_programs": "{count} Programme",
+    "summary_programs_one": "1 Programm",
     "summary_cross_air": "Zuluft {s_sup}/{s_ext} · Abluft {e_sup}/{e_ext} m³/h",
     "save_changes_count": "Änderungen speichern ({count})",
+    "save_changes_count_one": "1 Änderung speichern",
     "copy_btn": "Kopieren",
     "copy_panel_title": "Einstellungen auf andere Räume kopieren",
     "copy_select_targets": "Zielräume auswählen",
@@ -267,6 +274,9 @@ export const UNIT_SETTINGS_CARD_I18N = {
     "copy_toast_done": "Einstellungen auf {count} Räume kopiert",
     "copy_toast_done_one": "Einstellungen auf 1 Raum kopiert",
     "copy_toast_cancelled": "Kopieren nach {done} von {total} Räumen abgebrochen",
+    "copy_unsaved_warning": "Ungespeicherte Änderungen zuerst speichern oder verwerfen, bevor Einstellungen kopiert werden.",
+    "copy_sensor_curves_note": "Kopiert dauerhafte Geräteeinstellungen (Stufen, Intensiv, Programme, Standby). Feuchte- und CO₂-Regelkurven bleiben raumspezifisch.",
+    "curve_schematic_note": "Schematische Regelkurve (ungefähre Kennlinie)",
     "readonly_admin_hint": "Zum Ändern von Geräteeinstellungen sind Administratorrechte erforderlich."
   }
 } as const;

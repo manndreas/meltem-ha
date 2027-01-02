@@ -46,6 +46,7 @@ import {
   renderLiveRegion,
   renderPostLoadErrorBanner,
 } from "../chrome.ts";
+import { isPairingActive } from "../gateway_status.ts";
 import { cardMeta } from "../meta.ts";
 import { PopoutPositionController } from "../popout_position.ts";
 import {
@@ -55,6 +56,7 @@ import {
   canNavigateRoom,
   focusShadowElement,
   handleSpaLinkClick,
+  normalizeCardLocale,
   resolveRoomHref,
   tCard,
 } from "../shared.ts";
@@ -70,14 +72,16 @@ import {
 } from "./system-health-gateway.ts";
 import {
   classifyReadGroup,
+  extractIssueReportPreview,
   formatShortDate,
   normalizeSafeGitHubIssueUrl,
   type OverallHealthKind,
   overallSystemHealth,
   partitionReadGroups,
+  selfTestProgress,
   systemHealthBadgeTone,
   unitHealthStatus,
-  unitNeedsAttention,
+  unitShouldAutoExpand,
 } from "./system-health-logic.ts";
 import { renderSelfTestSection, SELFTEST_TARGET_ALL } from "./system-health-selftest.ts";
 import { SYSTEM_HEALTH_CARD_STYLES } from "./system-health-styles.ts";
@@ -210,6 +214,8 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
     _selfTestTarget: { state: true },
     _selfTestSubmitting: { state: true },
     _selfTestError: { state: true },
+    _issueReportOpen: { state: true },
+    _issueReportCopied: { state: true },
     _nowMs: { state: true },
   };
 
@@ -223,10 +229,13 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
   declare private _selfTestTarget: string;
   declare private _selfTestSubmitting: boolean;
   declare private _selfTestError: string | null;
+  declare private _issueReportOpen: boolean;
+  declare private _issueReportCopied: boolean;
   declare private _nowMs: number;
 
   private readonly _clock: IntervalController;
   private readonly _resetConfirm: ConfirmActionController<"reset_counters">;
+  private readonly _selfTestConfirm: ConfirmActionController<"start_selftest">;
   private readonly _outsidePointer: OutsidePointerController;
   private readonly _popoutPosition: PopoutPositionController;
   private readonly _toggledUnits = new Set<string>();
@@ -237,6 +246,9 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
   private _selfTestGen = 0;
   private _selfTestWasRunning = false;
   private _selfTestUserCollapsedWhileRunning = false;
+  private _selfTestHighWaterSteps = 0;
+  private _selfTestRunKey: string | null = null;
+  private _issueCopyTimer: ReturnType<typeof setTimeout> | null = null;
 
   private readonly _refreshClock = (): void => {
     if (this._hasVisibleRelativeTimestamps()) {
@@ -260,12 +272,20 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
     this._selfTestTarget = SELFTEST_TARGET_ALL;
     this._selfTestSubmitting = false;
     this._selfTestError = null;
+    this._issueReportOpen = false;
+    this._issueReportCopied = false;
     this._nowMs = Date.now();
     this._clock = new IntervalController(this);
     this._resetConfirm = new ConfirmActionController(this, {
       isBusy: () => this._resetting,
       onCancel: () => {
         this._resetError = null;
+      },
+    });
+    this._selfTestConfirm = new ConfirmActionController(this, {
+      isBusy: () => this._selfTestSubmitting,
+      onCancel: () => {
+        this._selfTestError = null;
       },
     });
     this._outsidePointer = new OutsidePointerController(this);
@@ -296,6 +316,7 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
     super.disconnectedCallback();
     this._resetTransientResetState();
     this._resetTransientSelfTestState(false);
+    this._resetIssueReportState();
     this._clock.stop();
   }
 
@@ -355,7 +376,17 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
     if (!nextHass) {
       this._resetTransientResetState();
       this._resetTransientSelfTestState(false);
+      this._resetIssueReportState();
     }
+  }
+
+  private _resetIssueReportState(): void {
+    if (this._issueCopyTimer !== null) {
+      clearTimeout(this._issueCopyTimer);
+      this._issueCopyTimer = null;
+    }
+    this._issueReportOpen = false;
+    this._issueReportCopied = false;
   }
 
   private _resetTransientResetState(): void {
@@ -368,12 +399,15 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
   private _resetTransientSelfTestState(resetScope: boolean): void {
     this._selfTestGen += 1;
     this._selfTestSubmitting = false;
+    this._selfTestConfirm.close(false);
     this._selfTestError = null;
     if (resetScope) {
       this._selfTestExpanded = false;
       this._selfTestTarget = SELFTEST_TARGET_ALL;
       this._selfTestWasRunning = false;
       this._selfTestUserCollapsedWhileRunning = false;
+      this._selfTestHighWaterSteps = 0;
+      this._selfTestRunKey = null;
     }
   }
 
@@ -398,26 +432,45 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
     if (entryChanged || !payload.found || !payload.gateway) {
       this._resetTransientResetState();
       this._resetTransientSelfTestState(true);
+      this._resetIssueReportState();
       this._toggledUnits.clear();
       if (this._expandedUnits.size > 0) this._expandedUnits = new Set();
       if (this._expandedReadGroups.size > 0) this._expandedReadGroups = new Set();
       if (this._expandedErrorDetails.size > 0) this._expandedErrorDetails = new Set();
     }
     if (payload.found && payload.gateway) {
+      if (this._issueReportOpen && !normalizeSafeGitHubIssueUrl(payload.issue_report_url)) {
+        this._resetIssueReportState();
+      }
       const validKeys = new Set(payload.units.map((u) => u.key));
       if (this._selfTestTarget !== SELFTEST_TARGET_ALL && !validKeys.has(this._selfTestTarget)) {
         this._selfTestTarget = SELFTEST_TARGET_ALL;
+        this._selfTestConfirm.close(false);
       }
       const st = payload.self_test;
+      const gwOffline = payload.gateway.connected === false;
+      const gwInitializing = !gwOffline && payload.gateway.initializing === true;
+      const pairingActive = isPairingActive(payload.pairing);
       if (!st) {
         this._selfTestExpanded = false;
         this._selfTestError = null;
+        this._selfTestConfirm.close(false);
         this._selfTestWasRunning = false;
         this._selfTestUserCollapsedWhileRunning = false;
+        this._selfTestHighWaterSteps = 0;
+        this._selfTestRunKey = null;
       } else if (st.status === "running") {
-        if (!this._selfTestWasRunning) {
+        const runKey = cleanText(st.started_at) ?? "__running__";
+        if (!this._selfTestWasRunning || runKey !== this._selfTestRunKey) {
           this._selfTestUserCollapsedWhileRunning = false;
+          this._selfTestHighWaterSteps = 0;
+          this._selfTestRunKey = runKey;
         }
+        this._selfTestHighWaterSteps = selfTestProgress(
+          st,
+          this._selfTestHighWaterSteps,
+        ).completedSteps;
+        this._selfTestConfirm.close(false);
         if (!this._selfTestUserCollapsedWhileRunning) {
           this._selfTestExpanded = true;
         }
@@ -425,6 +478,11 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
       } else {
         this._selfTestWasRunning = false;
         this._selfTestUserCollapsedWhileRunning = false;
+        this._selfTestHighWaterSteps = 0;
+        this._selfTestRunKey = null;
+        if (!st.can_run || gwOffline || gwInitializing || pairingActive) {
+          this._selfTestConfirm.close(false);
+        }
       }
       if (this._toggledUnits.size > 0) {
         for (const key of Array.from(this._toggledUnits)) {
@@ -440,10 +498,9 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
       const prunedUnits = _pruneKeySet(this._expandedUnits, validKeys);
       let nextExpanded: Set<string> | null =
         prunedUnits !== this._expandedUnits ? new Set(prunedUnits) : null;
-      const gwOffline = payload.gateway.connected === false;
       for (const unit of payload.units) {
         if (
-          unitNeedsAttention(unit, gwOffline) &&
+          unitShouldAutoExpand(unit, gwOffline) &&
           !this._toggledUnits.has(unit.key) &&
           !prunedUnits.has(unit.key)
         ) {
@@ -624,7 +681,66 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
       this._selfTestUserCollapsedWhileRunning = !next;
     }
     if (!next) {
+      this._selfTestConfirm.close(false);
       this._selfTestError = null;
+    }
+  }
+
+  private _openSelfTestConfirm(): void {
+    if (this._selfTestSubmitting) return;
+    this._selfTestError = null;
+    this._selfTestConfirm.open("start_selftest", {
+      open: ".sh-selftest-confirm-cancel",
+      returnPrimary: ".sh-selftest-start",
+      returnFallback: ".sh-selftest-toggle",
+    });
+  }
+
+  private _cancelSelfTestConfirm(): void {
+    if (this._selfTestSubmitting || !this._selfTestConfirm.isOpen) return;
+    const restoreFocus =
+      this.shadowRoot?.activeElement?.closest("#sh-selftest-confirm-bar") !== null;
+    this._selfTestError = null;
+    this._selfTestConfirm.close(restoreFocus);
+  }
+
+  private _toggleIssueReport(): void {
+    const next = !this._issueReportOpen;
+    this._issueReportOpen = next;
+    this._issueReportCopied = false;
+    if (!next && this._issueCopyTimer !== null) {
+      clearTimeout(this._issueCopyTimer);
+      this._issueCopyTimer = null;
+    }
+  }
+
+  private async _copyIssueReport(previewText: string, safeUrl: string): Promise<void> {
+    const textToCopy = previewText || safeUrl;
+    const lang = this._lang();
+    const isDe = normalizeCardLocale(lang) === "de";
+    try {
+      if (typeof navigator?.clipboard?.writeText !== "function") {
+        throw new Error(this._common("unavailable"));
+      }
+      await navigator.clipboard.writeText(textToCopy);
+      if (!this.isConnected) return;
+      this._issueReportCopied = true;
+      if (this._issueCopyTimer !== null) clearTimeout(this._issueCopyTimer);
+      this._issueCopyTimer = setTimeout(() => {
+        this._issueCopyTimer = null;
+        this._issueReportCopied = false;
+      }, 2500);
+      showToast(
+        isDe ? "Diagnosebericht in die Zwischenablage kopiert" : "Diagnostics copied to clipboard",
+        { kind: "success", host: this, lang },
+      );
+    } catch (err) {
+      if (!this.isConnected) return;
+      const reason = extractHaErrorMessage(err, undefined, lang);
+      showToast(
+        isDe ? `Kopieren fehlgeschlagen: ${reason}` : `Could not copy diagnostics: ${reason}`,
+        { kind: "error", host: this, lang },
+      );
     }
   }
 
@@ -661,6 +777,7 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
     try {
       await hass.callWS(msg);
       if (gen !== this._selfTestGen || !this.isConnected) return;
+      this._selfTestConfirm.close(false);
       this._selfTestExpanded = true;
       this._selfTestUserCollapsedWhileRunning = false;
       showToast(this._t("selftest_toast_started"), { kind: "success", host: this, lang });
@@ -670,6 +787,7 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
       }
     } catch (err) {
       if (gen !== this._selfTestGen || !this.isConnected) return;
+      this._selfTestConfirm.close(false);
       const errMessage = extractHaErrorMessage(err, undefined, this._lang());
       this._selfTestError = errMessage;
       showToast(errMessage, { kind: "error", host: this, lang: this._lang() });
@@ -696,9 +814,19 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
       msg.entry_id = cleanEntryId;
     }
     try {
-      await hass.callWS(msg);
+      const result: unknown = await hass.callWS(msg);
       if (gen !== this._selfTestGen || !this.isConnected) return;
-      showToast(this._t("selftest_toast_cancelled"), { kind: "info", host: this, lang });
+      const alreadyFinished =
+        result !== null &&
+        typeof result === "object" &&
+        "cancelled" in result &&
+        (result as { cancelled?: unknown }).cancelled === false;
+      const toastText = alreadyFinished
+        ? normalizeCardLocale(lang) === "de"
+          ? "Selbsttest ist bereits beendet"
+          : "Self-test already finished"
+        : this._t("selftest_toast_cancelled");
+      showToast(toastText, { kind: "info", host: this, lang });
       if (!this._widget.isSubscribed) {
         this._widget.invalidateWatchKey();
         void this._widget.refresh();
@@ -931,10 +1059,12 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
     `;
   }
 
-  private _renderQuickLinks(data: SystemHealthPayload): TemplateResult | typeof nothing {
+  private _renderQuickLinks(
+    data: SystemHealthPayload,
+    safeIssueUrl: string | null,
+  ): TemplateResult | typeof nothing {
     const repairsUrl = safeInternalUrl(data.repairs_url);
     const gwUrl = safeInternalUrl(data.gateway?.device_url);
-    const reportIssueUrl = normalizeSafeGitHubIssueUrl(data.issue_report_url);
     const links: Array<{ readonly url: string; readonly icon: string; readonly label: string }> =
       [];
     if (repairsUrl) {
@@ -951,32 +1081,100 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
         label: this._t("link_gateway"),
       });
     }
-    if (links.length === 0 && !reportIssueUrl) return nothing;
+    if (links.length === 0 && !safeIssueUrl) return nothing;
     const reportLabel = this._t("link_report_problem");
     return html`
       <div class="sh-links-footer">
         ${links.map((link) => renderNavLink(this, link.url, link.icon, link.label))}
         ${
-          reportIssueUrl
+          safeIssueUrl
             ? html`
-                <a
-                  class="mv-btn-secondary sh-report-issue-link"
-                  href=${reportIssueUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  aria-label="${reportLabel} (${this._common("opens_in_new_tab")})"
+                <button
+                  type="button"
+                  class="mv-btn-secondary sh-report-issue-trigger ${this._issueReportOpen ? "is-active" : ""}"
+                  aria-expanded=${this._issueReportOpen ? "true" : "false"}
+                  aria-controls=${this._issueReportOpen ? "sh-issue-report-panel" : nothing}
+                  @click=${() => this._toggleIssueReport()}
                 >
                   <ha-icon icon="mdi:bug-outline" aria-hidden="true"></ha-icon>
                   <span>${reportLabel}</span>
                   <ha-icon
-                    class="mv-ext-link-icon"
-                    icon="mdi:open-in-new"
+                    class="sh-chevron ${this._issueReportOpen ? "open" : ""}"
+                    icon="mdi:chevron-down"
                     aria-hidden="true"
                   ></ha-icon>
-                </a>
+                </button>
               `
             : nothing
         }
+      </div>
+    `;
+  }
+
+  private _renderIssueReportPanel(
+    safeIssueUrl: string | null,
+    lang: string,
+  ): TemplateResult | typeof nothing {
+    if (!this._issueReportOpen || !safeIssueUrl) return nothing;
+    const isDe = normalizeCardLocale(lang) === "de";
+    const preview = extractIssueReportPreview(safeIssueUrl);
+    const reportLabel = this._t("link_report_problem");
+    const openLabel = isDe ? "Auf GitHub öffnen" : "Open on GitHub";
+    const copyLabel = this._issueReportCopied
+      ? isDe
+        ? "Kopiert"
+        : "Copied"
+      : isDe
+        ? "Diagnose kopieren"
+        : "Copy diagnostics";
+    const hintText = isDe
+      ? "Anonymisierte Diagnosedaten werden vorab zusammengestellt (ohne Zugangsdaten oder Hostnamen) und erst beim Öffnen an GitHub übertragen."
+      : "Anonymized diagnostics are prepared on demand (no credentials or hostnames) and are only sent if you open GitHub.";
+
+    return html`
+      <div
+        id="sh-issue-report-panel"
+        class="sh-issue-report-panel"
+        role="region"
+        aria-label=${reportLabel}
+      >
+        <p class="sh-hint">${hintText}</p>
+        ${preview ? html`<pre class="sh-issue-preview">${preview}</pre>` : nothing}
+        <div class="sh-issue-report-actions">
+          <a
+            class="mv-btn-secondary sh-report-issue-link"
+            href=${safeIssueUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label="${openLabel} (${this._common("opens_in_new_tab")})"
+          >
+            <ha-icon icon="mdi:bug-outline" aria-hidden="true"></ha-icon>
+            <span>${openLabel}</span>
+            <ha-icon
+              class="mv-ext-link-icon"
+              icon="mdi:open-in-new"
+              aria-hidden="true"
+            ></ha-icon>
+          </a>
+          <button
+            type="button"
+            class="mv-btn-secondary sh-report-issue-copy"
+            @click=${() => void this._copyIssueReport(preview, safeIssueUrl)}
+          >
+            <ha-icon
+              icon=${this._issueReportCopied ? "mdi:check" : "mdi:content-copy"}
+              aria-hidden="true"
+            ></ha-icon>
+            <span>${copyLabel}</span>
+          </button>
+          <button
+            type="button"
+            class="mv-btn-secondary sh-report-issue-close"
+            @click=${() => this._toggleIssueReport()}
+          >
+            ${this._common("close")}
+          </button>
+        </div>
       </div>
     `;
   }
@@ -1007,16 +1205,19 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
     `;
   }
 
-  private _renderFooter(data: SystemHealthPayload): TemplateResult | typeof nothing {
+  private _renderFooter(data: SystemHealthPayload, lang: string): TemplateResult | typeof nothing {
     const deviceConfigEntry = this._renderDeviceConfigEntry(data);
-    const quickLinks = this._renderQuickLinks(data);
-    if (deviceConfigEntry === nothing && quickLinks === nothing) {
+    const safeIssueUrl = normalizeSafeGitHubIssueUrl(data.issue_report_url);
+    const quickLinks = this._renderQuickLinks(data, safeIssueUrl);
+    const issuePanel = this._renderIssueReportPanel(safeIssueUrl, lang);
+    if (deviceConfigEntry === nothing && quickLinks === nothing && issuePanel === nothing) {
       return nothing;
     }
     return html`
       <div class="sh-footer">
         ${deviceConfigEntry}
         ${quickLinks}
+        ${issuePanel}
       </div>
     `;
   }
@@ -1047,7 +1248,7 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
     };
 
     return html`
-      <ha-card>
+      <ha-card lang=${normalizeCardLocale(lang)}>
         ${this._renderHeader(overall, gateway)}
         ${renderPostLoadErrorBanner(
           error,
@@ -1097,20 +1298,26 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
               data,
               expanded: this._selfTestExpanded,
               target: this._selfTestTarget,
+              confirming: this._selfTestConfirm.is("start_selftest"),
+              highWaterSteps: this._selfTestHighWaterSteps,
               submitting: this._selfTestSubmitting,
               error: this._selfTestError,
               text,
               onToggle: () => this._toggleSelfTest(),
               onTargetChange: (next) => {
                 this._selfTestTarget = next;
+                this._selfTestConfirm.close(false);
               },
-              onStart: (entryId) => void this._startSelfTest(entryId),
+              onRequestStart: () => this._openSelfTestConfirm(),
+              onConfirmStart: (entryId) => void this._startSelfTest(entryId),
+              onCancelConfirm: () => this._cancelSelfTestConfirm(),
+              onConfirmKeydown: this._selfTestConfirm.handleKeydown,
               onCancel: (entryId) => void this._cancelSelfTest(entryId),
               onDismissError: () => this._dismissSelfTestError(),
             })}
             ${this._renderCumulativeSection(data)}
           </div>
-          ${this._renderFooter(data)}
+          ${this._renderFooter(data, lang)}
         </div>
       </ha-card>
     `;

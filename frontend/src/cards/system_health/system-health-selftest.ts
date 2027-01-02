@@ -20,6 +20,7 @@ import {
   renderLiveRegion,
 } from "../chrome.ts";
 import { isPairingActive } from "../gateway_status.ts";
+import { normalizeCardLocale } from "../shared.ts";
 import {
   badgeChipTone,
   cleanText,
@@ -48,12 +49,17 @@ export interface SelfTestSectionOptions {
   readonly data: SystemHealthPayload;
   readonly expanded: boolean;
   readonly target: string;
+  readonly confirming: boolean;
+  readonly highWaterSteps: number;
   readonly submitting: boolean;
   readonly error: string | null;
   readonly text: SystemHealthTextHelper;
   readonly onToggle: () => void;
   readonly onTargetChange: (target: string) => void;
-  readonly onStart: (entryId: string | null) => void;
+  readonly onRequestStart: () => void;
+  readonly onConfirmStart: (entryId: string | null) => void;
+  readonly onCancelConfirm: () => void;
+  readonly onConfirmKeydown: (ev: KeyboardEvent) => void;
   readonly onCancel: (entryId: string | null) => void;
   readonly onDismissError: () => void;
 }
@@ -156,23 +162,30 @@ function _renderSelfTestUnitCard(
       ${
         unit.steps.length > 0
           ? html`
-              <table class="sh-selftest-table">
-                <caption class="mv-sr-only">
-                  ${text.t("selftest_table_caption", { unit: unit.name })}
-                </caption>
-                <thead>
-                  <tr>
-                    <th scope="col">${text.t("selftest_col_step")}</th>
-                    <th scope="col">${text.t("selftest_col_target")}</th>
-                    <th scope="col">${text.t("selftest_col_supply")}</th>
-                    <th scope="col">${text.t("selftest_col_extract")}</th>
-                    <th scope="col">${text.t("selftest_col_result")}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  ${unit.steps.map((step) => _renderSelfTestStepRow(step, text))}
-                </tbody>
-              </table>
+              <div
+                class="sh-selftest-table-wrap"
+                role="region"
+                tabindex="0"
+                aria-label=${text.t("selftest_table_caption", { unit: unit.name })}
+              >
+                <table class="sh-selftest-table">
+                  <caption class="mv-sr-only">
+                    ${text.t("selftest_table_caption", { unit: unit.name })}
+                  </caption>
+                  <thead>
+                    <tr>
+                      <th scope="col">${text.t("selftest_col_step")}</th>
+                      <th scope="col">${text.t("selftest_col_target")}</th>
+                      <th scope="col">${text.t("selftest_col_supply")}</th>
+                      <th scope="col">${text.t("selftest_col_extract")}</th>
+                      <th scope="col">${text.t("selftest_col_result")}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    ${unit.steps.map((step) => _renderSelfTestStepRow(step, text))}
+                  </tbody>
+                </table>
+              </div>
             `
           : nothing
       }
@@ -211,10 +224,37 @@ function _formatSelfTestProgressText(
   return text.t("selftest_status_running");
 }
 
+function _formatSelfTestConfirmPrompt(
+  target: string,
+  units: readonly SystemHealthUnitPayload[],
+  lang: string,
+): string {
+  const isDe = normalizeCardLocale(lang) === "de";
+  const singleUnit =
+    target !== SELFTEST_TARGET_ALL ? units.find((u) => u.key === target) : undefined;
+  if (singleUnit) {
+    const unitName = cleanText(singleUnit.name) ?? singleUnit.key;
+    return isDe
+      ? `Selbsttest für ${unitName} starten (~2\u00a0Min.)? Lüfter laufen kurz auf 80\u00a0m³/h hoch und stellen sich danach automatisch wieder her.`
+      : `Run self-test for ${unitName} (~2 min)? Fans will briefly ramp up to 80 m³/h and restore automatically.`;
+  }
+  const count = Math.max(1, units.length);
+  const estMin = formatInteger(count * 2, lang);
+  const countText = formatInteger(count, lang);
+  if (count === 1) {
+    return isDe
+      ? `Selbsttest für 1 Gerät starten (~${estMin}\u00a0Min.)? Lüfter laufen kurz auf 80\u00a0m³/h hoch und stellen sich danach automatisch wieder her.`
+      : `Run self-test for 1 unit (~${estMin} min)? Fans will briefly ramp up to 80 m³/h and restore automatically.`;
+  }
+  return isDe
+    ? `Selbsttest für alle ${countText} Geräte starten (~${estMin}\u00a0Min.)? Lüfter laufen nacheinander kurz auf 80\u00a0m³/h hoch und stellen sich danach automatisch wieder her.`
+    : `Run self-test for all ${countText} units (~${estMin} min)? Fans will briefly ramp up to 80 m³/h one by one and restore automatically.`;
+}
+
 export function renderSelfTestSection(
   opts: SelfTestSectionOptions,
 ): TemplateResult | typeof nothing {
-  const { data, expanded, target, submitting, error, text } = opts;
+  const { data, expanded, target, confirming, highWaterSteps, submitting, error, text } = opts;
   const st = data.self_test;
   if (!st) return nothing;
   if (data.units.length === 0 && st.units.length === 0) return nothing;
@@ -228,13 +268,16 @@ export function renderSelfTestSection(
   const unitsBySlave = [...data.units].sort(
     (a, b) => (isFiniteNumber(a.slave) ? a.slave : 0) - (isFiniteNumber(b.slave) ? b.slave : 0),
   );
-  const progress = isRunning ? selfTestProgress(st) : null;
+  const progress = isRunning ? selfTestProgress(st, highWaterSteps) : null;
   const progressText = progress
     ? _formatSelfTestProgressText(st, data.units, progress.currentUnitIndex, text)
     : "";
   const lastRunDate = formatShortDate(st.finished_at ?? st.started_at, lang);
   const showIssueHint =
     selfTestHasIssues(st) && Boolean(normalizeSafeGitHubIssueUrl(data.issue_report_url));
+  const startDisabled =
+    !st.can_run || submitting || gatewayOffline || gatewayInitializing || pairingActive;
+  const showConfirmBar = confirming && !isRunning && !startDisabled;
 
   return html`
     <div class="mv-disclosure sh-disclosure">
@@ -336,10 +379,12 @@ export function renderSelfTestSection(
                         : html`
                             <button
                               type="button"
-                              class="mv-btn-secondary sh-selftest-start"
-                              ?disabled=${!st.can_run || submitting || gatewayOffline || gatewayInitializing || pairingActive}
+                              class="mv-btn-secondary sh-selftest-start ${showConfirmBar ? "is-active" : ""}"
+                              aria-expanded=${showConfirmBar ? "true" : "false"}
+                              aria-controls=${showConfirmBar ? "sh-selftest-confirm-bar" : nothing}
+                              ?disabled=${startDisabled}
                               aria-busy=${submitting ? "true" : nothing}
-                              @click=${() => opts.onStart(data.entry_id)}
+                              @click=${() => (showConfirmBar ? opts.onCancelConfirm() : opts.onRequestStart())}
                             >
                               <ha-icon icon="mdi:play-circle-outline" aria-hidden="true"></ha-icon>
                               <span>
@@ -350,6 +395,47 @@ export function renderSelfTestSection(
                     }
                   </div>
                 </div>
+
+                ${
+                  showConfirmBar
+                    ? html`
+                        <div
+                          id="sh-selftest-confirm-bar"
+                          class="mv-confirm-bar is-warn sh-selftest-confirm"
+                          role="region"
+                          aria-label=${text.t("selftest_start_btn")}
+                          aria-describedby="sh-selftest-confirm-prompt"
+                          @keydown=${opts.onConfirmKeydown}
+                        >
+                          <span id="sh-selftest-confirm-prompt">
+                            ${_formatSelfTestConfirmPrompt(target, unitsBySlave, lang)}
+                          </span>
+                          <div class="mv-confirm-actions">
+                            <button
+                              type="button"
+                              class="mv-btn-secondary sh-selftest-confirm-cancel"
+                              ?disabled=${submitting}
+                              @click=${opts.onCancelConfirm}
+                            >
+                              ${text.common("cancel")}
+                            </button>
+                            <button
+                              type="button"
+                              class="mv-btn-secondary sh-selftest-confirm-submit"
+                              ?disabled=${submitting}
+                              aria-busy=${submitting ? "true" : nothing}
+                              @click=${() => opts.onConfirmStart(data.entry_id)}
+                            >
+                              <ha-icon icon="mdi:play-circle-outline" aria-hidden="true"></ha-icon>
+                              <span>
+                                ${text.t(submitting ? "selftest_starting" : "selftest_start_btn")}
+                              </span>
+                            </button>
+                          </div>
+                        </div>
+                      `
+                    : nothing
+                }
 
                 ${
                   progress

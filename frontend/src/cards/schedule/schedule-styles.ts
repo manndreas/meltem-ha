@@ -13,6 +13,74 @@ import { css } from "lit";
 export const SCHEDULE_STYLES = css`
   ha-card {
     container-name: sc-schedule-card;
+    overflow: visible;
+  }
+
+  .sc-status-notices {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .sc-conflict-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px 12px;
+    padding: 10px 12px;
+    border-radius: var(--mv-radius-m);
+    background: var(--mv-tint-warn);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--mv-warn-accent) 45%, transparent);
+    font-size: var(--mv-font-s);
+    line-height: var(--mv-lh-normal);
+    color: var(--primary-text-color, #212121);
+  }
+
+  .sc-conflict-text {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    flex: 1 1 200px;
+    min-width: 0;
+  }
+
+  .sc-conflict-text ha-icon {
+    color: var(--mv-warn-accent);
+    flex-shrink: 0;
+  }
+
+  .sc-day-group {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+  }
+
+  .sc-day-group + .sc-day-group {
+    margin-top: 8px;
+    padding-top: 8px;
+    border-top: 1px solid var(--mv-divider);
+  }
+
+  .sc-day-group-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: var(--mv-font-s);
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    text-transform: uppercase;
+    color: var(--mv-subtle-muted);
+    padding: 2px 0;
+  }
+
+  .sc-point-delete-confirm {
+    box-sizing: border-box;
+    flex: 1 0 100%;
+    width: 100%;
+    margin-top: 4px;
   }
 
   :host(:has(.sc-copy-panel, .sc-form-panel, .mv-confirm-bar)) {
@@ -885,7 +953,8 @@ export const SCHEDULE_STYLES = css`
 
     .sc-form-panel,
     .sc-copy-panel,
-    .sc-copy-progress {
+    .sc-copy-progress,
+    .sc-conflict-bar {
       border: 1px solid CanvasText;
     }
 

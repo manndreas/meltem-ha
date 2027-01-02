@@ -83,6 +83,7 @@ export interface RoomRenderView {
   hasDivergence: boolean;
   isAutomatedMode: boolean;
   isFrostLocked: boolean;
+  hasDisplayedFrostAlert: boolean;
   isStopped: boolean;
   isRunning: boolean;
   powerAriaLabel: string;
@@ -145,6 +146,90 @@ export function renderRoomSplitReadout(
       ${
         headline.secondary
           ? html`<span class=${unitClass} aria-hidden="true">${headline.secondary}</span>`
+          : nothing
+      }
+    </span>
+  `;
+}
+
+export function renderRoomHeadlineValue(
+  view: RoomRenderView,
+  opts: {
+    readonly variant: "hero" | "tile";
+    readonly animPaused: boolean;
+    readonly showModeChip?: boolean;
+  },
+): TemplateResult {
+  const { data, common, headline } = view;
+  const isTile = opts.variant === "tile";
+  const valueClass = isTile ? "mv-tile-flow" : "mv-hero-value";
+  const unitClass = isTile ? "mv-tile-unit" : "mv-hero-unit";
+  const showUnavailableSr = !isTile || !opts.showModeChip;
+  const unavailableLabel =
+    data.gateway_connected === false
+      ? common.gateway_offline
+      : isRoomInitializing(data)
+        ? common.initializing
+        : common.unavailable;
+  const valueNode = html`
+    <span
+      class="${valueClass} ${
+        headline.mode === "unavailable" || headline.mode === "unknown" ? "is-muted" : ""
+      } ${
+        headline.mode === "pending_balanced"
+          ? `mv-pending-pulse${opts.animPaused ? " is-paused" : ""}`
+          : ""
+      }"
+    >
+      ${
+        headline.mode === "unknown"
+          ? html`
+              <span aria-hidden="true">${headline.primary}</span>
+              <span class="mv-sr-only">${common.unknown}</span>
+            `
+          : headline.mode === "unavailable"
+            ? html`
+                <span aria-hidden="true">${headline.primary}</span>
+                ${
+                  showUnavailableSr
+                    ? html`<span class="mv-sr-only">${unavailableLabel}</span>`
+                    : nothing
+                }
+              `
+            : headline.mode === "pending_balanced"
+              ? html`<bdi dir="ltr">${headline.primary}</bdi>`
+              : isTile
+                ? html`<span>${headline.primary}</span>`
+                : headline.primary
+      }
+      ${
+        isTile && headline.secondary
+          ? html`<span
+              class=${unitClass}
+              aria-hidden=${
+                headline.mode === "unavailable" || headline.mode === "unknown" ? "true" : nothing
+              }
+            >${headline.secondary}</span>`
+          : nothing
+      }
+    </span>
+  `;
+
+  if (isTile) {
+    return valueNode;
+  }
+
+  return html`
+    <span class="mv-hero-primary">
+      ${valueNode}
+      ${
+        headline.secondary
+          ? html`<span
+              class=${unitClass}
+              aria-hidden=${
+                headline.mode === "unavailable" || headline.mode === "unknown" ? "true" : nothing
+              }
+            >${headline.secondary}</span>`
           : nothing
       }
     </span>
@@ -494,57 +579,7 @@ export function renderRoomHero(
         ${
           headline.mode === "split"
             ? renderRoomSplitReadout(view, "hero")
-            : html`
-                <span class="mv-hero-primary">
-                  <span
-                    class="mv-hero-value ${
-                      headline.mode === "unavailable" || headline.mode === "unknown"
-                        ? "is-muted"
-                        : ""
-                    } ${
-                      headline.mode === "pending_balanced"
-                        ? `mv-pending-pulse${opts.animPaused ? " is-paused" : ""}`
-                        : ""
-                    }"
-                  >
-                    ${
-                      headline.mode === "unknown"
-                        ? html`
-                            <span aria-hidden="true">${headline.primary}</span>
-                            <span class="mv-sr-only">${common.unknown}</span>
-                          `
-                        : headline.mode === "unavailable"
-                          ? html`
-                              <span aria-hidden="true">${headline.primary}</span>
-                              <span class="mv-sr-only">
-                                ${
-                                  data.gateway_connected === false
-                                    ? common.gateway_offline
-                                    : isRoomInitializing(data)
-                                      ? common.initializing
-                                      : common.unavailable
-                                }
-                              </span>
-                            `
-                          : headline.mode === "pending_balanced"
-                            ? html`<bdi dir="ltr">${headline.primary}</bdi>`
-                            : headline.primary
-                    }
-                  </span>
-                  ${
-                    headline.secondary
-                      ? html`<span
-                          class="mv-hero-unit"
-                          aria-hidden=${
-                            headline.mode === "unavailable" || headline.mode === "unknown"
-                              ? "true"
-                              : nothing
-                          }
-                        >${headline.secondary}</span>`
-                      : nothing
-                  }
-                </span>
-              `
+            : renderRoomHeadlineValue(view, { variant: "hero", animPaused: opts.animPaused })
         }
       </div>
 
@@ -576,7 +611,7 @@ export function renderRoomStatusStrip(
     writeBadge && !isTransientWriteStatus(writeBadge.status) ? writeBadge : null;
   const isTerminalIssue =
     persistentWriteBadge !== null && isTerminalWriteIssue(persistentWriteBadge.status);
-  const showFrostNotice = isFrostLocked;
+  const showFrostNotice = isFrostLocked && !view.hasDisplayedFrostAlert;
 
   if (!persistentWriteBadge && !showFrostNotice) return nothing;
 

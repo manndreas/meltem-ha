@@ -1360,10 +1360,38 @@ describe("Meltem card WCAG 2.1 AA contrast in Light and Dark Home Assistant them
             );
           }
 
-          // Report a problem button link text & icons meet WCAG AA contrast
-          const reportLink = queryRequired<HTMLAnchorElement>(
+          // On-demand report a problem trigger, preview panel, link text, and icons meet WCAG AA contrast
+          const reportTrigger = queryRequired<HTMLButtonElement>(
             root,
-            ".sh-links-footer a.sh-report-issue-link",
+            ".sh-links-footer button.sh-report-issue-trigger",
+            `${mode} system_health`,
+          );
+          assertTextContrast(
+            reportTrigger,
+            sh.cardBg,
+            `${mode} .sh-report-issue-trigger`,
+            sh.haCard,
+          );
+          const reportTriggerBg = renderedBackground(reportTrigger, sh.cardBg, sh.haCard);
+          for (const [idx, icon] of Array.from(
+            reportTrigger.querySelectorAll("ha-icon"),
+          ).entries()) {
+            expect(
+              contrastRatio(renderedForeground(icon, sh.cardBg, sh.haCard), reportTriggerBg),
+              `${mode} .sh-report-issue-trigger icon#${idx}`,
+            ).toBeGreaterThanOrEqual(WCAG_NON_TEXT_RATIO);
+          }
+
+          reportTrigger.click();
+          await sh.card.updateComplete;
+          const reportPanel = queryRequired(
+            root,
+            "#sh-issue-report-panel",
+            `${mode} system_health`,
+          );
+          const reportLink = queryRequired<HTMLAnchorElement>(
+            reportPanel,
+            "a.sh-report-issue-link",
             `${mode} system_health`,
           );
           assertTextContrast(reportLink, sh.cardBg, `${mode} .sh-report-issue-link`, sh.haCard);
@@ -1373,6 +1401,10 @@ describe("Meltem card WCAG 2.1 AA contrast in Light and Dark Home Assistant them
               contrastRatio(renderedForeground(icon, sh.cardBg, sh.haCard), reportLinkBg),
               `${mode} .sh-report-issue-link icon#${idx}`,
             ).toBeGreaterThanOrEqual(WCAG_NON_TEXT_RATIO);
+          }
+          for (const selector of [".sh-report-issue-copy", ".sh-report-issue-close"] as const) {
+            const btn = queryRequired(reportPanel, selector, `${mode} system_health`);
+            assertTextContrast(btn, sh.cardBg, `${mode} ${selector}`, sh.haCard);
           }
 
           // Expanded self-test controls, select border, results table, deviation labels, verdict chips, and hints

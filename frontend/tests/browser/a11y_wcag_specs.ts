@@ -1006,6 +1006,14 @@ export function buildSecondaryVariantSpecs(): readonly CardAuditSpec[] {
       afterMount: async (card) => {
         const root = requireShadowRoot(card, "system_health_selftest_running");
         expect(root.querySelector(".sh-selftest-cancel")).not.toBeNull();
+        const reportTrigger = queryRequired<HTMLButtonElement>(
+          root,
+          ".sh-report-issue-trigger",
+          "system_health_selftest_running",
+        );
+        reportTrigger.click();
+        await card.updateComplete;
+        expect(root.querySelector("#sh-issue-report-panel")).not.toBeNull();
         expect(root.querySelector("a.sh-report-issue-link")).not.toBeNull();
       },
     },
@@ -1030,6 +1038,14 @@ export function buildSecondaryVariantSpecs(): readonly CardAuditSpec[] {
           await card.updateComplete;
         }
         expect(root.querySelector("table.sh-selftest-table")).not.toBeNull();
+        const reportTrigger = queryRequired<HTMLButtonElement>(
+          root,
+          ".sh-report-issue-trigger",
+          "system_health_selftest_results",
+        );
+        reportTrigger.click();
+        await card.updateComplete;
+        expect(root.querySelector("#sh-issue-report-panel")).not.toBeNull();
         expect(root.querySelector("a.sh-report-issue-link")).not.toBeNull();
       },
     },
@@ -1093,6 +1109,15 @@ export function buildSecondaryVariantSpecs(): readonly CardAuditSpec[] {
           "system_health_gateway_offline",
         );
         techToggle.click();
+        // Gateway outage keeps offline room drawers collapsed by default; expand the unit to audit its read groups.
+        const unitSummary = queryRequired<HTMLButtonElement>(
+          root,
+          ".sh-unit-summary",
+          "system_health_gateway_offline",
+        );
+        expect(unitSummary.getAttribute("aria-expanded")).toBe("false");
+        unitSummary.click();
+        await card.updateComplete;
         const groupToggle = queryRequired<HTMLButtonElement>(
           root,
           ".sh-groups-toggle",

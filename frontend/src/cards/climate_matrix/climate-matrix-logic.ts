@@ -52,15 +52,15 @@ const _VOC_ERROR_PPM = 1000;
 const _HUMIDITY_LOW_WARN_PCT = 30;
 const _HUMIDITY_HIGH_WARN_PCT = 65;
 
-const _BASE_MATRIX_TRACKS = ["minmax(124px, 1.5fr)", "minmax(68px, 0.85fr)"] as const;
+const _BASE_MATRIX_TRACKS = ["minmax(8.25rem, 1.5fr)", "minmax(5.25rem, 0.9fr)"] as const;
 
 const _OPTIONAL_COLUMN_TRACKS: readonly (readonly [keyof MatrixColumns, string])[] = [
-  ["hasTemp", "minmax(56px, 0.72fr)"],
-  ["hasHumidity", "minmax(68px, 0.78fr)"],
-  ["hasCo2", "minmax(76px, 0.86fr)"],
-  ["hasVoc", "minmax(72px, 0.82fr)"],
-  ["hasHrv", "minmax(56px, 0.72fr)"],
-  ["hasDehum", "minmax(40px, 0.48fr)"],
+  ["hasTemp", "minmax(3.9rem, 0.72fr)"],
+  ["hasHumidity", "minmax(4.75rem, 0.8fr)"],
+  ["hasCo2", "minmax(5.5rem, 0.9fr)"],
+  ["hasVoc", "minmax(5.25rem, 0.84fr)"],
+  ["hasHrv", "minmax(4rem, 0.72fr)"],
+  ["hasDehum", "minmax(4.25rem, 0.56fr)"],
 ];
 
 function _hasEntity(
@@ -190,6 +190,8 @@ export function formatMatrixDewPointTooltip(
 export function formatMatrixAirflow(
   supply: number | null | undefined,
   extract: number | null | undefined,
+  lang = "en",
+  airflowUnit: string | null | undefined = "m³/h",
 ): MatrixAirflowDisplay {
   const sup = _normalizeAirflow(supply);
   const ext = _normalizeAirflow(extract);
@@ -197,13 +199,41 @@ export function formatMatrixAirflow(
     return { text: "—", split: false, known: false };
   }
   if (sup !== null && ext !== null && sup === ext) {
-    return { text: formatAirflow(sup), split: false, known: true };
+    return { text: formatAirflow(sup, false, lang, airflowUnit), split: false, known: true };
   }
   return {
     text: `${_formatAirflowSide(sup)}↑/${_formatAirflowSide(ext)}↓`,
     split: true,
     known: true,
   };
+}
+
+/**
+ * Prioritize attention-worthy rooms (offline, frost, high CO₂/VOC, elevated humidity)
+ * first when collapsing large (7–16 unit) climate matrices.
+ */
+export function prioritizeMatrixUnits(
+  units: readonly ClimateMatrixUnitPayload[],
+  gatewayOffline = false,
+): readonly ClimateMatrixUnitPayload[] {
+  const priority = (unit: ClimateMatrixUnitPayload): number => {
+    if (!gatewayOffline && unit.available === false && unit.initializing !== true) return 0;
+    if (unit.mold_risk === "high" || co2ChipTone(unit.co2_extract_air) === "error") return 1;
+    if (
+      unit.frost_protection_active === true ||
+      unit.mold_risk === "elevated" ||
+      co2ChipTone(unit.co2_extract_air) === "warn" ||
+      matrixHumidityTone(unit.humidity_extract_air, unit.mold_risk) !== "neutral" ||
+      matrixVocTone(unit.voc_supply_air ?? unit.voc_extract_air) === "error"
+    ) {
+      return 2;
+    }
+    return 3;
+  };
+  return units
+    .map((unit, index) => ({ unit, index, rank: priority(unit) }))
+    .sort((a, b) => a.rank - b.rank || a.index - b.index)
+    .map((entry) => entry.unit);
 }
 
 /**

@@ -215,6 +215,13 @@ export const DEVICE_CONFIG_HUB_STYLES = css`
     flex-shrink: 0;
   }
 
+  .dc-compat-note {
+    margin: 2px 0 0;
+    font-size: var(--mv-font-s);
+    line-height: var(--mv-lh-normal);
+    color: var(--mv-subtle-muted);
+  }
+
   .dc-align-progress-wrap {
     display: flex;
     flex-direction: column;
@@ -284,7 +291,7 @@ export const DEVICE_CONFIG_HUB_STYLES = css`
   }
 
   table.dc-table thead th {
-    padding: 8px 10px;
+    padding: 8px 8px;
     text-align: start;
     font-size: var(--mv-font-s);
     font-weight: 600;
@@ -317,11 +324,15 @@ export const DEVICE_CONFIG_HUB_STYLES = css`
 
   th.dc-room-cell,
   td.dc-cell {
-    padding: 10px;
+    padding: 10px 8px;
     border-block-end: 1px solid var(--mv-divider);
     vertical-align: middle;
     text-align: start;
     font-weight: 400;
+  }
+
+  td.dc-cell.is-diff {
+    background: color-mix(in srgb, var(--mv-primary-accent) 6%, transparent);
   }
 
   tbody tr.dc-row:last-child th.dc-room-cell,
@@ -385,7 +396,8 @@ export const DEVICE_CONFIG_HUB_STYLES = css`
   }
 
   .dc-room-name {
-    overflow-wrap: anywhere;
+    hyphens: auto;
+    overflow-wrap: break-word;
   }
 
   .dc-row-chevron {
@@ -418,6 +430,41 @@ export const DEVICE_CONFIG_HUB_STYLES = css`
     overflow-wrap: anywhere;
   }
 
+  .dc-diff-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 1px 6px;
+    border-radius: var(--mv-radius-pill);
+    background: color-mix(in srgb, var(--mv-primary-accent) 10%, var(--mv-surface-card));
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--mv-primary-accent) 32%, transparent);
+    font-size: var(--mv-font-s);
+    font-weight: 600;
+    line-height: 1.3;
+    color: var(--primary-text-color, #212121);
+    white-space: nowrap;
+  }
+
+  .dc-diff-dot {
+    display: inline-block;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--mv-primary-accent);
+    flex-shrink: 0;
+  }
+
+  .dc-diff-legend {
+    margin: 0;
+    display: flex;
+    align-items: baseline;
+    gap: 7px;
+    font-size: var(--mv-font-s);
+    line-height: var(--mv-lh-normal);
+    color: var(--mv-subtle-muted);
+    overflow-wrap: break-word;
+  }
+
   .dc-cell-value {
     display: inline-flex;
     align-items: center;
@@ -425,8 +472,12 @@ export const DEVICE_CONFIG_HUB_STYLES = css`
     font-variant-numeric: tabular-nums;
     font-weight: 500;
     color: var(--primary-text-color, #212121);
-    overflow-wrap: anywhere;
+    white-space: nowrap;
     max-width: 100%;
+  }
+
+  .dc-cell-value.is-diff {
+    font-weight: 600;
   }
 
   .dc-cell-value.is-muted {
@@ -533,7 +584,7 @@ export const DEVICE_CONFIG_HUB_STYLES = css`
     }
   }
 
-  @container (max-width: 579px) {
+  @container (max-width: 679px) {
     table.dc-table,
     table.dc-table thead,
     table.dc-table tbody,
@@ -629,7 +680,12 @@ export const DEVICE_CONFIG_HUB_STYLES = css`
       border-inline-start: 3px solid Highlight;
     }
 
-    @container (max-width: 579px) {
+    .dc-diff-dot {
+      forced-color-adjust: none;
+      background: Highlight;
+    }
+
+    @container (max-width: 679px) {
       tr.dc-row {
         border: 1px solid CanvasText;
       }

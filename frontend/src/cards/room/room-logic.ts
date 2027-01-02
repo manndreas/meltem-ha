@@ -132,7 +132,7 @@ export type CommonLabels = Readonly<Record<CommonUiI18nKey, string>>;
 export const DEFAULT_RESTORE_AIRFLOW = 40;
 const _LAST_AIRFLOW_STORAGE_PREFIX = "meltem_room_last_airflow:";
 const _MEASURED_MISMATCH_MIN_DELTA = 2;
-const _FILTER_WARN_DAYS = 30;
+const _FILTER_WARN_DAYS = 14;
 
 function _finiteNonNegative(value: number | null | undefined): number | null {
   const finite = finiteNumber(value);

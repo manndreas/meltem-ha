@@ -22,6 +22,7 @@ import {
   computeHouseSensorState,
   computeHouseStatusPill,
   computeHouseWriteStatus,
+  deduplicateHouseFrostAlerts,
   defaultHouseCustomAirflow,
   dinLevelIcon,
   dinLevelLabel,
@@ -52,6 +53,7 @@ import {
   resolveHouseAirflowCap,
   resolveHouseAirflowTarget,
   resolveHouseCrossVentFavorite,
+  resolveHouseCrossVentFavorites,
   roomAirChangeBandIcon,
   roomAirChangeBandLabel,
   sortHouseAlerts,
@@ -2077,7 +2079,100 @@ describe("house-logic pure helpers", () => {
       reachesTarget: false,
       capped: true,
     });
+    // M-WRG-S units (max_airflow 97) enforce a 15 m³/h minimum operating floor.
+    const mWrgSHouse = makeHousePayload({
+      configured_unit_count: 6,
+      available_unit_count: 6,
+      max_common_airflow: 97,
+      units: Array.from({ length: 6 }, (_, i) =>
+        makeHouseUnit({
+          key: `slave_${i + 2}`,
+          name: `Room ${i + 1}`,
+          device_id: `dev_${i + 2}`,
+          max_airflow: 97,
+          available: true,
+        }),
+      ),
+    });
+    expect(planDinStageAirflow(mWrgSHouse, 40)).toEqual({
+      perUnitM3h: 15,
+      totalM3h: 90,
+      targetCount: 6,
+      configuredCount: 6,
+      partial: false,
+      reachesTarget: true,
+      capped: false,
+    });
     expect(planDinStageAirflow(makeHousePayload({ gateway_connected: false }), 100)).toBeNull();
+
+    // Backend saved_favorites takes precedence over localStorage fallback.
+    const backendFavs = resolveHouseCrossVentFavorites(
+      makeHousePayload({
+        saved_favorites: [
+          {
+            id: "ha_1",
+            name: "Evening Flush",
+            supply_rooms: ["slave_2"],
+            extract_rooms: ["slave_4"],
+            flow: 45,
+            created_at: "2026-12-22T20:00:00Z",
+          },
+        ],
+      }),
+      null,
+    );
+    expect(backendFavs.fromBackend).toBe(true);
+    expect(backendFavs.favorites).toEqual([
+      {
+        id: "ha_1",
+        name: "Evening Flush",
+        supply_units: ["slave_2"],
+        extract_units: ["slave_4"],
+        airflow: 45,
+        balance_airflow: true,
+      },
+    ]);
+
+    // Sub-target coverage (current < target) never rounds up to a misleading 100%.
+    const subTarget = computeDinCoverage(
+      makeVentilationConcept({
+        current_airflow_m3h: 119,
+        nominal_m3h: 120,
+        nominal_coverage_pct: 99.6,
+      }),
+      enHouse,
+      "en",
+    );
+    expect(subTarget.label).toBe("99% of nominal");
+    expect(subTarget.progressValue).toBe(99);
+
+    // Multiple unit_frost alerts collapse into one consolidated frost warning banner.
+    const groupedAlerts = deduplicateHouseFrostAlerts(
+      [
+        makeAlertItem({
+          code: "unit_frost",
+          severity: "warning",
+          unit_key: "slave_2",
+          title: "Living: Frost protection active",
+          detail: "One-sided paused.",
+        }),
+        makeAlertItem({
+          code: "unit_frost",
+          severity: "warning",
+          unit_key: "slave_3",
+          title: "Bedroom: Frost protection active",
+          detail: "One-sided paused.",
+        }),
+      ],
+      [
+        makeHouseUnit({ key: "slave_2", name: "Living" }),
+        makeHouseUnit({ key: "slave_3", name: "Bedroom" }),
+      ],
+      "en",
+    );
+    expect(groupedAlerts).toHaveLength(1);
+    expect(groupedAlerts[0].title).toBe("Frost protection active (2 rooms)");
+    expect(groupedAlerts[0].detail).toContain("Living, Bedroom");
 
     expect(resolveDinEntityId(makeVentilationConcept())).toBe(
       "sensor.meltem_gateway_din_ventilation_coverage",

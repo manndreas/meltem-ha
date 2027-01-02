@@ -99,11 +99,16 @@ def _grid_columns(card_count: int) -> int:
     return 2 if card_count <= 2 or card_count == 4 else 3
 
 
-def _custom_card(card_type: str, **options: Any) -> dict[str, Any]:
+def _custom_card(
+    card_type: str,
+    *,
+    grid_columns: int | Literal["full"] = "full",
+    **options: Any,
+) -> dict[str, Any]:
     return {
         "type": card_type,
         "show_header": True,
-        "grid_options": {"columns": "full", "rows": "auto"},
+        "grid_options": {"columns": grid_columns, "rows": "auto"},
         **{key: value for key, value in options.items() if value is not None},
     }
 
@@ -244,9 +249,11 @@ def _room_card_config(
     include_navigation: bool = True,
     include_settings_link: bool = False,
     kpi_mode: _RoomKpiMode | None = None,
+    grid_columns: int | Literal["full"] = "full",
 ) -> dict[str, Any]:
     return _custom_card(
         CARD_TYPE_ROOM,
+        grid_columns=grid_columns,
         unit=room.key,
         layout=layout,
         kpi_mode=kpi_mode,
@@ -359,36 +366,52 @@ def _overview_view(
             include_settings_link=include_subview_links,
         )
     else:
-        max_columns = _grid_columns(len(ordered_rooms))
-        room_layout: _RoomCardLayout = (
-            "tile" if len(ordered_rooms) >= _OVERVIEW_TILE_THRESHOLD else "compact"
-        )
-        sections = [
-            _grid_section(
-                _custom_card(
-                    CARD_TYPE_HOUSE_CONTROL,
-                    cross_ventilation_path=(
-                        CROSS_VENTILATION_VIEW_PATH if include_subview_links else None
-                    ),
-                    room_navigation_enabled=True if include_subview_links else None,
-                    compact_alerts=True,
+        use_tiles = len(ordered_rooms) >= _OVERVIEW_TILE_THRESHOLD
+        max_columns = 2 if use_tiles else _grid_columns(len(ordered_rooms))
+        house_section = _grid_section(
+            _custom_card(
+                CARD_TYPE_HOUSE_CONTROL,
+                cross_ventilation_path=(
+                    CROSS_VENTILATION_VIEW_PATH if include_subview_links else None
                 ),
-                column_span=max_columns,
+                room_navigation_enabled=True if include_subview_links else None,
+                compact_alerts=True,
             ),
-            *(
-                _grid_section(
-                    _room_card_config(
-                        room,
-                        rooms=ordered_rooms,
-                        layout=room_layout,
-                        include_navigation=include_subview_links,
-                        include_settings_link=include_subview_links,
-                        kpi_mode="overview",
-                    )
+            column_span=max_columns,
+        )
+        if use_tiles:
+            # Group 7–16 room tiles into a shared multi-column section (2 tiles per section
+            # column -> 4 tiles/row across max_columns=2) to eliminate orphan 1-card sections.
+            tile_cards = [
+                _room_card_config(
+                    room,
+                    rooms=ordered_rooms,
+                    layout="tile",
+                    include_navigation=include_subview_links,
+                    include_settings_link=include_subview_links,
+                    kpi_mode="overview",
+                    grid_columns=6,
                 )
                 for room in ordered_rooms
-            ),
-        ]
+            ]
+            sections = [house_section, _grid_section(*tile_cards, column_span=max_columns)]
+        else:
+            sections = [
+                house_section,
+                *(
+                    _grid_section(
+                        _room_card_config(
+                            room,
+                            rooms=ordered_rooms,
+                            layout="compact",
+                            include_navigation=include_subview_links,
+                            include_settings_link=include_subview_links,
+                            kpi_mode="overview",
+                        )
+                    )
+                    for room in ordered_rooms
+                ),
+            ]
     return _sections_view(
         title=t(lang, "dashboard.view_overview"),
         path=OVERVIEW_VIEW_PATH,
