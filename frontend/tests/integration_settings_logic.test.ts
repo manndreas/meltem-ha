@@ -9,7 +9,9 @@ import {
   moveRoomOrderItem,
   orderedDraftRooms,
   parseOptionalNumber,
+  previewDinTargets,
   previewNominalAirflow,
+  previewTotalRoomVolume,
   validateIntegrationSettingsDraft,
 } from "../src/cards/integration_settings/integration-settings-logic.ts";
 import type { HomeAssistant, IntegrationSettingsPayload } from "../src/types.ts";
@@ -469,5 +471,87 @@ describe("integration-settings-logic", () => {
     expect(previewNominalAirflow({ ...draft, living_area_m2: "" })).toBeNull();
     expect(previewNominalAirflow({ ...draft, living_area_m2: "5" })).toBeNull();
     expect(previewNominalAirflow({ ...draft, living_area_m2: "1500" })).toBeNull();
+  });
+
+  it("computes 4-stage DIN target preview for living area, insulation levels, planner overrides, and invalid inputs", () => {
+    const payload = makePayload();
+    const draft = draftFromPayload(payload);
+
+    // High insulation (factor 0.30) and low insulation (factor 0.40) at 140 m² (base 132.8)
+    expect(previewDinTargets(draft)).toEqual({ fl: 40, rl: 93, nl: 133, il: 173 });
+    expect(previewDinTargets({ ...draft, din_insulation_level: "low" })).toEqual({
+      fl: 53,
+      rl: 93,
+      nl: 133,
+      il: 173,
+    });
+
+    // Partial planner override combined with living area
+    expect(
+      previewDinTargets({
+        ...draft,
+        planner_moisture_protection_m3h: "45",
+        planner_intensive_m3h: "180",
+      }),
+    ).toEqual({ fl: 45, rl: 93, nl: 133, il: 180 });
+
+    // All 4 planner values without living area
+    expect(
+      previewDinTargets({
+        ...draft,
+        living_area_m2: "",
+        planner_moisture_protection_m3h: "35.4",
+        planner_reduced_m3h: "75.6",
+        planner_nominal_m3h: "110.2",
+        planner_intensive_m3h: "145.8",
+      }),
+    ).toEqual({ fl: 35, rl: 76, nl: 110, il: 146 });
+
+    // Incomplete or invalid drafts return null
+    expect(previewDinTargets({ ...draft, living_area_m2: "" })).toBeNull();
+    expect(
+      previewDinTargets({ ...draft, living_area_m2: "", planner_nominal_m3h: "120" }),
+    ).toBeNull();
+    expect(previewDinTargets({ ...draft, living_area_m2: "5" })).toBeNull();
+    expect(previewDinTargets({ ...draft, living_area_m2: "1200" })).toBeNull();
+    expect(previewDinTargets({ ...draft, living_area_m2: "abc" })).toBeNull();
+    expect(previewDinTargets({ ...draft, planner_reduced_m3h: "abc" })).toBeNull();
+    expect(previewDinTargets({ ...draft, planner_reduced_m3h: "0" })).toBeNull();
+    expect(previewDinTargets({ ...draft, planner_intensive_m3h: "5000" })).toBeNull();
+    expect(previewDinTargets({ ...draft, planner_moisture_protection_m3h: "150" })).toBeNull();
+  });
+
+  it("summarizes configured positive room volumes and returns null when none are valid", () => {
+    const payload = makePayload();
+    const draft = draftFromPayload(payload);
+    expect(previewTotalRoomVolume(payload.rooms, draft)).toEqual({
+      totalM3: 105,
+      configured: 2,
+      total: 3,
+    });
+
+    // Fractional volumes round cleanly to 1 decimal; invalid/out-of-range/missing keys are ignored
+    expect(
+      previewTotalRoomVolume(payload.rooms, {
+        ...draft,
+        room_volumes_m3: {
+          living: "80,4",
+          bath: "25,2",
+          office: "0",
+        },
+      }),
+    ).toEqual({
+      totalM3: 105.6,
+      configured: 2,
+      total: 3,
+    });
+
+    expect(
+      previewTotalRoomVolume(payload.rooms, {
+        ...draft,
+        room_volumes_m3: { living: "abc", bath: "2500" },
+      }),
+    ).toBeNull();
+    expect(previewTotalRoomVolume([], draft)).toBeNull();
   });
 });

@@ -1099,23 +1099,55 @@ describe("MeltemUnitSettingsCard rendering & flat hairline layout", () => {
       "Standby, acoustics & LEDs",
     );
 
-    // Expand Standby -> renders Status LEDs subgroup with both steppers, quickChips [0, 10, 30, 180], and "0–180\u00a0s".
+    // Expand Standby -> renders timing note + Status LEDs subgroup with typed quick chips and data-chip-value.
     getSectionBtn(elIiEn, "standby").click();
     await elIiEn.updateComplete;
+    expect(requireEl(elIiEn, '[data-section-wrap="standby"] .us-note').textContent).toContain(
+      "samples room air",
+    );
     const modeLedField = requireEl(elIiEn, '[data-field-key="mode_led_on_time"]');
     const statusLedField = requireEl(elIiEn, '[data-field-key="status_led_on_time"]');
     expect(modeLedField.querySelector("input.us-num-input")).not.toBeNull();
     expect(modeLedField.querySelector("mv-airflow-slider")).toBeNull();
     expect(
       Array.from(modeLedField.querySelectorAll(".us-quick-chip")).map((c) => c.textContent?.trim()),
+    ).toEqual(["Off", "10 s", "30 s", "180 s"]);
+    expect(
+      Array.from(modeLedField.querySelectorAll(".us-quick-chip")).map((c) =>
+        c.getAttribute("data-chip-value"),
+      ),
     ).toEqual(["0", "10", "30", "180"]);
     expect(
       Array.from(statusLedField.querySelectorAll(".us-quick-chip")).map((c) =>
         c.textContent?.trim(),
       ),
-    ).toEqual(["0", "10", "30", "180"]);
+    ).toEqual(["Off", "10 s", "30 s", "180 s"]);
     expect(modeLedField.querySelector(".us-field-foot")?.textContent).toContain("0–180\u00a0s");
     expect(statusLedField.querySelector(".us-num-unit")?.textContent?.trim()).toBe("s");
+
+    // Expand Programs -> night_ventilation_duration uses hour quick chips ("3 h", "6 h", "8 h").
+    getSectionBtn(elIiEn, "programs").click();
+    await elIiEn.updateComplete;
+    const nightDurField = requireEl(elIiEn, '[data-field-key="night_ventilation_duration"]');
+    expect(
+      Array.from(nightDurField.querySelectorAll(".us-quick-chip")).map((c) =>
+        c.textContent?.trim(),
+      ),
+    ).toEqual(["3 h", "6 h", "8 h"]);
+
+    // Expand External 230 V input -> inline approx airflow on level slider + 1-line sequence summary.
+    getSectionBtn(elIiEn, "external_input").click();
+    await elIiEn.updateComplete;
+    const extLevelField = requireEl(elIiEn, '[data-field-key="external_input_level"]');
+    expect(extLevelField.classList.contains("has-inline-approx")).toBe(true);
+    expect(extLevelField.querySelector(".us-value-text")?.textContent?.trim()).toBe(
+      "60% · ≈ 60 m³/h",
+    );
+    expect(extLevelField.querySelector(".us-m3h-hint")).toBeNull();
+    expect(extLevelField.querySelector(".us-field-foot")).toBeNull();
+    expect(requireEl(elIiEn, ".us-ext-summary").textContent?.trim()).toBe(
+      "Signal on → 1\u00a0min delay → 60% (≈ 60 m³/h) → Signal off → 15\u00a0min run-on",
+    );
 
     // Expand Keypad -> verify M-WRG-II key order (1-3 -> Key 4 -> Intensive Key 5) and keypad lock summary.
     getSectionBtn(elIiEn, "keypad").click();
@@ -1180,6 +1212,20 @@ describe("MeltemUnitSettingsCard rendering & flat hairline layout", () => {
     expect(
       requireEl(elIiDe, '[data-field-key="mode_led_on_time"] .us-field-foot').textContent,
     ).toContain("0–180\u00a0s");
+    expect(
+      Array.from(
+        requireEl(elIiDe, '[data-field-key="mode_led_on_time"]').querySelectorAll(".us-quick-chip"),
+      ).map((c) => c.textContent?.trim()),
+    ).toEqual(["Aus", "10\u00a0s", "30\u00a0s", "180\u00a0s"]);
+    getSectionBtn(elIiDe, "programs").click();
+    await elIiDe.updateComplete;
+    expect(
+      Array.from(
+        requireEl(elIiDe, '[data-field-key="night_ventilation_duration"]').querySelectorAll(
+          ".us-quick-chip",
+        ),
+      ).map((c) => c.textContent?.trim()),
+    ).toEqual(["3\u00a0Std.", "6\u00a0Std.", "8\u00a0Std."]);
     elIiDe.remove();
 
     // 3) M-WRG-S: renders keypad_enabled, keeps "Standby & acoustics" in section & Copy panel, and omits LED steppers.
@@ -1714,5 +1760,85 @@ describe("MeltemUnitSettingsCard rendering & flat hairline layout", () => {
     expect(wideEl.shadowRoot?.querySelector("svg.us-curve-svg")?.getAttribute("viewBox")).toBe(
       "0 0 652 156",
     );
+  });
+
+  it("renders external 230 V sequence summary for instant start, immediate stop, zero max_airflow, and fallback quick chip units", async () => {
+    const extPayload = makeFullProfilePayload({
+      language: "en",
+      max_airflow: 0,
+      external_input_enabled: true,
+      external_input_settings: [
+        makeSettingField({
+          key: "external_input_level",
+          entity_id: "number.living_ext_level",
+          enabled: true,
+          value: 60,
+          min_value: 10,
+          max_value: 100,
+          step: 10,
+          unit: "%",
+        }),
+        makeSettingField({
+          key: "external_input_on_delay",
+          entity_id: "number.living_ext_delay",
+          enabled: true,
+          value: 0,
+          min_value: 0,
+          max_value: 240,
+          step: 1,
+          unit: "min",
+        }),
+        makeSettingField({
+          key: "external_input_run_on",
+          entity_id: "number.living_ext_run_on",
+          enabled: true,
+          value: 0,
+          min_value: 0,
+          max_value: 240,
+          step: 1,
+          unit: "%", // exercises generic integer quick-chip fallback
+        }),
+      ],
+    });
+    const el = mountSettingsCard(
+      { unit: "slave_2", language: "en", active_section: "external_input" },
+      makeMockHass({ callWS: async () => extPayload }),
+    );
+    await vi.waitFor(() => {
+      expect(el.shadowRoot?.querySelector(".us-ext-summary")).not.toBeNull();
+    });
+    expect(requireEl(el, ".us-ext-summary").textContent?.trim()).toBe(
+      "Signal on → immediately 60% → Signal off → stops immediately",
+    );
+    expect(
+      requireEl(el, '[data-field-key="external_input_level"]').classList.contains(
+        "has-inline-approx",
+      ),
+    ).toBe(false);
+    expect(
+      Array.from(
+        requireEl(el, '[data-field-key="external_input_run_on"]').querySelectorAll(
+          ".us-quick-chip",
+        ),
+      ).map((c) => c.textContent?.trim()),
+    ).toEqual(["10", "15", "30"]);
+    el.remove();
+
+    // Disabled external_input in single-section mode renders opt-in box with and without device_url.
+    const disabledExtEl = mountSettingsCard(
+      { unit: "slave_2", language: "en", active_section: "external_input" },
+      makeMockHass({
+        callWS: async () =>
+          makeFullProfilePayload({
+            external_input_enabled: false,
+            external_input_settings: [],
+            device_url: "/config/devices/device/dev_living",
+          }),
+      }),
+    );
+    await vi.waitFor(() => {
+      expect(disabledExtEl.shadowRoot?.querySelector(".us-optin-box")).not.toBeNull();
+    });
+    expect(disabledExtEl.shadowRoot?.querySelector(".us-optin-box a")).not.toBeNull();
   });
 });

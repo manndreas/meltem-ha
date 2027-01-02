@@ -129,6 +129,7 @@ import {
 import { UNIT_SETTINGS_STYLES } from "./unit-settings-styles.ts";
 
 const _APPLIED_EXPIRY_MS = 20_000;
+const _CONFIRMED_DISPLAY_MS = 4_000;
 
 let _cardInstanceCounter = 0;
 
@@ -209,6 +210,7 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
     _editingRaw: { state: true },
     _invalidRawKeys: { state: true },
     _appliedState: { state: true },
+    _visibleConfirmedKeys: { state: true },
     _expandedSections: { state: true },
     _saving: { state: true },
     _refreshing: { state: true },
@@ -232,6 +234,9 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
   private _lastDefaultExpandCurves: boolean | undefined;
   private _lastUnitKey: string | null = null;
   private _appliedExpiryTimer: ReturnType<typeof setTimeout> | null = null;
+  private readonly _confirmedSignatures = new Map<string, string>();
+  private readonly _confirmedEpoch = new Map<string, number>();
+  private readonly _confirmedTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private _saveGen = 0;
   private _refreshGen = 0;
   private _copyGen = 0;
@@ -243,6 +248,7 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
   declare private _editingRaw: Record<string, string>;
   declare private _invalidRawKeys: ReadonlySet<string>;
   declare private _appliedState: Record<string, AppliedSettingEntry>;
+  declare private _visibleConfirmedKeys: ReadonlySet<string>;
   declare private _expandedSections: ReadonlySet<UnitSettingsSectionId>;
   declare private _saving: boolean;
   declare private _refreshing: boolean;
@@ -266,6 +272,7 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
     this._editingRaw = {};
     this._invalidRawKeys = new Set();
     this._appliedState = {};
+    this._visibleConfirmedKeys = new Set();
     this._expandedSections = new Set();
     this._saving = false;
     this._refreshing = false;
@@ -347,6 +354,7 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
       this._actionError = null;
     }
     this._pruneAppliedFromPayload(payload);
+    this._syncConfirmedVisibility(payload);
 
     // Auto-close copy panel when no copy targets remain (unless a copy run is in progress).
     if (payload.copy_targets.length === 0 && !this._copying && this._copyOpen) {
@@ -438,6 +446,77 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
     }
   }
 
+  private _clearConfirmedTimers(): void {
+    for (const timer of this._confirmedTimers.values()) {
+      clearTimeout(timer);
+    }
+    this._confirmedTimers.clear();
+  }
+
+  private _syncConfirmedVisibility(payload: UnitSettingsPayload): void {
+    const activeConfirmed = new Map<string, string>();
+    for (const field of allSettingFields(payload)) {
+      if (field.write_status === "confirmed") {
+        const epoch = this._confirmedEpoch.get(field.key) ?? 0;
+        activeConfirmed.set(
+          field.key,
+          `${epoch}|${String(field.value)}|${field.write_status_detail ?? ""}`,
+        );
+      }
+    }
+    for (const field of allSwitchFields(payload)) {
+      if (field.write_status === "confirmed") {
+        const epoch = this._confirmedEpoch.get(field.key) ?? 0;
+        activeConfirmed.set(
+          field.key,
+          `${epoch}|${String(field.value)}|${field.write_status_detail ?? ""}`,
+        );
+      }
+    }
+
+    let nextVisible: Set<string> | null = null;
+    const ensureNext = (): Set<string> => {
+      if (!nextVisible) nextVisible = new Set(this._visibleConfirmedKeys);
+      return nextVisible;
+    };
+
+    for (const key of [...this._confirmedSignatures.keys()]) {
+      if (!activeConfirmed.has(key)) {
+        this._confirmedSignatures.delete(key);
+        const timer = this._confirmedTimers.get(key);
+        if (timer !== undefined) {
+          clearTimeout(timer);
+          this._confirmedTimers.delete(key);
+        }
+        if (this._visibleConfirmedKeys.has(key)) {
+          ensureNext().delete(key);
+        }
+      }
+    }
+
+    for (const [key, sig] of activeConfirmed) {
+      if (this._confirmedSignatures.get(key) === sig) continue;
+      this._confirmedSignatures.set(key, sig);
+      ensureNext().add(key);
+      const prevTimer = this._confirmedTimers.get(key);
+      if (prevTimer !== undefined) {
+        clearTimeout(prevTimer);
+      }
+      const timer = setTimeout(() => {
+        this._confirmedTimers.delete(key);
+        const updated = new Set(this._visibleConfirmedKeys);
+        updated.delete(key);
+        this._visibleConfirmedKeys = updated;
+      }, _CONFIRMED_DISPLAY_MS);
+      unrefTimer(timer);
+      this._confirmedTimers.set(key, timer);
+    }
+
+    if (nextVisible) {
+      this._visibleConfirmedKeys = nextVisible;
+    }
+  }
+
   private _syncAppliedExpiryTimer(): void {
     this._clearAppliedExpiryTimer();
     const entries = Object.values(this._appliedState);
@@ -488,7 +567,11 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
     this._editingPreDraft.clear();
     this._sliderPreDrag.clear();
     this._clearAppliedExpiryTimer();
+    this._clearConfirmedTimers();
+    this._visibleConfirmedKeys = new Set();
     if (clearDrafts) {
+      this._confirmedSignatures.clear();
+      this._confirmedEpoch.clear();
       this._drafts = {};
       this._appliedState = {};
       this._actionError = null;
@@ -1092,6 +1175,10 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
 
     this._saving = true;
     this._actionError = null;
+    for (const write of writes) {
+      this._confirmedEpoch.set(write.key, (this._confirmedEpoch.get(write.key) ?? 0) + 1);
+      this._confirmedSignatures.delete(write.key);
+    }
 
     try {
       await hass.callWS(msg);
@@ -1440,6 +1527,7 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
       formatValueWithUnit: (value, unit) => this._formatValueWithUnit(value, unit),
       formatInputValue: (field, value) => this._formatInputValue(field, value),
       worstSectionWriteIssue: (data, keys) => this._worstSectionWriteIssue(data, keys),
+      isConfirmedVisible: (key) => this._visibleConfirmedKeys.has(key),
       sectionSummary: (sectionId, data, applied) => this._sectionSummary(sectionId, data, applied),
       onStep: (field, direction) => this._onStep(field, direction),
       onQuickChip: (field, value) => this._onQuickChip(field, value),
