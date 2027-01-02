@@ -640,8 +640,8 @@ export const SCHEDULE_STYLES = css`
       flex: none;
       width: min(440px, calc(100cqi - 32px));
       max-width: min(440px, calc(100vw - 24px));
-      border: 1px solid var(--mv-divider);
-      background: var(--mv-surface-card);
+      border: 1px solid var(--mv-border-overlay);
+      background: var(--mv-surface-overlay);
       box-shadow: var(--mv-shadow-popover);
     }
 
@@ -664,6 +664,9 @@ export const SCHEDULE_STYLES = css`
       margin-top: 0;
       padding: 12px 14px;
       border-radius: var(--mv-radius-l);
+      border: 1px solid var(--mv-border-overlay);
+      border-inline-start: 3px solid var(--mv-error-accent);
+      background: var(--mv-surface-overlay);
       box-shadow: var(--mv-shadow-popover);
     }
 
@@ -677,8 +680,8 @@ export const SCHEDULE_STYLES = css`
       flex: none;
       width: min(440px, calc(100cqi - 32px));
       max-width: min(440px, calc(100vw - 24px));
-      border: 1px solid var(--mv-divider);
-      background: var(--mv-surface-card);
+      border: 1px solid var(--mv-border-overlay);
+      background: var(--mv-surface-overlay);
       box-shadow: var(--mv-shadow-popover);
     }
 

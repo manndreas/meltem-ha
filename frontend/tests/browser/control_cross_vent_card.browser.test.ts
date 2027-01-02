@@ -127,19 +127,34 @@ describe("Meltem cross-ventilation control card in real Chromium", () => {
       expect(stageSvg.querySelectorAll("text")).toHaveLength(0);
       expect(stageSvg.classList.contains("is-xray")).toBe(true);
       const stagePillEl = requireEl(card.shadowRoot, ".mv-cv-stage .mv-hf-balance-pill");
+      const stageCanvasRect = rectOf(card.shadowRoot, ".mv-cv-stage .mv-hf-canvas");
       const stageSupRect = rectOf(card.shadowRoot, ".mv-cv-stage-side.is-supply");
       const stagePillRect = stagePillEl.getBoundingClientRect();
       const stageExtRect = rectOf(card.shadowRoot, ".mv-cv-stage-side.is-extract");
       const houseRect = rectOf(card.shadowRoot, ".mv-cv-stage-house");
-      expect(houseRect.top).toBeGreaterThanOrEqual(
-        Math.max(stageSupRect.bottom, stageExtRect.bottom) - 4,
-      );
-      if (rtl) {
-        expect(stageExtRect.right).toBeLessThanOrEqual(stagePillRect.left + 1);
-        expect(stagePillRect.right).toBeLessThanOrEqual(stageSupRect.left + 1);
+      const bottomBarRect = rectOf(card.shadowRoot, ".mv-cv-stage .mv-hf-bottom-bar");
+      expect(bottomBarRect.top).toBeGreaterThanOrEqual(houseRect.bottom - 2);
+      expect(stagePillRect.top).toBeGreaterThanOrEqual(bottomBarRect.bottom - 2);
+      if (stageCanvasRect.width >= 440) {
+        const supMidY = (stageSupRect.top + stageSupRect.bottom) / 2;
+        const extMidY = (stageExtRect.top + stageExtRect.bottom) / 2;
+        expect(Math.abs(supMidY - extMidY)).toBeLessThanOrEqual(2);
+        expect(supMidY).toBeGreaterThan(houseRect.top + 30);
+        expect(supMidY).toBeLessThan(houseRect.bottom - 30);
+        if (rtl) {
+          expect(stageExtRect.right).toBeLessThan(stageSupRect.left);
+        } else {
+          expect(stageSupRect.right).toBeLessThan(stageExtRect.left);
+        }
       } else {
-        expect(stageSupRect.right).toBeLessThanOrEqual(stagePillRect.left + 1);
-        expect(stagePillRect.right).toBeLessThanOrEqual(stageExtRect.left + 1);
+        expect(houseRect.top).toBeGreaterThanOrEqual(
+          Math.max(stageSupRect.bottom, stageExtRect.bottom) - 4,
+        );
+        if (rtl) {
+          expect(stageExtRect.right).toBeLessThanOrEqual(stageSupRect.left + 1);
+        } else {
+          expect(stageSupRect.right).toBeLessThanOrEqual(stageExtRect.left + 1);
+        }
       }
       for (const sel of [
         ".mv-cv-stage-label",

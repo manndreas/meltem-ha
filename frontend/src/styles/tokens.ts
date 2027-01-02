@@ -44,8 +44,10 @@ export const MV_TOKENS = css`
     --mv-radius-card: var(--ha-card-border-radius, var(--ha-border-radius-lg, 12px));
     --mv-radius-pill: var(--ha-border-radius-pill, 9999px);
 
-    /* Dividers & form control borders */
+    /* Dividers, elevated HA-native overlays & form control borders */
     --mv-divider: var(--divider-color, rgba(127, 127, 127, 0.24));
+    --mv-surface-overlay: var(--ha-dialog-surface-background, var(--mv-surface-card));
+    --mv-border-overlay: var(--ha-card-border-color, var(--mv-divider));
     --mv-border-strong: color-mix(
       in srgb,
       var(--mv-divider) 84%,
@@ -1328,7 +1330,7 @@ export const MV_CONFIRM_BAR_STYLES = css`
     min-width: 0;
     padding: 9px 11px;
     border-radius: var(--mv-radius-m);
-    border: 1px solid color-mix(in srgb, var(--primary-color, #03a9f4) 42%, transparent);
+    border: none;
     background: var(--mv-active-fill);
     font-size: var(--mv-font-m);
     line-height: var(--mv-lh-normal);
@@ -1338,12 +1340,10 @@ export const MV_CONFIRM_BAR_STYLES = css`
   }
 
   .mv-confirm-bar.is-warn {
-    border-color: color-mix(in srgb, var(--warning-color, #ffa600) 45%, transparent);
     background: var(--mv-tint-warn);
   }
 
   .mv-confirm-bar.is-danger {
-    border-color: color-mix(in srgb, var(--error-color, #e53935) 42%, transparent);
     border-inline-start: 3px solid var(--mv-error-accent);
     background: var(--mv-tint-error);
   }
@@ -1370,7 +1370,7 @@ export const MV_CONFIRM_BAR_STYLES = css`
 
   @media (forced-colors: active) {
     .mv-confirm-bar {
-      border-color: CanvasText;
+      border: 1px solid CanvasText;
     }
 
     .mv-confirm-bar .mv-btn-tonal {
@@ -1669,8 +1669,8 @@ export const MV_MENU_STYLES = css`
     max-width: min(320px, calc(100vw - 24px));
     padding: 6px;
     border-radius: var(--mv-radius-m);
-    border: 1px solid var(--mv-divider);
-    background: var(--mv-surface-card);
+    border: 1px solid var(--mv-border-overlay);
+    background: var(--mv-surface-overlay);
     color: var(--primary-text-color, #212121);
     box-shadow: var(--mv-shadow-popover);
     animation: mv-panel-in var(--mv-dur-fast) var(--mv-ease-out) backwards;

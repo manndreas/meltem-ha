@@ -859,6 +859,7 @@ export class MeltemAirflowSlider extends LitElement {
               aria-describedby=${hasDescription ? "mv-slider-desc" : nothing}
               aria-invalid=${this.invalid ? "true" : nothing}
               aria-valuetext=${valueText}
+              title=${showMeasured && cleanMeasuredText ? cleanMeasuredText : nothing}
               @keydown=${this._onKeyDown}
               @pointerdown=${this._onPointerDown}
               @pointercancel=${this._onPointerCancel}

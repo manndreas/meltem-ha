@@ -1460,15 +1460,15 @@ export function dinLevelLabel(
 export function dinLevelIcon(level: VentilationLevelReached | null): string {
   switch (level) {
     case "below_moisture_protection":
-      return "mdi:alert-outline";
+      return "mdi:water-alert-outline";
     case "moisture_protection":
-      return "mdi:shield-check-outline";
+      return "mdi:water-check-outline";
     case "reduced":
-      return "mdi:fan-speed-1";
+      return "mdi:fan-chevron-down";
     case "nominal":
-      return "mdi:check-circle-outline";
+      return "mdi:fan";
     case "intensive":
-      return "mdi:fan-plus";
+      return "mdi:fan-chevron-up";
     case null:
       return "mdi:clock-outline";
   }

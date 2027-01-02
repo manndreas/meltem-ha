@@ -11,7 +11,7 @@ from __future__ import annotations
 import logging
 from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import pytest
 from homeassistant.config_entries import ConfigEntryState
@@ -762,7 +762,16 @@ async def test_mode_change_supersedes_unconfirmed_write_during_settle_delay(
         ]
         assert harness.confirmation("slave_2", "airflow_levels").status == "pending"
 
-        # Polling before the settle window elapses sees the old mode -> mismatch.
+        # Polling immediately inside the RF settle grace window sees (MANUAL, 41121=60) -> stays pending.
+        await harness.refresh_airflow("slave_2")
+        assert harness.confirmation("slave_2", "airflow_levels").status == "pending"
+
+        # Once the grace window has elapsed while the unit still has not settled, readback reports mismatch.
+        airflow_conf = harness.confirmation("slave_2", "airflow_levels")
+        harness.coordinator.write_confirmations.by_room["slave_2"]["airflow_levels"] = replace(
+            airflow_conf,
+            started_monotonic=(airflow_conf.started_monotonic or 0.0) - 5.0,
+        )
         await harness.refresh_airflow("slave_2")
         assert harness.confirmation("slave_2", "airflow_levels").status == "mismatch"
         assert harness.coordinator.write_confirmations.unhealthy("slave_2") is True

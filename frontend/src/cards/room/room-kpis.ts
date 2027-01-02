@@ -187,24 +187,35 @@ export function renderRoomKpisAndFooter(
 
   const dewPointEntity = cleanEntityId(data.entities.dew_point_extract_air);
   const dewPointUnit = resolveTemperatureUnit(hass, dewPointEntity);
+  const moldRisk = kpiMode !== "none" ? computeMoldRiskChip(data, room, lang, dewPointUnit) : null;
+  const suppressCompactElevatedMoldChip = compact && moldRisk?.level === "elevated";
   const humidity = finiteNumber(data.humidity_extract_air);
   if (showCoreClimate && data.supports_humidity && humidity !== null) {
-    const humidityTitle = formatHumidityKpiTooltip(
+    const baseHumidityTitle = formatHumidityKpiTooltip(
       data.dew_point_extract_air,
       room,
       lang,
       dewPointUnit,
     );
+    const humidityTitle = suppressCompactElevatedMoldChip
+      ? baseHumidityTitle
+        ? `${moldRisk.label}: ${moldRisk.tooltip} (${baseHumidityTitle})`
+        : `${moldRisk.label}: ${moldRisk.tooltip}`
+      : baseHumidityTitle;
     const dewPointSub = !compact
       ? formatDewPointShort(data.dew_point_extract_air, room, lang, dewPointUnit)
       : null;
     const humidityTone = view.effectiveAvailable
       ? humidityMoldTone(data.mold_risk, data.mold_risk_extract_air_moving)
       : "neutral";
+    const humidityIcon =
+      humidityTone === "warn" || humidityTone === "error"
+        ? "mdi:water-alert-outline"
+        : "mdi:water-percent";
     metrics.push(
       _renderMetricItem(
         host,
-        "mdi:water-percent",
+        humidityIcon,
         common.humidity,
         formatPercent(humidity, 0, lang),
         data.entities.humidity_extract_air,
@@ -304,8 +315,7 @@ export function renderRoomKpisAndFooter(
     );
   }
 
-  const moldRisk = kpiMode !== "none" ? computeMoldRiskChip(data, room, lang, dewPointUnit) : null;
-  if (moldRisk) {
+  if (moldRisk && !suppressCompactElevatedMoldChip) {
     const moldEntity =
       cleanEntityId(data.entities.mold_risk) ??
       cleanEntityId(data.entities.dew_point_extract_air) ??

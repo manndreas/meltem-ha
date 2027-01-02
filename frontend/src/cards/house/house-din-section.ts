@@ -1,5 +1,5 @@
 /**
- * Stateless DIN 1946-6 ventilation concept & diagnostics section template
+ * Stateless DIN 1946-6 ventilation concept trigger and modal dialog templates
  * for `custom:meltem-house-control-card`.
  */
 
@@ -27,6 +27,7 @@ import {
   dinLevelLabel,
   dinLevelTone,
   dinStageConfirmAction,
+  dinStageKeyFromConfirmAction,
   dinStageSegmentFills,
   formatDinHouseAirChange,
   formatDinSourceLabel,
@@ -68,18 +69,91 @@ function _formatDinStageConfirmText(
   });
 }
 
-export function renderHouseVentilationConcept(opts: {
+function _dinHeaderMeta(
+  data: HouseOverviewPayload,
+  lang: string,
+  house: HouseLabels,
+  common: CommonLabels,
+) {
+  const concept = data.ventilation_concept;
+  if (!concept) return null;
+  const levelTone = dinLevelTone(concept.level_reached);
+  const levelLabel = dinLevelLabel(concept.level_reached, house, common);
+  const levelIcon = dinLevelIcon(concept.level_reached);
+  const coverage = computeDinCoverage(concept, house, lang);
+  const levelChipToneCls =
+    concept.level_reached === null
+      ? "is-muted tone-neutral"
+      : levelTone === "neutral"
+        ? "tone-neutral"
+        : `is-${levelTone}`;
+  return { concept, levelTone, levelLabel, levelIcon, coverage, levelChipToneCls };
+}
+
+/** Render the compact DIN 1946-6 status trigger beneath the "All units" controls. */
+export function renderHouseDinTrigger(opts: {
+  readonly data: HouseOverviewPayload;
+  readonly dinOpen: boolean;
+  readonly lang: string;
+  readonly house: HouseLabels;
+  readonly common: CommonLabels;
+  readonly onOpenDinDialog: () => void;
+}): TemplateResult | typeof nothing {
+  const { data, dinOpen, lang, house, common, onOpenDinDialog } = opts;
+  const meta = _dinHeaderMeta(data, lang, house, common);
+  if (!meta) return nothing;
+
+  return html`
+    <button
+      type="button"
+      class="hc-din-trigger"
+      aria-haspopup="dialog"
+      aria-expanded=${dinOpen ? "true" : "false"}
+      @click=${onOpenDinDialog}
+    >
+      <span class="hc-din-trigger-start">
+        <ha-icon
+          class="hc-din-title-icon"
+          icon="mdi:home-analytics"
+          aria-hidden="true"
+        ></ha-icon>
+        <span class="hc-din-title">${house.din_section_title}</span>
+      </span>
+      <span class="hc-din-trigger-end">
+        <span class="mv-chip is-compact hc-din-level-badge ${meta.levelChipToneCls}">
+          <ha-icon icon=${meta.levelIcon} aria-hidden="true"></ha-icon>
+          <span>${meta.levelLabel}</span>
+        </span>
+        ${
+          meta.coverage.label !== null
+            ? html`<span class="hc-din-summary-cov">${meta.coverage.label}</span>`
+            : nothing
+        }
+        <ha-icon
+          class="hc-din-trigger-chevron"
+          icon="mdi:chevron-right"
+          aria-hidden="true"
+        ></ha-icon>
+      </span>
+    </button>
+  `;
+}
+
+/** Render the native `<dialog>` modal holding the DIN 1946-6 stages and air change rates. */
+export function renderHouseDinDialog(opts: {
   readonly host: HTMLElement;
   readonly data: HouseOverviewPayload;
   readonly allowRoomNav: boolean;
-  readonly dinExpanded: boolean;
+  readonly dinOpen: boolean;
   readonly confirm: ConfirmActionController<HouseConfirmAction>;
   readonly controlsDisabled: boolean;
   readonly busy: boolean;
   readonly lang: string;
   readonly house: HouseLabels;
   readonly common: CommonLabels;
-  readonly onToggleDinExpanded: (open: boolean) => void;
+  readonly onCloseDinDialog: () => void;
+  readonly onCancelDinDialog: (ev: Event) => void;
+  readonly onDinDialogClosed: () => void;
   readonly onSelectDinStage: (stageKey: DinStageKey) => void;
   readonly onConfirmDinStage: (stage: DinTargetStage, plan: DinStageApplyPlan) => void;
 }): TemplateResult | typeof nothing {
@@ -87,24 +161,23 @@ export function renderHouseVentilationConcept(opts: {
     host,
     data,
     allowRoomNav,
-    dinExpanded,
+    dinOpen,
     confirm,
     controlsDisabled,
     busy,
     lang,
     house,
     common,
-    onToggleDinExpanded,
+    onCloseDinDialog,
+    onCancelDinDialog,
+    onDinDialogClosed,
     onSelectDinStage,
     onConfirmDinStage,
   } = opts;
-  const concept = data.ventilation_concept;
-  if (!concept) return nothing;
+  const meta = _dinHeaderMeta(data, lang, house, common);
+  if (!meta) return nothing;
+  const { concept, levelTone, levelLabel, levelIcon, coverage, levelChipToneCls } = meta;
 
-  const levelTone = dinLevelTone(concept.level_reached);
-  const levelLabel = dinLevelLabel(concept.level_reached, house, common);
-  const levelIcon = dinLevelIcon(concept.level_reached);
-  const coverage = computeDinCoverage(concept, house, lang);
   const stages = buildDinTargetStages(concept, house, common, lang);
   const segmentFills = dinStageSegmentFills(concept);
   const targetRatioLabel = formatDinTargetRatio(concept, house, common, lang);
@@ -115,13 +188,6 @@ export function renderHouseVentilationConcept(opts: {
   const houseAchSummary = formatDinHouseAirChange(concept, house, lang);
   const entityId = resolveDinEntityId(concept);
   const hasCurrentFlow = isFiniteNumber(concept.current_airflow_m3h);
-
-  const levelChipToneCls =
-    concept.level_reached === null
-      ? "is-muted tone-neutral"
-      : levelTone === "neutral"
-        ? "tone-neutral"
-        : `is-${levelTone}`;
 
   const showSegBar = hasCurrentFlow && stages.length > 0;
   const displayedFills = stages.map((stage) => segmentFills[_DIN_STAGE_INDEX[stage.key]]);
@@ -142,92 +208,147 @@ export function renderHouseVentilationConcept(opts: {
       : null;
   const showStandaloneAchGuide = roomAchItems.length > 0 && houseAchTooltip === null;
 
+  const activeConfirmStageKey = dinStageKeyFromConfirmAction(confirm.pending);
+  const activeConfirmStage =
+    activeConfirmStageKey !== null
+      ? (stages.find((stage) => stage.key === activeConfirmStageKey) ?? null)
+      : null;
+  const activeConfirmPlan =
+    activeConfirmStage !== null ? planDinStageAirflow(data, activeConfirmStage.airflowM3h) : null;
+
   return html`
-    <details
-      class="hc-din-disclosure"
-      ?open=${dinExpanded}
-      @toggle=${(ev: Event) => {
-        const el = ev.currentTarget as HTMLDetailsElement | null;
-        if (el) onToggleDinExpanded(el.open);
+    <dialog
+      class="mv-dialog hc-din-dialog"
+      aria-labelledby=${dinOpen ? "mv-house-din-dialog-title" : nothing}
+      @cancel=${onCancelDinDialog}
+      @close=${onDinDialogClosed}
+      @click=${(ev: MouseEvent) => {
+        if (ev.target === ev.currentTarget && !busy) {
+          onCloseDinDialog();
+        }
       }}
     >
-      <summary class="hc-din-summary">
-        <span class="hc-din-summary-start">
-          <ha-icon
-            class="hc-din-title-icon"
-            icon="mdi:home-analytics"
-            aria-hidden="true"
-          ></ha-icon>
-          <span class="hc-din-title">${house.din_section_title}</span>
-        </span>
-        <span class="hc-din-summary-end">
-          <span class="mv-chip is-compact hc-din-level-badge ${levelChipToneCls}">
-            <ha-icon icon=${levelIcon} aria-hidden="true"></ha-icon>
-            <span>${levelLabel}</span>
-          </span>
-          ${
-            coverage.label !== null
-              ? html`<span class="hc-din-summary-cov">${coverage.label}</span>`
-              : nothing
-          }
-        </span>
-      </summary>
-
-      <div class="hc-din-body">
-        ${
-          underVentBanner !== null
-            ? hasTopUnderVentAlert
-              ? html`
-                  <div class="hc-din-under-vent-note">
-                    <ha-icon icon="mdi:clock-alert-outline" aria-hidden="true"></ha-icon>
-                    <span>${underVentBanner}</span>
-                  </div>
-                `
-              : renderAlertRow({
-                  severity: "warning",
-                  icon: "mdi:alert-outline",
-                  title: underVentBanner,
-                })
-            : nothing
-        }
-
-        ${
-          !hasCurrentFlow
-            ? html`
-                <div class="hc-din-waiting">
-                  <ha-icon icon="mdi:clock-outline" aria-hidden="true"></ha-icon>
-                  <span>${house.din_waiting_totals}</span>
+      ${
+        dinOpen
+          ? html`
+              <div class="mv-dialog-surface hc-din-dialog-surface">
+                <div class="hc-din-dialog-head">
+                  <span class="hc-din-dialog-title-row">
+                    <ha-icon
+                      class="hc-din-title-icon"
+                      icon="mdi:home-analytics"
+                      aria-hidden="true"
+                    ></ha-icon>
+                    <h2 id="mv-house-din-dialog-title" class="mv-dialog-title hc-din-dialog-title">
+                      ${house.din_section_title}
+                    </h2>
+                  </span>
+                  <button
+                    type="button"
+                    class="mv-icon-btn hc-din-dialog-close"
+                    aria-label=${common.close}
+                    title=${common.close}
+                    ?disabled=${busy}
+                    @click=${onCloseDinDialog}
+                  >
+                    <ha-icon icon="mdi:close" aria-hidden="true"></ha-icon>
+                  </button>
                 </div>
-              `
-            : nothing
-        }
 
-        ${
-          targetRatioLabel !== null || entityId !== null || showSegBar
-            ? html`
-                <div class="hc-din-progress-block">
+                <div class="hc-din-body">
                   ${
-                    targetRatioLabel !== null || entityId !== null
+                    underVentBanner !== null
+                      ? hasTopUnderVentAlert
+                        ? html`
+                            <div class="hc-din-under-vent-note">
+                              <ha-icon icon="mdi:clock-alert-outline" aria-hidden="true"></ha-icon>
+                              <span>${underVentBanner}</span>
+                            </div>
+                          `
+                        : renderAlertRow({
+                            severity: "warning",
+                            icon: "mdi:alert-outline",
+                            title: underVentBanner,
+                          })
+                      : nothing
+                  }
+
+                  ${
+                    !hasCurrentFlow
                       ? html`
-                          <div class="hc-din-progress-head">
+                          <div class="hc-din-waiting">
+                            <ha-icon icon="mdi:clock-outline" aria-hidden="true"></ha-icon>
+                            <span>${house.din_waiting_totals}</span>
+                          </div>
+                        `
+                      : nothing
+                  }
+
+                  ${
+                    targetRatioLabel !== null || entityId !== null || showSegBar
+                      ? html`
+                          <div class="hc-din-progress-block">
+                            <div class="hc-din-progress-head">
+                              ${
+                                targetRatioLabel !== null
+                                  ? html`<span class="hc-din-current-flow">${targetRatioLabel}</span>`
+                                  : nothing
+                              }
+                              <span class="hc-din-progress-end">
+                                <span class="mv-chip is-compact hc-din-level-badge ${levelChipToneCls}">
+                                  <ha-icon icon=${levelIcon} aria-hidden="true"></ha-icon>
+                                  <span>${levelLabel}</span>
+                                </span>
+                                ${
+                                  coverage.label !== null
+                                    ? html`<span class="hc-din-summary-cov">${coverage.label}</span>`
+                                    : nothing
+                                }
+                                ${
+                                  entityId !== null
+                                    ? html`
+                                        <button
+                                          type="button"
+                                          class="hc-din-details-btn"
+                                          title=${common.open_details}
+                                          aria-label=${`${house.din_details_btn}${formatDashSep(lang)}${house.din_section_title}`}
+                                          @click=${() => {
+                                            onCloseDinDialog();
+                                            dispatchMoreInfo(host, entityId);
+                                          }}
+                                        >
+                                          <span>${house.din_details_btn}</span>
+                                          <ha-icon icon="mdi:open-in-new" aria-hidden="true"></ha-icon>
+                                        </button>
+                                      `
+                                    : nothing
+                                }
+                              </span>
+                            </div>
                             ${
-                              targetRatioLabel !== null
-                                ? html`<span class="hc-din-current-flow">${targetRatioLabel}</span>`
-                                : nothing
-                            }
-                            ${
-                              entityId !== null
+                              showSegBar
                                 ? html`
-                                    <button
-                                      type="button"
-                                      class="hc-din-details-btn"
-                                      title=${common.open_details}
-                                      aria-label=${`${house.din_details_btn}${formatDashSep(lang)}${house.din_section_title}`}
-                                      @click=${() => dispatchMoreInfo(host, entityId)}
+                                    <div
+                                      class="hc-din-seg-track"
+                                      role="progressbar"
+                                      aria-label=${progressAriaLabel}
+                                      aria-valuemin="0"
+                                      aria-valuemax="100"
+                                      aria-valuenow=${stageProgressNow}
+                                      style=${stageColsStyle}
                                     >
-                                      <span>${house.din_details_btn}</span>
-                                      <ha-icon icon="mdi:open-in-new" aria-hidden="true"></ha-icon>
-                                    </button>
+                                      ${stages.map((stage) => {
+                                        const fill = segmentFills[_DIN_STAGE_INDEX[stage.key]];
+                                        return html`
+                                          <span class="hc-din-seg" data-stage=${stage.key}>
+                                            <span
+                                              class="hc-din-seg-fill tone-${levelTone}"
+                                              style=${`inline-size: ${fill}%;`}
+                                            ></span>
+                                          </span>
+                                        `;
+                                      })}
+                                    </div>
                                   `
                                 : nothing
                             }
@@ -235,245 +356,241 @@ export function renderHouseVentilationConcept(opts: {
                         `
                       : nothing
                   }
+
                   ${
-                    showSegBar
+                    stages.length > 0
                       ? html`
                           <div
-                            class="hc-din-seg-track"
-                            role="progressbar"
-                            aria-label=${progressAriaLabel}
-                            aria-valuemin="0"
-                            aria-valuemax="100"
-                            aria-valuenow=${stageProgressNow}
+                            class="hc-din-stages"
+                            role="group"
+                            aria-label=${house.din_stages_group_label}
                             style=${stageColsStyle}
                           >
                             ${stages.map((stage) => {
-                              const fill = segmentFills[_DIN_STAGE_INDEX[stage.key]];
+                              const plan = planDinStageAirflow(data, stage.airflowM3h);
+                              const confirmAction = dinStageConfirmAction(stage.key);
+                              const isConfirming = confirm.is(confirmAction) && plan !== null;
+                              const stageDisabled = controlsDisabled || plan === null;
+                              const stageStateCls = stage.isCurrent
+                                ? `is-current tone-${levelTone}`
+                                : stage.isReached
+                                  ? `is-reached tone-${levelTone}`
+                                  : "";
+
                               return html`
-                                <span class="hc-din-seg" data-stage=${stage.key}>
-                                  <span
-                                    class="hc-din-seg-fill tone-${levelTone}"
-                                    style=${`inline-size: ${fill}%;`}
-                                  ></span>
-                                </span>
+                                <button
+                                  type="button"
+                                  class="hc-din-stage ${stageStateCls} ${isConfirming ? "is-confirming" : ""}"
+                                  aria-current=${stage.isCurrent ? "step" : nothing}
+                                  aria-expanded=${isConfirming ? "true" : "false"}
+                                  aria-controls=${isConfirming ? "mv-house-din-confirm-bar" : nothing}
+                                  data-stage=${stage.key}
+                                  ?disabled=${stageDisabled}
+                                  @click=${() => onSelectDinStage(stage.key)}
+                                >
+                                  <span class="hc-din-stage-head">
+                                    <span class="hc-din-stage-title">
+                                      <ha-icon
+                                        class="hc-din-stage-icon"
+                                        icon=${dinLevelIcon(stage.level)}
+                                        aria-hidden="true"
+                                      ></ha-icon>
+                                      <span class="hc-din-stage-code">${stage.code}</span>
+                                      <span class="hc-din-stage-sep" aria-hidden="true">·</span>
+                                      <span class="hc-din-stage-name">${stage.label}</span>
+                                    </span>
+                                    ${
+                                      stage.isCurrent
+                                        ? html`
+                                            <ha-icon
+                                              class="hc-din-stage-check"
+                                              icon="mdi:check-circle"
+                                              aria-hidden="true"
+                                            ></ha-icon>
+                                          `
+                                        : stage.isReached
+                                          ? html`
+                                              <ha-icon
+                                                class="hc-din-stage-check"
+                                                icon="mdi:check"
+                                                aria-hidden="true"
+                                              ></ha-icon>
+                                              <span class="mv-sr-only"> (${house.din_stage_reached_sr})</span>
+                                            `
+                                          : nothing
+                                    }
+                                  </span>
+                                  <span class="hc-din-stage-val">${stage.formattedAirflow}</span>
+                                  <span class="hc-din-stage-desc">${stage.description}</span>
+                                </button>
                               `;
                             })}
                           </div>
                         `
                       : nothing
                   }
-                </div>
-              `
-            : nothing
-        }
 
-        ${
-          stages.length > 0
-            ? html`
-                <div
-                  class="hc-din-stages"
-                  role="group"
-                  aria-label=${house.din_stages_group_label}
-                  style=${stageColsStyle}
-                >
-                  ${stages.map((stage) => {
-                    const plan = planDinStageAirflow(data, stage.airflowM3h);
-                    const confirmAction = dinStageConfirmAction(stage.key);
-                    const isConfirming = confirm.is(confirmAction) && plan !== null;
-                    const stageDisabled = controlsDisabled || plan === null;
-                    const stageStateCls = stage.isCurrent
-                      ? `is-current tone-${levelTone}`
-                      : stage.isReached
-                        ? `is-reached tone-${levelTone}`
-                        : "";
-                    const confirmTitle = interpolateTemplate(house.din_stage_apply_label, {
-                      stage: stage.label,
-                    });
-
-                    return html`
-                      <div class="hc-din-stage-anchor" data-stage=${stage.key}>
-                        <button
-                          type="button"
-                          class="hc-din-stage ${stageStateCls} ${isConfirming ? "is-confirming" : ""}"
-                          aria-current=${stage.isCurrent ? "step" : nothing}
-                          aria-expanded=${isConfirming ? "true" : "false"}
-                          aria-controls=${isConfirming ? "mv-house-din-confirm-bar" : nothing}
-                          data-stage=${stage.key}
-                          ?disabled=${stageDisabled}
-                          @click=${() => onSelectDinStage(stage.key)}
-                        >
-                          <span class="hc-din-stage-head">
-                            <span class="hc-din-stage-title">
-                              <span class="hc-din-stage-code">${stage.code}</span>
-                              <span class="hc-din-stage-sep" aria-hidden="true">·</span>
-                              <span class="hc-din-stage-name">${stage.label}</span>
-                            </span>
-                            ${
-                              stage.isCurrent
-                                ? html`
-                                    <ha-icon
-                                      class="hc-din-stage-check"
-                                      icon="mdi:check-circle"
-                                      aria-hidden="true"
-                                    ></ha-icon>
-                                  `
-                                : stage.isReached
-                                  ? html`
-                                      <ha-icon
-                                        class="hc-din-stage-check"
-                                        icon="mdi:check"
-                                        aria-hidden="true"
-                                      ></ha-icon>
-                                      <span class="mv-sr-only"> (${house.din_stage_reached_sr})</span>
-                                    `
-                                  : nothing
-                            }
-                          </span>
-                          <span class="hc-din-stage-val">${stage.formattedAirflow}</span>
-                          <span class="hc-din-stage-desc">${stage.description}</span>
-                        </button>
-
-                        ${
-                          isConfirming && plan !== null
-                            ? html`
-                                <div
-                                  id="mv-house-din-confirm-bar"
-                                  class="mv-confirm-bar ${plan.reachesTarget ? "" : "is-warn"} mv-house-confirm-popout hc-din-confirm-popout"
-                                  role="region"
-                                  aria-label=${confirmTitle}
-                                  @keydown=${confirm.handleKeydown}
+                  ${
+                    activeConfirmStage !== null && activeConfirmPlan !== null
+                      ? (
+                          () => {
+                            const confirmTitle = interpolateTemplate(house.din_stage_apply_label, {
+                              stage: activeConfirmStage.label,
+                            });
+                            return html`
+                            <div
+                              id="mv-house-din-confirm-bar"
+                              class="mv-confirm-bar ${activeConfirmPlan.reachesTarget ? "" : "is-warn"} hc-din-confirm-bar"
+                              role="region"
+                              aria-label=${confirmTitle}
+                              @keydown=${confirm.handleKeydown}
+                            >
+                              <div class="hc-din-confirm-copy">
+                                <span class="hc-din-confirm-title">${confirmTitle}</span>
+                                <span class="hc-din-confirm-text">
+                                  ${_formatDinStageConfirmText(activeConfirmStage, activeConfirmPlan, house)}
+                                </span>
+                              </div>
+                              <div class="mv-confirm-actions">
+                                <button
+                                  type="button"
+                                  class="mv-btn-secondary mv-confirm-cancel"
+                                  ?disabled=${busy}
+                                  @click=${confirm.cancel}
                                 >
-                                  <div class="hc-din-confirm-copy">
-                                    <span class="hc-din-confirm-title">${confirmTitle}</span>
-                                    <span class="hc-din-confirm-text">
-                                      ${_formatDinStageConfirmText(stage, plan, house)}
-                                    </span>
-                                  </div>
-                                  <div class="mv-confirm-actions">
-                                    <button
-                                      type="button"
-                                      class="mv-btn-secondary mv-confirm-cancel"
-                                      ?disabled=${busy}
-                                      @click=${confirm.cancel}
-                                    >
-                                      ${common.cancel}
-                                    </button>
-                                    <button
-                                      type="button"
-                                      class="mv-btn-tonal hc-din-confirm-apply"
-                                      ?disabled=${controlsDisabled || busy}
-                                      @click=${() => onConfirmDinStage(stage, plan)}
-                                    >
-                                      <ha-icon icon="mdi:check" aria-hidden="true"></ha-icon>
-                                      <span>
-                                        ${interpolateTemplate(house.din_stage_confirm_btn, {
-                                          per_unit: plan.perUnitM3h,
-                                        })}
-                                      </span>
-                                    </button>
-                                  </div>
-                                </div>
-                              `
-                            : nothing
-                        }
-                      </div>
-                    `;
-                  })}
-                </div>
-              `
-            : nothing
-        }
+                                  ${common.cancel}
+                                </button>
+                                <button
+                                  type="button"
+                                  class="mv-btn-tonal hc-din-confirm-apply"
+                                  ?disabled=${controlsDisabled || busy}
+                                  @click=${() => onConfirmDinStage(activeConfirmStage, activeConfirmPlan)}
+                                >
+                                  <ha-icon icon="mdi:check" aria-hidden="true"></ha-icon>
+                                  <span>
+                                    ${interpolateTemplate(house.din_stage_confirm_btn, {
+                                      per_unit: activeConfirmPlan.perUnitM3h,
+                                    })}
+                                  </span>
+                                </button>
+                              </div>
+                            </div>
+                          `;
+                          }
+                        )()
+                      : nothing
+                  }
 
-        ${
-          roomAchItems.length > 0 || houseAchSummary !== null
-            ? html`
-                <div class="hc-din-ach-block">
-                  <div class="hc-din-ach-head">
-                    <span class="hc-din-ach-heading-wrap">
-                      <span class="hc-din-ach-heading">${house.din_room_ach_heading}</span>
-                      ${
-                        showStandaloneAchGuide
-                          ? html`
-                              <mv-tooltip
-                                .text=${house.din_ach_guide_tooltip}
-                                .label=${house.din_room_ach_heading}
-                              ></mv-tooltip>
-                            `
-                          : nothing
-                      }
-                    </span>
-                    ${
-                      houseAchSummary !== null
-                        ? html`
-                            <span class="hc-din-house-ach">
-                              <span
-                                class="hc-din-house-ach-text"
-                                title=${houseAchTooltip ?? nothing}
-                              >
-                                ${houseAchSummary.label}
+                  ${
+                    roomAchItems.length > 0 || houseAchSummary !== null
+                      ? html`
+                          <div class="hc-din-ach-block">
+                            <div class="hc-din-ach-head">
+                              <span class="hc-din-ach-heading-wrap">
+                                <span class="hc-din-ach-heading">${house.din_room_ach_heading}</span>
+                                ${
+                                  showStandaloneAchGuide
+                                    ? html`
+                                        <mv-tooltip
+                                          .text=${house.din_ach_guide_tooltip}
+                                          .label=${house.din_room_ach_heading}
+                                        ></mv-tooltip>
+                                      `
+                                    : nothing
+                                }
                               </span>
                               ${
-                                houseAchTooltip !== null
+                                houseAchSummary !== null
                                   ? html`
-                                      <mv-tooltip
-                                        .text=${houseAchTooltip}
-                                        .label=${houseAchSummary.label}
-                                      ></mv-tooltip>
+                                      <span class="hc-din-house-ach">
+                                        <span
+                                          class="hc-din-house-ach-text"
+                                          title=${houseAchTooltip ?? nothing}
+                                        >
+                                          ${houseAchSummary.label}
+                                        </span>
+                                        ${
+                                          houseAchTooltip !== null
+                                            ? html`
+                                                <mv-tooltip
+                                                  .text=${houseAchTooltip}
+                                                  .label=${houseAchSummary.label}
+                                                ></mv-tooltip>
+                                              `
+                                            : nothing
+                                        }
+                                      </span>
                                     `
                                   : nothing
                               }
-                            </span>
-                          `
-                        : nothing
-                    }
-                  </div>
-                  ${
-                    roomAchItems.length > 0
-                      ? html`
-                          <div class="hc-din-ach-chips">
-                            ${roomAchItems.map((room) => {
-                              const canNav = canNavigateRoom(room.navigationPath, allowRoomNav);
-                              const achEntityId = canNav ? undefined : (room.entityId ?? undefined);
-                              const isInteractive = canNav || Boolean(achEntityId);
-                              const bandLabel = roomAirChangeBandLabel(room.band, house);
-                              const chipTitle = `${room.label}${formatDashSep(lang)}${bandLabel}`;
-                              const bandCls = `hc-din-ach-chip ach-${room.band}`;
-                              return renderEntityChip(host, {
-                                icon: roomAirChangeBandIcon(room.band),
-                                label: html`<span>${room.label}</span><span class="mv-sr-only"> (${bandLabel})</span>`,
-                                title: chipTitle,
-                                compact: true,
-                                extraClass: isInteractive ? bandCls : `${bandCls} is-static`,
-                                onClick: canNav
-                                  ? () => navigateToLovelacePath(room.navigationPath, { host })
-                                  : undefined,
-                                entityId: achEntityId,
-                              });
-                            })}
+                            </div>
+                            ${
+                              roomAchItems.length > 0
+                                ? html`
+                                    <div class="hc-din-ach-chips">
+                                      ${roomAchItems.map((room) => {
+                                        const canNav = canNavigateRoom(
+                                          room.navigationPath,
+                                          allowRoomNav,
+                                        );
+                                        const achEntityId = canNav
+                                          ? undefined
+                                          : (room.entityId ?? undefined);
+                                        const isInteractive = canNav || Boolean(achEntityId);
+                                        const bandLabel = roomAirChangeBandLabel(room.band, house);
+                                        const chipTitle = `${room.label}${formatDashSep(lang)}${bandLabel}`;
+                                        const bandCls = `hc-din-ach-chip ach-${room.band}`;
+                                        return renderEntityChip(host, {
+                                          icon: roomAirChangeBandIcon(room.band),
+                                          label: html`<span>${room.label}</span><span class="mv-sr-only"> (${bandLabel})</span>`,
+                                          title: chipTitle,
+                                          compact: true,
+                                          extraClass: isInteractive
+                                            ? bandCls
+                                            : `${bandCls} is-static`,
+                                          onClick: canNav
+                                            ? () => {
+                                                onCloseDinDialog();
+                                                navigateToLovelacePath(room.navigationPath, {
+                                                  host,
+                                                });
+                                              }
+                                            : achEntityId
+                                              ? () => {
+                                                  onCloseDinDialog();
+                                                  dispatchMoreInfo(host, achEntityId);
+                                                }
+                                              : undefined,
+                                        });
+                                      })}
+                                    </div>
+                                  `
+                                : nothing
+                            }
                           </div>
                         `
                       : nothing
                   }
-                </div>
-              `
-            : nothing
-        }
 
-        <div class="hc-din-meta">
-          <span class="hc-din-source">${sourceLabel}</span>
-          ${
-            concept.area_outside_standard_range
-              ? html`
-                  <span class="hc-din-area-note">
-                    <ha-icon icon="mdi:information-outline" aria-hidden="true"></ha-icon>
-                    <span>${house.din_area_range_note}</span>
-                  </span>
-                `
-              : nothing
-          }
-          <span class="hc-din-disclaimer">${house.din_disclaimer}</span>
-        </div>
-      </div>
-    </details>
+                  <div class="hc-din-meta">
+                    <span class="hc-din-source">${sourceLabel}</span>
+                    ${
+                      concept.area_outside_standard_range
+                        ? html`
+                            <span class="hc-din-area-note">
+                              <ha-icon icon="mdi:information-outline" aria-hidden="true"></ha-icon>
+                              <span>${house.din_area_range_note}</span>
+                            </span>
+                          `
+                        : nothing
+                    }
+                    <span class="hc-din-disclaimer">${house.din_disclaimer}</span>
+                  </div>
+                </div>
+              </div>
+            `
+          : nothing
+      }
+    </dialog>
   `;
 }

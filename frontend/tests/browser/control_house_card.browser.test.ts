@@ -87,6 +87,7 @@ describe("Meltem house control card in real Chromium", () => {
       requireEl(card.shadowRoot, ".mv-flow-cell.is-extract .mv-flow-meta");
 
       const kpisRect = rectOf(card.shadowRoot, ".mv-house-kpis");
+      const canvasRect = rectOf(card.shadowRoot, ".mv-hf-canvas");
       const actionsRect = rectOf(card.shadowRoot, ".mv-actions-block");
       const supplyRect = rectOf(card.shadowRoot, ".mv-flow-cell.is-supply");
       const balanceRect = rectOf(card.shadowRoot, ".mv-hf-balance-pill");
@@ -94,17 +95,30 @@ describe("Meltem house control card in real Chromium", () => {
       const stageRect = rectOf(card.shadowRoot, ".mv-hf-stage");
       const bottomBarRect = rectOf(card.shadowRoot, ".mv-hf-bottom-bar");
 
-      // Top telemetry row stays horizontal above the isometric SVG stage and bottom pressure bar.
-      expect(stageRect.top).toBeGreaterThanOrEqual(
-        Math.max(supplyRect.bottom, extractRect.bottom) - 4,
-      );
       expect(bottomBarRect.top).toBeGreaterThanOrEqual(stageRect.bottom - 2);
-      if (rtl) {
-        expect(extractRect.right).toBeLessThanOrEqual(balanceRect.left + 1);
-        expect(balanceRect.right).toBeLessThanOrEqual(supplyRect.left + 1);
+      expect(balanceRect.top).toBeGreaterThanOrEqual(bottomBarRect.bottom - 2);
+      if (canvasRect.width >= 440) {
+        // Wide Iso Glass Stage: supply/extract sit dead-center on the laminar streams and balance pill sits below the pressure bar.
+        const supplyMidY = (supplyRect.top + supplyRect.bottom) / 2;
+        const extractMidY = (extractRect.top + extractRect.bottom) / 2;
+        expect(Math.abs(supplyMidY - extractMidY)).toBeLessThanOrEqual(2);
+        expect(supplyMidY).toBeGreaterThan(stageRect.top + 30);
+        expect(supplyMidY).toBeLessThan(stageRect.bottom - 30);
+        if (rtl) {
+          expect(extractRect.right).toBeLessThan(supplyRect.left);
+        } else {
+          expect(supplyRect.right).toBeLessThan(extractRect.left);
+        }
       } else {
-        expect(supplyRect.right).toBeLessThanOrEqual(balanceRect.left + 1);
-        expect(balanceRect.right).toBeLessThanOrEqual(extractRect.left + 1);
+        // Narrow/mobile layout: supply/extract stay horizontal above the isometric SVG stage.
+        expect(stageRect.top).toBeGreaterThanOrEqual(
+          Math.max(supplyRect.bottom, extractRect.bottom) - 4,
+        );
+        if (rtl) {
+          expect(extractRect.right).toBeLessThanOrEqual(supplyRect.left + 1);
+        } else {
+          expect(supplyRect.right).toBeLessThanOrEqual(extractRect.left + 1);
+        }
       }
 
       if (width >= 900) {
@@ -160,7 +174,9 @@ describe("Meltem house control card in real Chromium", () => {
       }
 
       if (rtl) {
-        expect(getComputedStyle(houseSvg).transform).toBe("matrix(-1, 0, 0, 1, 0, 0)");
+        expect(getComputedStyle(houseSvg).transform).toMatch(
+          /^matrix\(-[0-9.]+, 0, 0, [0-9.]+, 0, 0\)$/,
+        );
         expect(getComputedStyle(balancePillEl).transform).toBe("none");
       }
 
@@ -345,11 +361,12 @@ describe("Meltem house control card in real Chromium", () => {
       const supplyRect = rectOf(normal.card.shadowRoot, ".mv-flow-cell.is-supply");
       const pillRect = rectOf(normal.card.shadowRoot, ".mv-hf-balance-pill");
       const extractRect = rectOf(normal.card.shadowRoot, ".mv-flow-cell.is-extract");
-      expect(pillRect.left, `${normalLabel} pill clears supply`).toBeGreaterThanOrEqual(
-        supplyRect.right - 0.5,
-      );
-      expect(pillRect.right, `${normalLabel} pill clears extract`).toBeLessThanOrEqual(
+      const bottomBarRect = rectOf(normal.card.shadowRoot, ".mv-hf-bottom-bar");
+      expect(supplyRect.right, `${normalLabel} supply clears extract`).toBeLessThanOrEqual(
         extractRect.left + 0.5,
+      );
+      expect(pillRect.top, `${normalLabel} pill sits below balance bar`).toBeGreaterThanOrEqual(
+        bottomBarRect.bottom - 2,
       );
       assertNoOverflow(normal.haCard, normalLabel);
       normal.cleanup();
@@ -635,8 +652,8 @@ describe("Meltem house control card in real Chromium", () => {
     cleanup();
   });
 
-  it("meltem-house-control-card renders DIN 1946-6 ventilation concept disclosure, target levels, under-ventilation warning, room ACH chips, and entity more-info cleanly", async () => {
-    // 1. Unconfigured (ventilation_concept: null) renders no .hc-din-disclosure.
+  it("meltem-house-control-card renders DIN 1946-6 ventilation concept trigger, modal dialog, target levels, under-ventilation warning, room ACH chips, and entity more-info cleanly", async () => {
+    // 1. Unconfigured (ventilation_concept: null) renders no .hc-din-trigger or dialog.
     const unconfigured = await mountCard<MeltemHouseControlCard>({
       tag: "mv-browser-house-card",
       width: 960,
@@ -645,10 +662,11 @@ describe("Meltem house control card in real Chromium", () => {
       hass: makeBrowserHass(makeBrowserHousePayload({ ventilation_concept: null })),
       waitForSelector: ".mv-house-kpis",
     });
-    expect(unconfigured.card.shadowRoot?.querySelector(".hc-din-disclosure")).toBeNull();
+    expect(unconfigured.card.shadowRoot?.querySelector("button.hc-din-trigger")).toBeNull();
+    expect(unconfigured.card.shadowRoot?.querySelector("dialog.hc-din-dialog")).toBeNull();
     unconfigured.cleanup();
 
-    // 2. Configured DIN 1946-6 disclosure across mobile (LTR & RTL) and desktop (Dark).
+    // 2. Configured DIN 1946-6 trigger & modal across mobile (LTR & RTL) and desktop (Dark).
     const baseUnits = makeBrowserHousePayload().units;
     const configuredUnits = baseUnits.map((unit) => {
       if (unit.key === "slave_2") {
@@ -698,34 +716,35 @@ describe("Meltem house control card in real Chromium", () => {
         rtl,
         config: { show_header: true, room_navigation_enabled: true },
         hass: makeBrowserHass(configuredPayload),
-        waitForSelector: ".hc-din-disclosure",
+        waitForSelector: "button.hc-din-trigger",
       });
 
-      const details = requireEl<HTMLDetailsElement>(card.shadowRoot, "details.hc-din-disclosure");
-      const summary = requireEl<HTMLElement>(details, "summary.hc-din-summary");
-      expect(details.open, `${scLabel} starts collapsed`).toBe(false);
-      expectTouchTarget(summary, 24, `${scLabel} DIN summary`);
-      requireEl(summary, ".hc-din-level-badge.is-info");
-      requireEl(summary, ".hc-din-summary-cov");
-      assertNoOverflow(haCard, `${scLabel} collapsed`);
+      const trigger = requireEl<HTMLButtonElement>(card.shadowRoot, "button.hc-din-trigger");
+      const dialog = requireEl<HTMLDialogElement>(card.shadowRoot, "dialog.hc-din-dialog");
+      expect(dialog.open, `${scLabel} starts closed`).toBe(false);
+      expectTouchTarget(trigger, 24, `${scLabel} DIN trigger`);
+      requireEl(trigger, ".hc-din-level-badge.is-info");
+      requireEl(trigger, ".hc-din-summary-cov");
+      assertNoOverflow(haCard, `${scLabel} closed`);
 
-      // Expand via click on <summary>.
-      summary.click();
+      // Open modal via click on trigger.
+      trigger.click();
       await card.updateComplete;
-      expect(details.open, `${scLabel} opens on click`).toBe(true);
-      assertNoOverflow(haCard, `${scLabel} expanded`);
+      expect(dialog.open, `${scLabel} opens on click`).toBe(true);
+      const surface = requireEl<HTMLElement>(dialog, ".hc-din-dialog-surface");
+      assertNoOverflow(surface, `${scLabel} dialog open`);
 
-      // Collapse and re-expand via Enter on focused <summary>.
-      summary.focus();
+      // Close via Escape and reopen via Enter on focused trigger.
+      await userEvent.keyboard("{Escape}");
+      await card.updateComplete;
+      expect(dialog.open, `${scLabel} closes on Escape`).toBe(false);
+      trigger.focus();
       await userEvent.keyboard("{Enter}");
       await card.updateComplete;
-      expect(details.open, `${scLabel} collapses on Enter`).toBe(false);
-      await userEvent.keyboard("{Enter}");
-      await card.updateComplete;
-      expect(details.open, `${scLabel} expands on Enter`).toBe(true);
+      expect(dialog.open, `${scLabel} opens on Enter`).toBe(true);
 
       // 4-segment DIN stage progress track aligned to FL | RL | NL | IL with info tone for reduced.
-      const segTrack = requireEl<HTMLElement>(details, '.hc-din-seg-track[role="progressbar"]');
+      const segTrack = requireEl<HTMLElement>(dialog, '.hc-din-seg-track[role="progressbar"]');
       expect(segTrack.getAttribute("aria-valuemin")).toBe("0");
       expect(segTrack.getAttribute("aria-valuemax")).toBe("100");
       expect(segTrack.getAttribute("aria-label")?.trim()).not.toBe("");
@@ -742,12 +761,12 @@ describe("Meltem house control card in real Chromium", () => {
       );
 
       // Body header shows target ratio (current / nominal target) and Details button.
-      const ratioEl = requireEl(details, ".hc-din-current-flow");
+      const ratioEl = requireEl(dialog, ".hc-din-current-flow");
       expect(ratioEl.textContent).toContain("96");
       expect(ratioEl.textContent).toContain("120");
 
       // 4 target airflow levels render with aria-current="step" strictly on the active level ("rl").
-      const levelCards = Array.from(details.querySelectorAll<HTMLElement>(".hc-din-stage"));
+      const levelCards = Array.from(dialog.querySelectorAll<HTMLElement>(".hc-din-stage"));
       expect(levelCards, `${scLabel} 4 DIN target levels`).toHaveLength(4);
       expect(levelCards.map((el) => el.dataset.stage)).toEqual(["fl", "rl", "nl", "il"]);
       const currentLevels = levelCards.filter((el) => el.getAttribute("aria-current") === "step");
@@ -757,7 +776,7 @@ describe("Meltem house control card in real Chromium", () => {
       expect(currentLevels[0].classList.contains("tone-info")).toBe(true);
 
       // Whole-house ACH header readout + tooltip, and interactive vs static room ACH chips.
-      const houseAch = requireEl(details, ".hc-din-house-ach");
+      const houseAch = requireEl(dialog, ".hc-din-house-ach");
       expect(requireEl(houseAch, ".hc-din-house-ach-text").textContent).toContain("0,53");
       expect(requireEl(houseAch, ".hc-din-house-ach-text").textContent).toContain("180");
       const houseAchBubble = await toggleTooltip(
@@ -768,10 +787,9 @@ describe("Meltem house control card in real Chromium", () => {
       );
       expect(houseAchBubble.textContent).toContain("96");
       expect(houseAchBubble.textContent).toContain("180");
-      assertNoOverflow(haCard, `${scLabel} house ACH tooltip`);
       await toggleTooltip(houseAch, "mv-tooltip", false, `${scLabel} house ACH tooltip close`);
 
-      const achChips = Array.from(details.querySelectorAll<HTMLElement>(".hc-din-ach-chip"));
+      const achChips = Array.from(dialog.querySelectorAll<HTMLElement>(".hc-din-ach-chip"));
       expect(achChips, `${scLabel} room ACH chips`).toHaveLength(2);
       expect(achChips[0].tagName).toBe("BUTTON");
       expect(achChips[0].classList.contains("is-static")).toBe(false);
@@ -783,18 +801,20 @@ describe("Meltem house control card in real Chromium", () => {
       expect(achChips[1].textContent).toContain("Schlafzimmer");
 
       // Under-ventilation warning banner, source metadata, area note, and disclaimer render.
-      const warningBanner = requireEl(details, ".hc-din-body .mv-alert-row.sev-warning");
+      const warningBanner = requireEl(dialog, ".hc-din-body .mv-alert-row.sev-warning");
       expect(warningBanner.textContent).toContain("14,5");
-      expect(requireEl(details, ".hc-din-source").textContent?.trim()).not.toBe("");
-      expect(requireEl(details, ".hc-din-area-note").textContent?.trim()).not.toBe("");
-      expect(requireEl(details, ".hc-din-disclaimer").textContent?.trim()).not.toBe("");
+      expect(requireEl(dialog, ".hc-din-source").textContent?.trim()).not.toBe("");
+      expect(requireEl(dialog, ".hc-din-area-note").textContent?.trim()).not.toBe("");
+      expect(requireEl(dialog, ".hc-din-disclaimer").textContent?.trim()).not.toBe("");
 
-      // Clicking the DIN details button dispatches hass-more-info with the DIN coverage entity ID.
-      const detailsBtn = requireEl<HTMLButtonElement>(details, "button.hc-din-details-btn");
+      // Clicking the DIN details button closes the dialog and dispatches hass-more-info.
+      const detailsBtn = requireEl<HTMLButtonElement>(dialog, "button.hc-din-details-btn");
       expectTouchTarget(detailsBtn, 24, `${scLabel} DIN details btn`);
       const moreInfoSpy = vi.fn();
       card.addEventListener("hass-more-info", moreInfoSpy);
       detailsBtn.click();
+      await card.updateComplete;
+      expect(dialog.open, `${scLabel} details closes dialog`).toBe(false);
       expect(moreInfoSpy).toHaveBeenCalledTimes(1);
       expect((moreInfoSpy.mock.calls[0][0] as CustomEvent).detail).toEqual({
         entityId: "sensor.meltem_gateway_din_ventilation_coverage",
@@ -819,11 +839,11 @@ describe("Meltem house control card in real Chromium", () => {
           }),
         }),
       ),
-      waitForSelector: ".hc-din-disclosure",
+      waitForSelector: "button.hc-din-trigger",
     });
     const neutralBadge = requireEl(noHint.card.shadowRoot, ".hc-din-level-badge.tone-neutral");
     expect(parseRgba(getComputedStyle(neutralBadge).backgroundColor)[3]).toBeGreaterThan(0);
-    requireEl<HTMLElement>(noHint.card.shadowRoot, "summary.hc-din-summary").click();
+    requireEl<HTMLButtonElement>(noHint.card.shadowRoot, "button.hc-din-trigger").click();
     await noHint.card.updateComplete;
     expect(
       noHint.card.shadowRoot?.querySelector(".hc-din-body .mv-alert-row.sev-warning"),

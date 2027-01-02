@@ -1281,16 +1281,25 @@ describe("MeltemFilterMaintenanceCard DOM & interactions", () => {
     const card = mountCard<MeltemFilterMaintenanceCard>(CARD_TAG, { show_header: true }, hass);
 
     await vi.waitFor(() => {
-      expect(card.shadowRoot?.querySelector(".fm-guide-wrap .fm-guide-disclosure")).not.toBeNull();
+      expect(card.shadowRoot?.querySelector(".fm-guide-wrap .fm-guide-trigger")).not.toBeNull();
     });
 
-    const disclosure = card.shadowRoot!.querySelector<HTMLDetailsElement>(".fm-guide-disclosure")!;
-    expect(disclosure.open).toBe(false);
-    expect(disclosure.querySelector("summary h1, summary h2, summary h3, summary h4")).toBeNull();
-    expect(disclosure.querySelector(".fm-guide-icon")?.getAttribute("aria-hidden")).toBe("true");
+    const trigger = card.shadowRoot!.querySelector<HTMLButtonElement>("button.fm-guide-trigger")!;
+    const dialog = card.shadowRoot!.querySelector<HTMLDialogElement>("dialog.fm-guide-dialog")!;
+    expect(dialog.open).toBe(false);
+    expect(trigger.getAttribute("aria-haspopup")).toBe("dialog");
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    expect(trigger.querySelector("h1, h2, h3, h4")).toBeNull();
+    expect(trigger.querySelector(".fm-guide-icon")?.getAttribute("aria-hidden")).toBe("true");
+    expect(card.shadowRoot?.querySelector(".fm-guide-body")).toBeNull();
+
+    trigger.click();
+    await card.updateComplete;
+    expect(dialog.open).toBe(true);
+    expect(trigger.getAttribute("aria-expanded")).toBe("true");
 
     // Single series: no tablist, shows series heading, validated series shop link with opens_in_new_tab, Standard-Set bar, clickable article links, and labeled end-disc badges.
-    const bodyII = disclosure.querySelector(".fm-guide-body")!;
+    const bodyII = dialog.querySelector(".fm-guide-body")!;
     expect(bodyII.querySelector('[role="tablist"]')).toBeNull();
     expect(bodyII.textContent).toContain("Permitted Meltem filters (M-WRG-II)");
     const shopLinkII = bodyII.querySelector<HTMLAnchorElement>(".fm-shop-link")!;
@@ -1740,22 +1749,17 @@ describe("MeltemFilterMaintenanceCard DOM & interactions", () => {
 
     const card1 = mountCard<MeltemFilterMaintenanceCard>(CARD_TAG, { show_header: true }, hass);
     await vi.waitFor(() => {
-      expect(card1.shadowRoot?.querySelector("details.fm-guide-disclosure")).not.toBeNull();
+      expect(card1.shadowRoot?.querySelector("button.fm-guide-trigger")).not.toBeNull();
     });
 
-    const details1 = card1.shadowRoot!.querySelector<HTMLDetailsElement>(
-      "details.fm-guide-disclosure",
-    )!;
-    expect(details1.open).toBe(false);
+    const trigger1 = card1.shadowRoot!.querySelector<HTMLButtonElement>("button.fm-guide-trigger")!;
+    const dialog1 = card1.shadowRoot!.querySelector<HTMLDialogElement>("dialog.fm-guide-dialog")!;
+    expect(dialog1.open).toBe(false);
 
-    // Toggling with the same state is a no-op; opening persists "1" in localStorage.
-    details1.dispatchEvent(new Event("toggle"));
-    expect(window.localStorage.getItem("meltem_disclosure_v1:filters:guide")).toBeNull();
-
-    details1.open = true;
-    details1.dispatchEvent(new Event("toggle"));
+    // Open dialog via trigger click.
+    trigger1.click();
     await card1.updateComplete;
-    expect(window.localStorage.getItem("meltem_disclosure_v1:filters:guide")).toBe("1");
+    expect(dialog1.open).toBe(true);
 
     // Select the second series tab, then push a payload without that series -> resets selection cleanly.
     const tabs = Array.from(
@@ -1775,21 +1779,27 @@ describe("MeltemFilterMaintenanceCard DOM & interactions", () => {
     await card1.updateComplete;
     expect(card1.shadowRoot!.querySelector(".fm-guide-tabs")).toBeNull();
 
-    // Fresh mount restores open=true from localStorage, and closing persists "0".
-    card1.remove();
-    const card2 = mountCard<MeltemFilterMaintenanceCard>(CARD_TAG, { show_header: true }, hass);
-    await vi.waitFor(() => {
-      expect(card2.shadowRoot?.querySelector("details.fm-guide-disclosure")).not.toBeNull();
-    });
-    const details2 = card2.shadowRoot!.querySelector<HTMLDetailsElement>(
-      "details.fm-guide-disclosure",
-    )!;
-    expect(details2.open).toBe(true);
+    // Clicking inside dialog surface keeps it open; close button & backdrop click close it cleanly.
+    card1.shadowRoot!.querySelector<HTMLElement>(".fm-guide-dialog-surface")!.click();
+    await card1.updateComplete;
+    expect(dialog1.open).toBe(true);
 
-    details2.open = false;
-    details2.dispatchEvent(new Event("toggle"));
-    await card2.updateComplete;
-    expect(window.localStorage.getItem("meltem_disclosure_v1:filters:guide")).toBe("0");
-    card2.remove();
+    card1.shadowRoot!.querySelector<HTMLButtonElement>("button.fm-guide-dialog-close")!.click();
+    await card1.updateComplete;
+    expect(dialog1.open).toBe(false);
+
+    trigger1.click();
+    await card1.updateComplete;
+    expect(dialog1.open).toBe(true);
+    dialog1.click();
+    await card1.updateComplete;
+    expect(dialog1.open).toBe(false);
+
+    // Reopen and remove card -> disconnectedCallback closes cleanly without throwing.
+    trigger1.click();
+    await card1.updateComplete;
+    expect(dialog1.open).toBe(true);
+    card1.remove();
+    expect(dialog1.open).toBe(false);
   });
 });

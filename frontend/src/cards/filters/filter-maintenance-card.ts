@@ -26,7 +26,6 @@ import type {
   FilterReferenceItemPayload,
   UnitSeriesKind,
 } from "../../generated/ws_types.ts";
-import { loadDisclosureOpen, saveDisclosureOpen } from "../../shared/disclosure_state.ts";
 import {
   cleanEntityId,
   formatInteger,
@@ -37,6 +36,7 @@ import {
   safeDomId,
 } from "../../shared/format.ts";
 import { WS_COMMANDS } from "../../shared/ws_commands.ts";
+import { MV_DIALOG_STYLES } from "../../styles/card_patterns.ts";
 import {
   MV_ALERT_STYLES,
   MV_BUTTON_STYLES,
@@ -115,7 +115,6 @@ interface RowStatusSpec {
 }
 
 const _DEFAULT_CHECK_THRESHOLD_DAYS = 182;
-const _GUIDE_DISCLOSURE_ID = "filters:guide";
 
 const _POSITION_I18N: Readonly<Record<FilterPositionKind, FilterMaintenanceCardI18nKey>> = {
   outdoor: "guide_position_outdoor",
@@ -155,7 +154,7 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
     _optimisticAckUnits: { state: true },
     _openHistoryUnits: { state: true },
     _rowErrors: { state: true },
-    _guideExpanded: { state: true },
+    _guideOpen: { state: true },
     _selectedGuideSeries: { state: true },
     _statusAnnouncement: { state: true },
   };
@@ -167,6 +166,7 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
     MV_CHIP_STYLES,
     MV_BUTTON_STYLES,
     MV_SEGMENTED_STYLES,
+    MV_DIALOG_STYLES,
     FILTER_MAINTENANCE_CARD_STYLES,
   ];
 
@@ -174,7 +174,7 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
   declare private _optimisticAckUnits: ReadonlySet<string>;
   declare private _openHistoryUnits: ReadonlySet<string>;
   declare private _rowErrors: Readonly<Record<string, string>>;
-  declare private _guideExpanded: boolean;
+  declare private _guideOpen: boolean;
   declare private _selectedGuideSeries: UnitSeriesKind | null;
   declare private _statusAnnouncement: string;
 
@@ -190,20 +190,53 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
     this._optimisticAckUnits = new Set();
     this._openHistoryUnits = new Set();
     this._rowErrors = {};
-    this._guideExpanded = false;
+    this._guideOpen = false;
     this._selectedGuideSeries = null;
     this._statusAnnouncement = "";
   }
 
-  public override connectedCallback(): void {
-    super.connectedCallback();
-    this._guideExpanded = loadDisclosureOpen(_GUIDE_DISCLOSURE_ID, this) === true;
+  public override disconnectedCallback(): void {
+    super.disconnectedCallback();
+    this._closeGuideDialog(false);
   }
 
-  private _onToggleGuideExpanded(open: boolean): void {
-    if (open === this._guideExpanded) return;
-    this._guideExpanded = open;
-    saveDisclosureOpen(_GUIDE_DISCLOSURE_ID, open, this);
+  protected override updated(): void {
+    const dialog = this.shadowRoot?.querySelector<HTMLDialogElement>("dialog.fm-guide-dialog");
+    if (dialog) {
+      if (this._guideOpen && !dialog.open && dialog.isConnected) {
+        dialog.showModal();
+        this.shadowRoot?.querySelector<HTMLButtonElement>(".fm-guide-dialog-close")?.focus();
+      } else if (!this._guideOpen && dialog.open) {
+        dialog.close();
+      }
+    }
+  }
+
+  private _openGuideDialog(): void {
+    this._guideOpen = true;
+  }
+
+  private _closeGuideDialog(restoreFocus = false): void {
+    const dialog = this.shadowRoot?.querySelector<HTMLDialogElement>("dialog.fm-guide-dialog");
+    if (dialog?.open) {
+      dialog.close();
+    }
+    this._guideOpen = false;
+    if (restoreFocus) {
+      focusShadowElement(this, ".fm-guide-trigger");
+    }
+  }
+
+  private _onGuideDialogClose(): void {
+    const dialog = this.shadowRoot?.querySelector<HTMLDialogElement>("dialog.fm-guide-dialog");
+    if (dialog) {
+      dialog.returnValue = "";
+    }
+    const wasOpen = this._guideOpen;
+    this._guideOpen = false;
+    if (wasOpen) {
+      focusShadowElement(this, ".fm-guide-trigger");
+    }
   }
 
   protected override _normalizeConfig(raw: Record<string, unknown>): FilterMaintenanceCardConfig {
@@ -282,6 +315,9 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
       }
     }
 
+    if (payload.reference_guides.length === 0) {
+      this._closeGuideDialog(false);
+    }
     if (
       this._selectedGuideSeries !== null &&
       !findSeriesGuide(payload.reference_guides, this._selectedGuideSeries)
@@ -1004,8 +1040,40 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
     guides: readonly FilterReferenceGuidePayload[],
   ): TemplateResult | typeof nothing {
     if (guides.length === 0) return nothing;
+    return html`
+      <div class="fm-guide-wrap">
+        <button
+          type="button"
+          class="fm-guide-trigger"
+          aria-haspopup="dialog"
+          aria-expanded=${this._guideOpen ? "true" : "false"}
+          @click=${() => this._openGuideDialog()}
+        >
+          <span class="fm-guide-trigger-start">
+            <ha-icon
+              class="fm-guide-icon"
+              icon="mdi:book-open-variant-outline"
+              aria-hidden="true"
+            ></ha-icon>
+            <span>${this._t("guide_toggle_title")}</span>
+          </span>
+          <ha-icon
+            class="fm-guide-trigger-chevron"
+            icon="mdi:chevron-right"
+            aria-hidden="true"
+          ></ha-icon>
+        </button>
+      </div>
+    `;
+  }
+
+  private _renderReferenceGuideDialog(
+    guides: readonly FilterReferenceGuidePayload[],
+  ): TemplateResult | typeof nothing {
+    if (guides.length === 0) return nothing;
     const activeGuide = findSeriesGuide(guides, this._selectedGuideSeries) ?? guides[0];
     const hasMultiple = guides.length > 1;
+    const titleId = `fm-${this._instanceId}-guide-dialog-title`;
     const guidePanelId = `fm-${this._instanceId}-guide-panel`;
     const activeTabId = `fm-${this._instanceId}-guide-tab-${activeGuide.series}`;
     const safeSeriesShopUrl = isSafeMeltemShopUrl(activeGuide.shop_url)
@@ -1015,141 +1083,161 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
     const hasAnyArticleLink = activeGuide.filters.some((f) => isSafeMeltemShopUrl(f.shop_url));
 
     return html`
-      <div class="fm-guide-wrap">
-        <details
-          class="fm-guide-disclosure"
-          ?open=${this._guideExpanded}
-          @toggle=${(ev: Event) => {
-            const el = ev.currentTarget as HTMLDetailsElement | null;
-            if (el) this._onToggleGuideExpanded(el.open);
-          }}
-        >
-          <summary class="fm-guide-summary">
-            <span class="fm-guide-summary-start">
-              <ha-icon
-                class="fm-guide-icon"
-                icon="mdi:book-open-variant-outline"
-                aria-hidden="true"
-              ></ha-icon>
-              <span>${this._t("guide_toggle_title")}</span>
-            </span>
-          </summary>
-          <div class="fm-guide-body">
-            <div class="fm-guide-topbar">
-              ${
-                hasMultiple
-                  ? html`
-                      <div
-                        class="mv-segmented fm-guide-tabs"
-                        role="tablist"
-                        aria-label=${this._t("guide_series_tabs_aria")}
-                        @keydown=${(ev: KeyboardEvent) =>
-                          this._handleGuideTabKeydown(ev, guides, activeGuide.series)}
-                      >
-                        ${guides.map((g) => {
-                          const selected = g.series === activeGuide.series;
-                          return html`
-                            <button
-                              type="button"
-                              role="tab"
-                              id=${`fm-${this._instanceId}-guide-tab-${g.series}`}
-                              class="mv-seg-btn fm-guide-tab"
-                              aria-selected=${selected ? "true" : "false"}
-                              aria-controls=${guidePanelId}
-                              tabindex=${selected ? "0" : "-1"}
-                              @click=${() => this._selectGuideSeries(g.series)}
-                            >
-                              <span>${g.series_label}</span>
-                            </button>
-                          `;
-                        })}
+      <dialog
+        class="mv-dialog fm-guide-dialog"
+        aria-labelledby=${this._guideOpen ? titleId : nothing}
+        @close=${() => this._onGuideDialogClose()}
+        @click=${(ev: MouseEvent) => {
+          if (ev.target === ev.currentTarget) {
+            this._closeGuideDialog(true);
+          }
+        }}
+      >
+        ${
+          this._guideOpen
+            ? html`
+                <div class="mv-dialog-surface fm-guide-dialog-surface">
+                  <div class="fm-guide-dialog-head">
+                    <span class="fm-guide-dialog-title-row">
+                      <ha-icon
+                        class="fm-guide-icon"
+                        icon="mdi:book-open-variant-outline"
+                        aria-hidden="true"
+                      ></ha-icon>
+                      <h2 id=${titleId} class="mv-dialog-title fm-guide-dialog-title">
+                        ${this._t("guide_toggle_title")}
+                      </h2>
+                    </span>
+                    <button
+                      type="button"
+                      class="mv-icon-btn fm-guide-dialog-close"
+                      aria-label=${this._common("close")}
+                      title=${this._common("close")}
+                      @click=${() => this._closeGuideDialog(true)}
+                    >
+                      <ha-icon icon="mdi:close" aria-hidden="true"></ha-icon>
+                    </button>
+                  </div>
+
+                  <div class="fm-guide-body">
+                    <div class="fm-guide-topbar">
+                      ${
+                        hasMultiple
+                          ? html`
+                              <div
+                                class="mv-segmented fm-guide-tabs"
+                                role="tablist"
+                                aria-label=${this._t("guide_series_tabs_aria")}
+                                @keydown=${(ev: KeyboardEvent) =>
+                                  this._handleGuideTabKeydown(ev, guides, activeGuide.series)}
+                              >
+                                ${guides.map((g) => {
+                                  const selected = g.series === activeGuide.series;
+                                  return html`
+                                    <button
+                                      type="button"
+                                      role="tab"
+                                      id=${`fm-${this._instanceId}-guide-tab-${g.series}`}
+                                      class="mv-seg-btn fm-guide-tab"
+                                      aria-selected=${selected ? "true" : "false"}
+                                      aria-controls=${guidePanelId}
+                                      tabindex=${selected ? "0" : "-1"}
+                                      @click=${() => this._selectGuideSeries(g.series)}
+                                    >
+                                      <span>${g.series_label}</span>
+                                    </button>
+                                  `;
+                                })}
+                              </div>
+                            `
+                          : html`
+                              <div class="fm-guide-subheading">
+                                ${this._t("guide_filters_heading", { series: activeGuide.series_label })}
+                              </div>
+                            `
+                      }
+                      ${
+                        safeSeriesShopUrl
+                          ? html`
+                              <a
+                                class="fm-shop-link"
+                                href=${safeSeriesShopUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                              >
+                                <span>${this._t("guide_shop_series_link", { series: activeGuide.series_label })}</span>
+                                <span class="mv-sr-only"> (${this._common("opens_in_new_tab")})</span>
+                                <ha-icon
+                                  class="fm-shop-link-icon"
+                                  icon="mdi:open-in-new"
+                                  aria-hidden="true"
+                                ></ha-icon>
+                              </a>
+                            `
+                          : nothing
+                      }
+                    </div>
+                    <div
+                      id=${guidePanelId}
+                      class="fm-guide-panel"
+                      role=${hasMultiple ? "tabpanel" : nothing}
+                      aria-labelledby=${hasMultiple ? activeTabId : nothing}
+                    >
+                      ${
+                        kitArticles || hasAnyArticleLink
+                          ? html`
+                              <div class="fm-guide-kit-bar">
+                                ${
+                                  kitArticles
+                                    ? html`<span class="fm-guide-kit-text">${this._t("guide_kit_label", { articles: kitArticles })}</span>`
+                                    : nothing
+                                }
+                                ${
+                                  hasAnyArticleLink
+                                    ? html`<span class="fm-guide-shop-hint">${this._t("guide_article_shop_hint")}</span>`
+                                    : nothing
+                                }
+                              </div>
+                            `
+                          : nothing
+                      }
+                      <ul class="fm-ref-filter-list">
+                        ${activeGuide.filters.map((flt) => this._renderReferenceFilterItem(flt))}
+                      </ul>
+                      <div class="fm-guide-section">
+                        <div class="fm-guide-subheading">${this._t("guide_intervals_heading")}</div>
+                        <ul class="fm-guide-bullets">
+                          <li>${this._t("guide_interval_din")}</li>
+                          <li>${this._t("guide_interval_max")}</li>
+                          <li>${this._t("guide_interval_both")}</li>
+                          <li>${this._t("guide_no_cleaning")}</li>
+                          <li>${this._t("guide_safety_mains")}</li>
+                          ${
+                            activeGuide.flaps_block_when_powered
+                              ? html`<li>${this._t("guide_safety_flaps_s")}</li>`
+                              : nothing
+                          }
+                          <li>
+                            ${this._t(
+                              activeGuide.heat_exchanger_vacuum_allowed
+                                ? "guide_plan_a_ii"
+                                : "guide_plan_a_s",
+                            )}
+                          </li>
+                          ${
+                            activeGuide.legacy_soiling_monitor_possible
+                              ? html`<li>${this._t("guide_legacy_soiling_s")}</li>`
+                              : nothing
+                          }
+                        </ul>
                       </div>
-                    `
-                  : html`
-                      <div class="fm-guide-subheading">
-                        ${this._t("guide_filters_heading", { series: activeGuide.series_label })}
-                      </div>
-                    `
-              }
-              ${
-                safeSeriesShopUrl
-                  ? html`
-                      <a
-                        class="fm-shop-link"
-                        href=${safeSeriesShopUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                      >
-                        <span>${this._t("guide_shop_series_link", { series: activeGuide.series_label })}</span>
-                        <span class="mv-sr-only"> (${this._common("opens_in_new_tab")})</span>
-                        <ha-icon
-                          class="fm-shop-link-icon"
-                          icon="mdi:open-in-new"
-                          aria-hidden="true"
-                        ></ha-icon>
-                      </a>
-                    `
-                  : nothing
-              }
-            </div>
-            <div
-              id=${guidePanelId}
-              class="fm-guide-panel"
-              role=${hasMultiple ? "tabpanel" : nothing}
-              aria-labelledby=${hasMultiple ? activeTabId : nothing}
-            >
-              ${
-                kitArticles || hasAnyArticleLink
-                  ? html`
-                      <div class="fm-guide-kit-bar">
-                        ${
-                          kitArticles
-                            ? html`<span class="fm-guide-kit-text">${this._t("guide_kit_label", { articles: kitArticles })}</span>`
-                            : nothing
-                        }
-                        ${
-                          hasAnyArticleLink
-                            ? html`<span class="fm-guide-shop-hint">${this._t("guide_article_shop_hint")}</span>`
-                            : nothing
-                        }
-                      </div>
-                    `
-                  : nothing
-              }
-              <ul class="fm-ref-filter-list">
-                ${activeGuide.filters.map((flt) => this._renderReferenceFilterItem(flt))}
-              </ul>
-              <div class="fm-guide-section">
-                <div class="fm-guide-subheading">${this._t("guide_intervals_heading")}</div>
-                <ul class="fm-guide-bullets">
-                  <li>${this._t("guide_interval_din")}</li>
-                  <li>${this._t("guide_interval_max")}</li>
-                  <li>${this._t("guide_interval_both")}</li>
-                  <li>${this._t("guide_no_cleaning")}</li>
-                  <li>${this._t("guide_safety_mains")}</li>
-                  ${
-                    activeGuide.flaps_block_when_powered
-                      ? html`<li>${this._t("guide_safety_flaps_s")}</li>`
-                      : nothing
-                  }
-                  <li>
-                    ${this._t(
-                      activeGuide.heat_exchanger_vacuum_allowed
-                        ? "guide_plan_a_ii"
-                        : "guide_plan_a_s",
-                    )}
-                  </li>
-                  ${
-                    activeGuide.legacy_soiling_monitor_possible
-                      ? html`<li>${this._t("guide_legacy_soiling_s")}</li>`
-                      : nothing
-                  }
-                </ul>
-              </div>
-            </div>
-          </div>
-        </details>
-      </div>
+                    </div>
+                  </div>
+                </div>
+              `
+            : nothing
+        }
+      </dialog>
     `;
   }
 
@@ -1253,6 +1341,7 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
           )}
         </div>
         ${this._renderReferenceGuideFooter(resolvedData.reference_guides)}
+        ${this._renderReferenceGuideDialog(resolvedData.reference_guides)}
       </ha-card>
     `;
   }

@@ -914,22 +914,23 @@ export function buildSecondaryVariantSpecs(): readonly CardAuditSpec[] {
           historyToggle.click();
           await card.updateComplete;
         }
-        const guideDetails = queryRequired<HTMLDetailsElement>(
+        const guideTrigger = queryRequired<HTMLButtonElement>(
           root,
-          "details.fm-guide-disclosure",
+          "button.fm-guide-trigger",
           "filter_maintenance_expanded",
         );
-        if (!guideDetails.open) {
-          queryRequired<HTMLElement>(
-            guideDetails,
-            "summary.fm-guide-summary",
-            "filter_maintenance_expanded",
-          ).click();
+        const guideDialog = queryRequired<HTMLDialogElement>(
+          root,
+          "dialog.fm-guide-dialog",
+          "filter_maintenance_expanded",
+        );
+        if (!guideDialog.open) {
+          guideTrigger.click();
           await card.updateComplete;
         }
         expect(historyToggle.getAttribute("aria-expanded")).toBe("true");
         expect(root.querySelector(".fm-history-panel")).not.toBeNull();
-        expect(guideDetails.open).toBe(true);
+        expect(guideDialog.open).toBe(true);
         expect(root.querySelector(".fm-season-tip")).not.toBeNull();
         expect(root.querySelector(".fm-ack-btn")).not.toBeNull();
         expect(root.querySelector("form.fm-log-form")).toBeNull();
@@ -1449,29 +1450,29 @@ export function buildSecondaryVariantSpecs(): readonly CardAuditSpec[] {
           }),
         );
       },
-      waitForSelector: "details.hc-din-disclosure",
+      waitForSelector: "button.hc-din-trigger",
       afterMount: async (card) => {
         const root = requireShadowRoot(card, "house_din_expanded");
-        const details = queryRequired<HTMLDetailsElement>(
+        const trigger = queryRequired<HTMLButtonElement>(
           root,
-          "details.hc-din-disclosure",
+          "button.hc-din-trigger",
           "house_din_expanded",
         );
-        const summary = queryRequired<HTMLElement>(
-          details,
-          "summary.hc-din-summary",
+        const dialog = queryRequired<HTMLDialogElement>(
+          root,
+          "dialog.hc-din-dialog",
           "house_din_expanded",
         );
-        if (!details.open) {
-          summary.click();
+        if (!dialog.open) {
+          trigger.click();
           await card.updateComplete;
         }
-        expect(details.open).toBe(true);
-        expect(details.querySelector('.hc-din-seg-track[role="progressbar"]')).not.toBeNull();
-        expect(details.querySelector("button.hc-din-details-btn")).not.toBeNull();
-        expect(details.querySelector(".hc-din-house-ach")).not.toBeNull();
-        expect(details.querySelector(".hc-din-body .mv-alert-row.sev-warning")).not.toBeNull();
-        expect(details.querySelectorAll(".hc-din-ach-chip").length).toBe(3);
+        expect(dialog.open).toBe(true);
+        expect(dialog.querySelector('.hc-din-seg-track[role="progressbar"]')).not.toBeNull();
+        expect(dialog.querySelector("button.hc-din-details-btn")).not.toBeNull();
+        expect(dialog.querySelector(".hc-din-house-ach")).not.toBeNull();
+        expect(dialog.querySelector(".hc-din-body .mv-alert-row.sev-warning")).not.toBeNull();
+        expect(dialog.querySelectorAll(".hc-din-ach-chip").length).toBe(3);
       },
     },
     {

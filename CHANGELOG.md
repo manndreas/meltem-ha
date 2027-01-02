@@ -173,14 +173,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   optional external outdoor temperature sensor fallback, and per-room volumes
   live under **Meltem → Settings → DIN 1946-6 & building physics** (or
   **Configure → Building physics & ventilation concept**, without restarting the
-  Modbus link) to show a collapsible DIN 1946-6 orientation summary on the
-  whole-house card (reached level, 4-segment `FL | RL | NL | IL` stage progress
-  bar, interactive 4-stage cards highlighting all fulfilled levels with concise
-  descriptions and one-click balanced target application, automatic whole-house
-  air change rate in `h⁻¹` when all room volumes are configured, per-room air
-  change rate chips with directional band indicators in `h⁻¹`, and a sustained
-  under-ventilation hint) alongside optional disabled-by-default **DIN 1946-6
-  nominal ventilation coverage** and per-room **Air change rate** sensors.
+  Modbus link) to show a compact DIN 1946-6 status trigger on the whole-house
+  card that opens a modal dialog with the reached level, 4-segment
+  `FL | RL | NL | IL` stage progress bar, interactive 4-stage cards
+  highlighting all fulfilled levels with concise descriptions and one-click
+  balanced target application, automatic whole-house air change rate in `h⁻¹`
+  when all room volumes are configured, per-room air change rate chips with
+  directional band indicators in `h⁻¹`, and a sustained under-ventilation hint
+  alongside optional disabled-by-default **DIN 1946-6 nominal ventilation
+  coverage** and per-room **Air change rate** sensors.
 - **Room dew point & mold-risk indicator:** Derived locally from existing
   extract-air temperature and humidity readings on `-F`, `-FC`, and `O/VOC-AUL`
   units with zero extra Modbus traffic — adds touch- and keyboard-visible dew
@@ -340,9 +341,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   An individual missing temperature reading now reports `unknown` while keeping
   the unit's remaining valid temperatures available; units reporting no valid
   or out-of-range temperatures still flag the temperature group as failed.
-- **Transient room airflow divergence flicker:** Suppressed brief
-  measured-airflow divergence notices in the room card right after sending an
-  airflow command while the unit's fans ramp to the new target.
+- **Transient readback mismatch on airflow changes:** Prevented false
+  **Readback mismatch** warnings right after switching between balanced,
+  unbalanced, quick-mode, or sensor-controlled airflow while the gateway's
+  wireless status registers are still finishing their update; genuine
+  mismatches after the brief confirmation window continue to be reported.
+- **Transient room airflow divergence flicker:** Removed the separate measured
+  airflow row from room cards with sliders (relying on the slider's live
+  measured-airflow marker and hover tooltip instead) and suppressed brief
+  divergence notices while fans ramp to a new target.
 - **Detecting powered-off or RF-silent units:** Polled gateway RF link health
   once per minute per unit so a powered-off or out-of-range unit no longer
   appears healthy with frozen cached readings: **Data health** warns after 10

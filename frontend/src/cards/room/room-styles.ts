@@ -558,20 +558,20 @@ export const ROOM_CARD_STYLES = css`
     align-items: center;
     gap: 6px;
     height: 30px;
-    font-size: var(--mv-font-s);
+    font-size: var(--mv-font-m);
     font-weight: 600;
     line-height: 1.2;
     color: var(--primary-text-color, #212121);
     white-space: nowrap;
-    --mdc-icon-size: 18px;
+    --mdc-icon-size: 20px;
   }
 
   .mv-split-slider-label ha-icon {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 18px;
-    height: 18px;
+    width: 20px;
+    height: 20px;
     line-height: 1;
     flex-shrink: 0;
   }
@@ -598,18 +598,6 @@ export const ROOM_CARD_STYLES = css`
     line-height: 1.3;
     color: var(--mv-subtle-muted);
     font-variant-numeric: tabular-nums;
-    --mdc-icon-size: 14px;
-  }
-
-  .mv-measured-note ha-icon {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 14px;
-    height: 14px;
-    line-height: 1;
-    color: var(--mv-primary-accent);
-    flex-shrink: 0;
   }
 
   .mv-measured-note mv-tooltip {

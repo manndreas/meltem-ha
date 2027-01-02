@@ -714,16 +714,16 @@ export const HRV_CARD_STYLES = css`
     background: transparent;
   }
 
-  .mv-hrv-kpi-tile-wrap > .mv-kpi-tile.has-tip {
-    padding-inline-end: 6px;
+  .mv-hrv-kpi-tile-wrap > .mv-kpi-tile.has-tip .mv-hrv-kpi-head {
+    box-sizing: border-box;
+    padding-inline-end: 26px;
   }
 
   .mv-hrv-kpi-tip {
-    align-self: flex-start;
-    flex-shrink: 0;
-    margin-block-start: 6px;
-    margin-inline-start: 2px;
-    margin-inline-end: 6px;
+    position: absolute;
+    top: 7px;
+    inset-inline-end: 9px;
+    z-index: 2;
   }
 
   /* Preserve <mv-tooltip>'s open elevation above outer shadow-tree z-index. */

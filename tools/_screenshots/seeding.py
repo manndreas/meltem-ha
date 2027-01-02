@@ -8,6 +8,7 @@ import json
 import math
 import re
 import shutil
+import socket
 import sqlite3
 import time
 from collections.abc import Callable, Mapping, Sequence
@@ -82,10 +83,24 @@ def _redact_secrets(text: str, secrets: Sequence[str] = ()) -> str:
     return _KV_SECRET_RE.sub(r"\1[REDACTED]\3", redacted)
 
 
-# Explicit offline components instead of default_config so local LAN discovery
-# (zeroconf/ssdp/dhcp/bluetooth) never leaks personal devices into screenshots.
-# Bind explicitly to 127.0.0.1 so the ephemeral demo instance is never exposed on the LAN.
-_DEMO_CONFIGURATION_YAML: Final = f"""\
+def find_available_port(host: str, preferred: int, *, max_probes: int = 50) -> int:
+    """Return ``preferred`` if free on ``host``, otherwise the next available TCP port."""
+    if preferred <= 0 or preferred > 65535:
+        raise ValueError(f"Preferred port must be in 1..65535, got {preferred}")
+    upper = min(65535, preferred + max(1, max_probes) - 1)
+    for port in range(preferred, upper + 1):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            try:
+                sock.bind((host, port))
+            except OSError:
+                continue
+            return port
+    raise OSError(f"No free TCP port found on {host} in range {preferred}..{upper}")
+
+
+def _build_demo_configuration_yaml(ha_port: int = HA_PORT) -> str:
+    """Return offline demo configuration.yaml bound to ``127.0.0.1:ha_port``."""
+    return f"""\
 homeassistant:
   name: Meltem Demo
   unit_system: metric
@@ -93,7 +108,7 @@ homeassistant:
 
 http:
   server_host: 127.0.0.1
-  server_port: {HA_PORT}
+  server_port: {ha_port}
 
 config:
 diagnostics:
@@ -112,6 +127,12 @@ system_health:
 
 automation: !include automations.yaml
 """
+
+
+# Explicit offline components instead of default_config so local LAN discovery
+# (zeroconf/ssdp/dhcp/bluetooth) never leaks personal devices into screenshots.
+# Bind explicitly to 127.0.0.1 so the ephemeral demo instance is never exposed on the LAN.
+_DEMO_CONFIGURATION_YAML: Final = _build_demo_configuration_yaml(HA_PORT)
 
 
 def _as_json_object(value: object, *, context: str) -> dict[str, object]:
@@ -282,9 +303,11 @@ class _DemoClient:
             return msg
 
 
-def _prepare_demo_dir(demo_dir: Path) -> None:
+def _prepare_demo_dir(demo_dir: Path, *, ha_port: int = HA_PORT) -> None:
     """Populate a fresh temporary Home Assistant config directory for the demo run."""
-    (demo_dir / "configuration.yaml").write_text(_DEMO_CONFIGURATION_YAML, encoding="utf-8")
+    (demo_dir / "configuration.yaml").write_text(
+        _build_demo_configuration_yaml(ha_port), encoding="utf-8"
+    )
     (demo_dir / "automations.yaml").write_text("[]\n", encoding="utf-8")
     cc_dir = demo_dir / "custom_components"
     cc_dir.mkdir(exist_ok=True)
@@ -327,12 +350,13 @@ async def _wait_for_ha(
 
 
 async def _complete_onboarding(client: _DemoClient) -> dict[str, object]:
+    client_id = f"{client.base_url.rstrip('/')}/"
     user_resp = _as_json_object(
         await client.http_json(
             "POST",
             "/api/onboarding/users",
             {
-                "client_id": CLIENT_ID,
+                "client_id": client_id,
                 "name": "Meltem Demo",
                 "username": "demo",
                 "password": "demo-password-123",
@@ -349,7 +373,7 @@ async def _complete_onboarding(client: _DemoClient) -> dict[str, object]:
         {
             "grant_type": "authorization_code",
             "code": auth_code,
-            "client_id": CLIENT_ID,
+            "client_id": client_id,
         },
     )
     client.token = str(tokens["access_token"])
@@ -361,7 +385,7 @@ async def _complete_onboarding(client: _DemoClient) -> dict[str, object]:
     await client.http_json(
         "POST",
         "/api/onboarding/integration",
-        {"client_id": CLIENT_ID, "redirect_uri": CLIENT_ID},
+        {"client_id": client_id, "redirect_uri": client_id},
     )
     # Promote migrated YAML http.server_port from pending -> stable so HA's
     # <dialog-http-pending-config> overlay never blocks Playwright interactions.
@@ -373,6 +397,8 @@ async def _complete_onboarding(client: _DemoClient) -> dict[str, object]:
 async def _create_meltem_entry_via_rest(
     client: _DemoClient,
     preset: FixturePreset | None = None,
+    *,
+    gateway_port: int = MOCK_GATEWAY_PORT,
 ) -> None:
     """Create the demo Meltem Modbus config entry via REST when setup wizard shots are skipped."""
     flow = _as_json_object(
@@ -389,7 +415,7 @@ async def _create_meltem_entry_via_rest(
         {
             "connection_type": "rtu_over_tcp",
             "host": MOCK_GATEWAY_HOST,
-            "network_port": MOCK_GATEWAY_PORT,
+            "network_port": gateway_port,
         },
     )
     if not isinstance(step2, dict) or step2.get("type") != "form":
@@ -783,6 +809,42 @@ async def _sync_demo_device_settings(
     )
 
 
+async def _apply_demo_building_physics(
+    client: _DemoClient,
+    preset: FixturePreset,
+    house_payload: Mapping[str, object],
+) -> None:
+    """Configure DIN 1946-6 living area and room volumes when specified by the fixture."""
+    settings_patch: dict[str, object] = {}
+    if preset.living_area_m2 is not None:
+        settings_patch["living_area_m2"] = preset.living_area_m2
+        settings_patch["din_insulation_level"] = preset.din_insulation_level
+    key_by_slave: dict[int, str] = {}
+    for unit_obj in _as_object_list(house_payload.get("units")):
+        raw_slave = unit_obj.get("slave")
+        raw_key = unit_obj.get("key")
+        if isinstance(raw_slave, int) and isinstance(raw_key, str) and raw_key.strip():
+            key_by_slave[raw_slave] = raw_key.strip()
+    room_volumes = {
+        key_by_slave.get(unit.slave, f"slave_{unit.slave}"): unit.room_volume_m3
+        for unit in preset.units
+        if unit.room_volume_m3 is not None
+    }
+    if room_volumes:
+        settings_patch["room_volumes_m3"] = room_volumes
+    if not settings_patch:
+        return
+    msg: dict[str, object] = {
+        "type": "meltem_ventilation/set_integration_settings",
+        "settings": settings_patch,
+        "language": "en",
+    }
+    entry_id = house_payload.get("entry_id")
+    if isinstance(entry_id, str) and entry_id.strip():
+        msg["entry_id"] = entry_id.strip()
+    await client.ws_command(msg)
+
+
 async def _configure_demo_devices_and_dashboard(
     client: _DemoClient,
     preset: FixturePreset | None = None,
@@ -839,6 +901,7 @@ async def _configure_demo_devices_and_dashboard(
         gateway_id=gateway_id,
         unit_device_ids=[unit_by_slave[str(unit.slave)] for unit in active_preset.units],
     )
+    await _apply_demo_building_physics(client, active_preset, house_payload)
     await _wait_until_house_settled(client, expected_online_units=len(active_preset.units))
     await _sync_demo_device_settings(client, active_preset, unit_by_slave=unit_by_slave)
     return {

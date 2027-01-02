@@ -250,6 +250,7 @@ class FixtureUnitSpec:
     optional_entities: tuple[str, ...] = ()
     tag_overrides: Mapping[int, int] = MappingProxyType({})
     schedule: tuple[ScheduleSwitchPoint, ...] = ()
+    room_volume_m3: float | None = None
 
     def __post_init__(self) -> None:
         if self.profile not in PROFILE_METADATA:
@@ -298,6 +299,8 @@ class FixturePreset:
     units: tuple[FixtureUnitSpec, ...]
     gateway_optional_entities: tuple[str, ...] = ()
     primary_unit_slave: int = 2
+    living_area_m2: float | None = None
+    din_insulation_level: str = "high"
 
     def __post_init__(self) -> None:
         if not self.units:
@@ -426,6 +429,8 @@ def _build_default_preset() -> FixturePreset:
     return FixturePreset(
         name="default",
         description="Standard 3-unit README and documentation demo (ii_fc, ii_f, s_f).",
+        living_area_m2=120.0,
+        din_insulation_level="high",
         units=(
             FixtureUnitSpec(
                 key="living",
@@ -439,6 +444,7 @@ def _build_default_preset() -> FixturePreset:
                 initial_balanced_airflow=40,
                 tag_overrides=_LIVING_TAG_OVERRIDES,
                 schedule=_LIVING_SCHEDULE_CO2,
+                room_volume_m3=75.0,
             ),
             FixtureUnitSpec(
                 key="bedroom",
@@ -450,6 +456,7 @@ def _build_default_preset() -> FixturePreset:
                 registers=_freeze_regs(_default_bedroom_regs()),
                 tag_overrides=_BEDROOM_TAG_OVERRIDES,
                 schedule=_BEDROOM_SCHEDULE_HUMIDITY,
+                room_volume_m3=48.0,
             ),
             FixtureUnitSpec(
                 key="bathroom",
@@ -461,6 +468,7 @@ def _build_default_preset() -> FixturePreset:
                 registers=_freeze_regs(_default_bathroom_regs()),
                 tag_overrides=_BATHROOM_TAG_OVERRIDES,
                 schedule=_BATHROOM_SCHEDULE_HUMIDITY,
+                room_volume_m3=22.0,
             ),
         ),
     )

@@ -1007,3 +1007,105 @@ def test_confirmation_status_and_is_recent_accept_explicit_clocks_and_wall_clock
         started_at=started_at - timedelta(seconds=WRITE_CONFIRMATION_TIMEOUT_SECONDS + 1),
     )
     assert confirmation_status(aged_wall_only) == "unconfirmed"
+
+
+def test_transient_split_register_airflow_readback_stays_pending_within_grace() -> None:
+    """Half-updated 41100/41121/41122 RF readbacks stay pending during grace, then mismatch."""
+    from custom_components.meltem_ventilation.write_confirmation import is_stale_pre_write_readback
+
+    started_at = dt_util.utcnow()
+    # Balanced 43/43 -> unbalanced 16/43: 41121 updated to 16 while 41100 is still manual.
+    conf_unbalanced = WriteConfirmation(
+        expected_value=(16, 43),
+        started_at=started_at,
+        started_monotonic=100.0,
+        pre_write_value=(43, 43),
+        mismatch_grace_seconds=4.0,
+    )
+    manual_with_new_supply = RoomState(
+        operation_mode=OPERATION_MODE_MANUAL,
+        preset_mode=None,
+        balanced_target_readback=16,
+    )
+    assert is_stale_pre_write_readback(
+        manual_with_new_supply,
+        "airflow_levels",
+        conf_unbalanced,
+        now_monotonic=100.5,
+    )
+    # After grace elapses, the same state is no longer suppressed and mismatches honestly.
+    assert not is_stale_pre_write_readback(
+        manual_with_new_supply,
+        "airflow_levels",
+        conf_unbalanced,
+        now_monotonic=104.1,
+    )
+
+    # Transition from preset/sensor mode (pre_write_value=None) to unbalanced 16/43 is also guarded.
+    conf_from_sensor = WriteConfirmation(
+        expected_value=(16, 43),
+        started_at=started_at,
+        started_monotonic=100.0,
+        pre_write_value=None,
+        mismatch_grace_seconds=4.0,
+    )
+    assert is_stale_pre_write_readback(
+        manual_with_new_supply,
+        "airflow_levels",
+        conf_from_sensor,
+        now_monotonic=100.5,
+    )
+    # Unrelated balanced value (30, 30) with no pre-write tuple is NOT suppressed.
+    unrelated_manual = RoomState(
+        operation_mode=OPERATION_MODE_MANUAL,
+        preset_mode=None,
+        balanced_target_readback=30,
+    )
+    assert not is_stale_pre_write_readback(
+        unrelated_manual,
+        "airflow_levels",
+        conf_from_sensor,
+        now_monotonic=100.5,
+    )
+
+    # Half-committed unbalanced target pair combining one new + one old value stays pending.
+    conf_half = WriteConfirmation(
+        expected_value=(16, 60),
+        started_at=started_at,
+        started_monotonic=100.0,
+        pre_write_value=(43, 43),
+        mismatch_grace_seconds=4.0,
+    )
+    half_supply_only = RoomState(
+        operation_mode=OPERATION_MODE_UNBALANCED,
+        target_level=16,
+        extract_target_level=43,
+    )
+    half_extract_only = RoomState(
+        operation_mode=OPERATION_MODE_UNBALANCED,
+        target_level=43,
+        extract_target_level=60,
+    )
+    unrelated_unbalanced = RoomState(
+        operation_mode=OPERATION_MODE_UNBALANCED,
+        target_level=30,
+        extract_target_level=30,
+    )
+    assert is_stale_pre_write_readback(
+        half_supply_only, "airflow_levels", conf_half, now_monotonic=100.5
+    )
+    assert is_stale_pre_write_readback(
+        half_extract_only, "airflow_levels", conf_half, now_monotonic=100.5
+    )
+    assert not is_stale_pre_write_readback(
+        unrelated_unbalanced, "airflow_levels", conf_half, now_monotonic=100.5
+    )
+
+    # Non-tuple actual readback (e.g. intensive override) returns False safely.
+    intensive_state = RoomState(
+        operation_mode=OPERATION_MODE_MANUAL,
+        intensive_active=True,
+    )
+    assert not is_stale_pre_write_readback(
+        intensive_state, "airflow_levels", conf_half, now_monotonic=100.5
+    )

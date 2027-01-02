@@ -468,44 +468,49 @@ describe("WCAG 2.2 AA — Accessible Names, Headings, Label in Name & ARIA Seman
           dark,
           config: { show_header: true, room_navigation_enabled: true },
           hass: makeBrowserHass(dinPayload),
-          waitForSelector: "details.hc-din-disclosure",
+          waitForSelector: "button.hc-din-trigger",
         },
         async ({ card, haCard }) => {
           const root = requireShadowRoot(card, `${mode} house DIN`);
-          const details = queryRequired<HTMLDetailsElement>(
+          const trigger = queryRequired<HTMLButtonElement>(
             root,
-            "details.hc-din-disclosure",
+            "button.hc-din-trigger",
             `${mode} house DIN`,
           );
-          const summary = queryRequired<HTMLElement>(
-            details,
-            "summary.hc-din-summary",
+          const dialog = queryRequired<HTMLDialogElement>(
+            root,
+            "dialog.hc-din-dialog",
             `${mode} house DIN`,
           );
 
-          // No heading element or heading role may be nested inside <summary>.
+          // No heading element or heading role may be nested inside the trigger button.
           expect(
-            summary.querySelector('h1, h2, h3, h4, h5, h6, [role="heading"]'),
-            `${mode} <summary> must not contain headings`,
+            trigger.querySelector('h1, h2, h3, h4, h5, h6, [role="heading"]'),
+            `${mode} DIN trigger must not contain headings`,
           ).toBeNull();
-          expect(computeAccessibleName(summary), `${mode} <summary> accessible name`).not.toBe("");
+          expect(trigger.getAttribute("aria-haspopup")).toBe("dialog");
+          expect(computeAccessibleName(trigger), `${mode} DIN trigger accessible name`).not.toBe(
+            "",
+          );
 
-          // Keyboard Enter & Space toggle native <details> disclosure cleanly.
-          expect(details.open).toBe(false);
-          summary.focus();
+          // Keyboard Enter opens native <dialog> modal and Escape closes it cleanly.
+          expect(dialog.open).toBe(false);
+          trigger.focus();
           await userEvent.keyboard("{Enter}");
           await nextFrame(card);
-          expect(details.open, `${mode} DIN opens with Enter`).toBe(true);
+          expect(dialog.open, `${mode} DIN opens with Enter`).toBe(true);
+          expect(dialog.getAttribute("aria-labelledby")).toBe("mv-house-din-dialog-title");
+          await userEvent.keyboard("{Escape}");
+          await nextFrame(card);
+          expect(dialog.open, `${mode} DIN closes with Escape`).toBe(false);
+          trigger.focus();
           await userEvent.keyboard(" ");
           await nextFrame(card);
-          expect(details.open, `${mode} DIN closes with Space`).toBe(false);
-          await userEvent.keyboard(" ");
-          await nextFrame(card);
-          expect(details.open, `${mode} DIN reopens with Space`).toBe(true);
+          expect(dialog.open, `${mode} DIN reopens with Space`).toBe(true);
 
           // 4-segment DIN stage progress bar exposes valid progressbar ARIA attributes & bounds.
           const progress = queryRequired<HTMLElement>(
-            details,
+            dialog,
             '.hc-din-seg-track[role="progressbar"]',
             `${mode} house DIN`,
           );
@@ -520,7 +525,7 @@ describe("WCAG 2.2 AA — Accessible Names, Headings, Label in Name & ARIA Seman
           expect(progress.querySelectorAll(".hc-din-seg")).toHaveLength(4);
 
           const detailsBtn = queryRequired<HTMLButtonElement>(
-            details,
+            dialog,
             "button.hc-din-details-btn",
             `${mode} house DIN details btn`,
           );
@@ -535,7 +540,7 @@ describe("WCAG 2.2 AA — Accessible Names, Headings, Label in Name & ARIA Seman
           );
 
           // Whole-house ACH summary + tooltip
-          const houseAch = queryRequired(details, ".hc-din-house-ach", `${mode} house ACH`);
+          const houseAch = queryRequired(dialog, ".hc-din-house-ach", `${mode} house ACH`);
           const houseAchTip = queryRequired<MeltemTooltip>(
             houseAch,
             "mv-tooltip",
@@ -558,7 +563,7 @@ describe("WCAG 2.2 AA — Accessible Names, Headings, Label in Name & ARIA Seman
 
           // Target airflow levels use role="group" with interactive stage buttons and exactly one aria-current="step".
           const stageGroup = queryRequired(
-            details,
+            dialog,
             '.hc-din-stages[role="group"]',
             `${mode} house DIN`,
           );
@@ -580,16 +585,16 @@ describe("WCAG 2.2 AA — Accessible Names, Headings, Label in Name & ARIA Seman
 
           // Under-ventilation warning banner & room ACH chips expose valid decorative icons and accessible names.
           const warning = queryRequired(
-            details,
+            dialog,
             ".hc-din-body .mv-alert-row.sev-warning",
             `${mode} house DIN warning`,
           );
           expect(warning.textContent?.trim()).not.toBe("");
-          for (const icon of Array.from(details.querySelectorAll("ha-icon"))) {
+          for (const icon of Array.from(dialog.querySelectorAll("ha-icon"))) {
             expect(icon.getAttribute("aria-hidden"), `${mode} DIN icon aria-hidden`).toBe("true");
           }
           const achChips = Array.from(
-            details.querySelectorAll<HTMLButtonElement>(".hc-din-ach-chip"),
+            dialog.querySelectorAll<HTMLButtonElement>(".hc-din-ach-chip"),
           );
           expect(achChips).toHaveLength(3);
           for (const chip of achChips) {
@@ -599,7 +604,7 @@ describe("WCAG 2.2 AA — Accessible Names, Headings, Label in Name & ARIA Seman
             expect(box.width).toBeGreaterThanOrEqual(WCAG_MIN_TARGET_PX - TARGET_TOLERANCE_PX);
             expect(box.height).toBeGreaterThanOrEqual(WCAG_MIN_TARGET_PX - TARGET_TOLERANCE_PX);
           }
-          assertNoOverflow(haCard, `${mode} house DIN expanded`);
+          assertNoOverflow(haCard, `${mode} house DIN dialog`);
         },
       );
 
@@ -779,41 +784,44 @@ describe("WCAG 2.2 AA — Accessible Names, Headings, Label in Name & ARIA Seman
           expect(ackBtn.getAttribute("type")).toBe("button");
           expect(computeAccessibleName(ackBtn)).not.toBe("");
 
-          // 3. Reference guide <details>: no headings inside <summary>, Enter & Space toggle cleanly
-          const guideDetails = queryRequired<HTMLDetailsElement>(
+          // 3. Reference guide trigger + native <dialog>: no headings inside trigger, Enter/Space open & Escape closes cleanly
+          const guideTrigger = queryRequired<HTMLButtonElement>(
             root,
-            "details.fm-guide-disclosure",
+            "button.fm-guide-trigger",
             `${mode} filter reference guide`,
           );
-          const guideSummary = queryRequired<HTMLElement>(
-            guideDetails,
-            "summary.fm-guide-summary",
+          const guideDialog = queryRequired<HTMLDialogElement>(
+            root,
+            "dialog.fm-guide-dialog",
             `${mode} filter reference guide`,
           );
           expect(
-            guideSummary.querySelector('h1, h2, h3, h4, h5, h6, [role="heading"]'),
-            `${mode} guide <summary> must not contain headings`,
+            guideTrigger.querySelector('h1, h2, h3, h4, h5, h6, [role="heading"]'),
+            `${mode} guide trigger must not contain headings`,
           ).toBeNull();
+          expect(guideTrigger.getAttribute("aria-haspopup")).toBe("dialog");
           expect(
-            computeAccessibleName(guideSummary),
-            `${mode} guide <summary> accessible name`,
+            computeAccessibleName(guideTrigger),
+            `${mode} guide trigger accessible name`,
           ).not.toBe("");
 
-          expect(guideDetails.open, `${mode} guide starts collapsed`).toBe(false);
-          guideSummary.focus();
+          expect(guideDialog.open, `${mode} guide starts closed`).toBe(false);
+          guideTrigger.focus();
           await userEvent.keyboard("{Enter}");
           await nextFrame(card);
-          expect(guideDetails.open, `${mode} guide opens with Enter`).toBe(true);
+          expect(guideDialog.open, `${mode} guide opens with Enter`).toBe(true);
+          expect(guideDialog.getAttribute("aria-labelledby")?.trim()).not.toBe("");
+          await userEvent.keyboard("{Escape}");
+          await nextFrame(card);
+          expect(guideDialog.open, `${mode} guide closes with Escape`).toBe(false);
+          guideTrigger.focus();
           await userEvent.keyboard(" ");
           await nextFrame(card);
-          expect(guideDetails.open, `${mode} guide closes with Space`).toBe(false);
-          await userEvent.keyboard(" ");
-          await nextFrame(card);
-          expect(guideDetails.open, `${mode} guide reopens with Space`).toBe(true);
+          expect(guideDialog.open, `${mode} guide reopens with Space`).toBe(true);
 
           // 4. WAI-ARIA series tablist roving tabindex & ArrowRight/ArrowLeft/Home/End keyboard switching
           const tablist = queryRequired(
-            guideDetails,
+            guideDialog,
             '.fm-guide-tabs[role="tablist"]',
             `${mode} guide tablist`,
           );
@@ -825,7 +833,7 @@ describe("WCAG 2.2 AA — Accessible Names, Headings, Label in Name & ARIA Seman
           expect(tabs[1].getAttribute("aria-selected")).toBe("false");
           expect(tabs[1].tabIndex).toBe(-1);
           const tabPanel = queryRequired(
-            guideDetails,
+            guideDialog,
             '.fm-guide-panel[role="tabpanel"]',
             `${mode} guide tabpanel`,
           );
@@ -847,7 +855,7 @@ describe("WCAG 2.2 AA — Accessible Names, Headings, Label in Name & ARIA Seman
 
           // 5. Official shop links expose safe https://shop.meltem.com/ hrefs, new-tab attributes, and accessible names
           const shopLinks = Array.from(
-            guideDetails.querySelectorAll<HTMLAnchorElement>("a.fm-shop-link, a.fm-article-link"),
+            guideDialog.querySelectorAll<HTMLAnchorElement>("a.fm-shop-link, a.fm-article-link"),
           );
           expect(shopLinks.length, `${mode} guide shop links`).toBeGreaterThanOrEqual(2);
           for (const link of shopLinks) {

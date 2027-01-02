@@ -226,6 +226,42 @@ describe("<meltem-room-card> building physics indicators", () => {
     expect(staticTileHum?.tagName).toBe("SPAN");
     expect(staticTileHum?.textContent).toContain("(Mold risk)");
 
+    // Compact layout omits the redundant elevated-moisture chip and surfaces the alert icon + tooltip on the yellow humidity pill.
+    card.setConfig({ unit: "slave_2", layout: "compact" });
+    push(
+      makeRoomPayload({
+        humidity_extract_air: 66,
+        dew_point_extract_air: 15.2,
+        mold_risk: "elevated",
+        mold_risk_basis: "extract_air",
+        mold_risk_extract_air_moving: true,
+        alerts: [],
+      }),
+    );
+    await card.updateComplete;
+    expect(shadowOf(card).querySelector(".mv-mold-risk-wrap")).toBeNull();
+    const compactElevHum = findMetricByText(card, "66%");
+    expect(compactElevHum?.classList.contains("is-warn")).toBe(true);
+    expect(compactElevHum?.querySelector("ha-icon")?.getAttribute("icon")).toBe(
+      "mdi:water-alert-outline",
+    );
+    expect(compactElevHum?.getAttribute("title")).toContain("Elevated moisture");
+    expect(compactElevHum?.getAttribute("title")).toContain("15.2");
+
+    // Compact elevated humidity without dew point still includes elevated-moisture tooltip cleanly.
+    push(
+      makeRoomPayload({
+        humidity_extract_air: 66,
+        dew_point_extract_air: null,
+        mold_risk: "elevated",
+        mold_risk_basis: "extract_air",
+        mold_risk_extract_air_moving: true,
+        alerts: [],
+      }),
+    );
+    await card.updateComplete;
+    expect(findMetricByText(card, "66%")?.getAttribute("title")).toContain("Elevated moisture");
+
     // Stopped extract fan keeps warn tone + dashed .is-stopped styling, appends fan-off suffix & stopped note.
     moreInfo.clear();
     card.setConfig({ unit: "slave_2", layout: "compact" });

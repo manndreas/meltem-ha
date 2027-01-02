@@ -1192,7 +1192,7 @@ describe("<meltem-room-card> modes, power, KPIs & drill-down", () => {
 
     // pending_balanced renders pulsing arrow transition inside <bdi dir="ltr">;
     // unverifiable write status renders inline without Retry button; measured divergence renders
-    // .mv-measured-note with exact numbers + tooltip AND sets slider .measuredText in full & compact layouts.
+    // Measured divergence surfaces via slider .measuredText & track dot (no extra .mv-measured-note row) in full & compact layouts.
     push(
       makeRoomPayload({
         level_source: "pending",
@@ -1225,18 +1225,13 @@ describe("<meltem-room-card> modes, power, KPIs & drill-down", () => {
     const sliders = querySliders(card);
     expect(sliders[0].measuredText).toBe("Measured 28 m³/h");
     expect(sliders[1].measuredText).toBe("");
-    const note = queryRequired(card, ".mv-measured-note");
-    expect(note.textContent).toContain("Measured: 28/50\u00a0m³/h");
-    expect(note.querySelector('bdi[dir="ltr"]')?.textContent).toBe("28/50\u00a0m³/h");
-    expect(note.querySelector("mv-tooltip")).not.toBeNull();
+    expect(shadowOf(card).querySelector(".mv-measured-note")).toBeNull();
 
-    // Compact layout also renders .mv-measured-note with exact measured summary + tooltip.
+    // Compact layout also relies on the slider measured marker + tooltip text without adding a separate note row.
     card.setConfig({ unit: "slave_2", layout: "compact" });
     await card.updateComplete;
-    expect(queryRequired(card, ".mv-measured-note").textContent).toContain(
-      "Measured: 28/50\u00a0m³/h",
-    );
-    expect(queryRequired(card, ".mv-measured-note mv-tooltip")).not.toBeNull();
+    expect(shadowOf(card).querySelector(".mv-measured-note")).toBeNull();
+    expect(querySliders(card)[0].measuredText).toBe("Measured 28 m³/h");
   });
 
   it("renders single-signal offline states for gateway outage, single-unit offline, and headerless fallback", async () => {
@@ -1442,7 +1437,7 @@ describe("<meltem-room-card> modes, power, KPIs & drill-down", () => {
       );
 
       // 1. Commit a slider change from 30 -> 50 before server pushes write_status="pending":
-      // _committedTarget holds 50 while measured is still 30 — .mv-measured-note must NOT flicker in.
+      // _committedTarget holds 50 while measured is still 30 — measured divergence must NOT flicker in.
       const sliders = querySliders(card);
       sliders[0].dispatchEvent(
         new CustomEvent("airflow-commit", {
@@ -1453,7 +1448,7 @@ describe("<meltem-room-card> modes, power, KPIs & drill-down", () => {
       );
       await settle(card);
       expect(queryRequired(card, ".mv-hero-value").textContent?.trim()).toBe("50");
-      expect(shadowOf(card).querySelector(".mv-measured-note")).toBeNull();
+      expect(querySliders(card)[0].measuredText).toBe("");
 
       // 2. Server confirms target 50 while measured airflow is still ramping at 30.
       push(
@@ -1468,17 +1463,20 @@ describe("<meltem-room-card> modes, power, KPIs & drill-down", () => {
         }),
       );
       await card.updateComplete;
-      expect(shadowOf(card).querySelector(".mv-measured-note")).toBeNull();
+      expect(querySliders(card)[0].measuredText).toBe("");
 
-      // Even after the 4s confirmed chip clears (t = 10s), ramp grace keeps .mv-measured-note hidden.
+      // Even after the 4s confirmed chip clears (t = 10s), ramp grace keeps measured divergence hidden.
       vi.advanceTimersByTime(10_000);
       await card.updateComplete;
       expect(shadowOf(card).querySelector(".mv-hero-write-chip")).toBeNull();
-      expect(shadowOf(card).querySelector(".mv-measured-note")).toBeNull();
+      expect(querySliders(card)[0].measuredText).toBe("");
 
       // 3. Once the 30s ramp grace expires and measured STILL diverges (e.g. frost/minimum clamp),
-      // .mv-measured-note calmly appears.
+      // slider measuredText calmly surfaces (and tile layout shows .mv-measured-note).
       vi.advanceTimersByTime(21_000);
+      await card.updateComplete;
+      expect(querySliders(card)[0].measuredText).toContain("30");
+      card.setConfig({ unit: "slave_2", layout: "tile" });
       await card.updateComplete;
       const note = queryRequired(card, ".mv-measured-note");
       expect(note.textContent).toContain("30");

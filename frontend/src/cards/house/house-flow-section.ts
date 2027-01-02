@@ -475,7 +475,7 @@ function _renderFlowStreamCell(opts: {
   `;
   const content = opts.stream === "extract" ? html`${stackEl}${iconEl}` : html`${iconEl}${stackEl}`;
   const entityId = opts.entityId?.trim() || "";
-  const cellClass = `mv-flow-cell is-${opts.stream}`;
+  const cellClass = `mv-flow-cell mv-hf-side is-${opts.stream}`;
   if (entityId) {
     return html`
       <button
@@ -664,45 +664,47 @@ export function renderHouseFlowKpis(opts: {
     flowRates,
     template: html`
       <div class=${kpisClasses}>
-        <div class="mv-hf-top-row">
-          ${_renderFlowStreamCell({
-            host,
-            stream: "supply",
-            icon: "mdi:home-import-outline",
-            label: common.supply,
-            flow: totals.supply,
-            active: supplyActive,
-            partialCountText,
-            pct: capacity.supplyPct,
-            maxTotalAirflow: capacity.maxTotalAirflow,
-            sideBreakdown: supplyBreakdown,
-            entityId: gw.gateway_supply_air_flow,
-            initializing: initOnlyIncomplete,
-            lang,
-            house,
-            common,
-          })}
-          ${balancePill}
-          ${_renderFlowStreamCell({
-            host,
-            stream: "extract",
-            icon: "mdi:home-export-outline",
-            label: common.extract,
-            flow: totals.extract,
-            active: extractActive,
-            partialCountText,
-            pct: capacity.extractPct,
-            maxTotalAirflow: capacity.maxTotalAirflow,
-            sideBreakdown: extractBreakdown,
-            entityId: gw.gateway_extract_air_flow,
-            initializing: initOnlyIncomplete,
-            lang,
-            house,
-            common,
-          })}
+        <div class="mv-hf-canvas">
+          <div class="mv-hf-top-row">
+            ${_renderFlowStreamCell({
+              host,
+              stream: "supply",
+              icon: "mdi:home-import-outline",
+              label: common.supply,
+              flow: totals.supply,
+              active: supplyActive,
+              partialCountText,
+              pct: capacity.supplyPct,
+              maxTotalAirflow: capacity.maxTotalAirflow,
+              sideBreakdown: supplyBreakdown,
+              entityId: gw.gateway_supply_air_flow,
+              initializing: initOnlyIncomplete,
+              lang,
+              house,
+              common,
+            })}
+            ${_renderFlowStreamCell({
+              host,
+              stream: "extract",
+              icon: "mdi:home-export-outline",
+              label: common.extract,
+              flow: totals.extract,
+              active: extractActive,
+              partialCountText,
+              pct: capacity.extractPct,
+              maxTotalAirflow: capacity.maxTotalAirflow,
+              sideBreakdown: extractBreakdown,
+              entityId: gw.gateway_extract_air_flow,
+              initializing: initOnlyIncomplete,
+              lang,
+              house,
+              common,
+            })}
+          </div>
+          <div class="mv-hf-stage">${houseSvg}</div>
         </div>
-        <div class="mv-hf-stage">${houseSvg}</div>
         ${gauge.known ? renderPressureBalanceBar(pressureBar, anyActive) : nothing}
+        ${balancePill}
         ${incompleteChip}
       </div>
     `,

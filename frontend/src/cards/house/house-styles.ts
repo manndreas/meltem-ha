@@ -134,7 +134,7 @@ export const HOUSE_CARD_STYLES = css`
     gap: 4px;
     width: 100%;
     min-width: 0;
-    padding: 4px 2px;
+    padding: 0 2px;
     overflow: visible;
   }
 
@@ -173,6 +173,7 @@ export const HOUSE_CARD_STYLES = css`
 
   .mv-flow-cell.mv-balance-cell {
     min-height: 28px;
+    margin-top: 10px;
     padding: 4px 11px;
     gap: 4px;
     border-radius: var(--mv-radius-pill);
@@ -201,8 +202,7 @@ export const HOUSE_CARD_STYLES = css`
   }
 
   button.mv-flow-cell:focus-visible {
-    position: relative;
-    z-index: 2;
+    z-index: 9;
     outline: var(--mv-focus-ring);
     outline-offset: 1px;
   }
@@ -336,91 +336,70 @@ export const HOUSE_CARD_STYLES = css`
     gap: 6px;
   }
 
-  /* ── Collapsible DIN 1946-6 Ventilation Concept Disclosure ─────────────── */
-  .hc-din-disclosure {
-    container-type: inline-size;
-    container-name: hc-din;
-    border-radius: var(--mv-radius-m);
-    border: none;
-    background: var(--mv-surface-tonal);
-    overflow: clip;
-  }
-
-  .hc-din-disclosure[open]:has(.hc-din-confirm-popout, mv-tooltip[data-open]) {
-    position: relative;
-    z-index: 25;
-    overflow: visible;
-  }
-
-  .hc-din-disclosure::details-content {
-    interpolate-size: allow-keywords;
-    overflow: clip;
-    contain: layout;
-  }
-
-  .hc-din-disclosure[open]:has(.hc-din-confirm-popout, mv-tooltip[data-open])::details-content {
-    overflow: visible;
-    contain: none;
-  }
-
-  .hc-din-disclosure:not([open])::details-content {
-    block-size: 0;
-  }
-
-  .hc-din-summary {
-    list-style: none;
-    display: flex;
+  /* ── Compact DIN 1946-6 Trigger & Modal Dialog ───────────────────────────── */
+  .hc-din-trigger {
+    appearance: none;
+    box-sizing: border-box;
+    display: inline-flex;
     align-items: center;
     justify-content: space-between;
+    align-self: flex-start;
     flex-wrap: wrap;
     gap: 6px 10px;
-    padding: 10px 12px;
+    max-width: 100%;
+    min-height: 40px;
+    margin: 0;
+    padding: 7px 10px 7px 12px;
+    border: none;
+    border-radius: var(--mv-radius-m);
+    background: var(--mv-surface-tonal);
     color: var(--primary-text-color);
+    font-family: inherit;
     font-size: var(--mv-font-m);
     font-weight: 600;
     line-height: var(--mv-lh-tight);
+    text-align: start;
     cursor: pointer;
-    user-select: none;
     transition: background-color var(--mv-dur-fast) var(--mv-ease-standard);
   }
 
-  .hc-din-summary::-webkit-details-marker {
-    display: none;
-  }
-
-  .hc-din-summary:hover {
+  .hc-din-trigger:hover {
     background: var(--mv-surface-tonal-hover);
   }
 
-  .hc-din-summary:focus-visible {
+  .hc-din-trigger:focus-visible {
     outline: var(--mv-focus-ring);
-    outline-offset: -2px;
+    outline-offset: 2px;
   }
 
-  .hc-din-summary-start {
+  .hc-din-trigger-start {
     display: inline-flex;
     align-items: center;
     gap: 7px;
     min-width: 0;
   }
 
-  .hc-din-summary-start::before {
-    content: "";
+  .hc-din-trigger-end {
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    max-width: 100%;
+  }
+
+  .hc-din-trigger-chevron {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     inline-size: 16px;
     block-size: 16px;
+    --mdc-icon-size: 16px;
+    color: var(--mv-subtle-muted);
     flex-shrink: 0;
-    background-color: var(--mv-subtle-muted);
-    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E")
-      no-repeat center / contain;
-    rotate: -90deg;
   }
 
-  :host(:dir(rtl)) .hc-din-summary-start::before {
-    rotate: 90deg;
-  }
-
-  .hc-din-disclosure[open] > .hc-din-summary .hc-din-summary-start::before {
-    rotate: 0deg;
+  :host(:dir(rtl)) .hc-din-trigger-chevron {
+    transform: scaleX(-1);
   }
 
   .hc-din-title-icon {
@@ -439,15 +418,6 @@ export const HOUSE_CARD_STYLES = css`
     overflow-wrap: anywhere;
   }
 
-  .hc-din-summary-end {
-    display: inline-flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 6px;
-    margin-inline-start: auto;
-    max-width: 100%;
-  }
-
   .hc-din-level-badge.tone-neutral {
     background: var(--mv-surface-recessed);
     border: 1px solid var(--mv-divider);
@@ -461,11 +431,61 @@ export const HOUSE_CARD_STYLES = css`
     white-space: nowrap;
   }
 
+  dialog.hc-din-dialog {
+    --mv-dialog-max-width: 720px;
+  }
+
+  .hc-din-dialog-surface {
+    container-type: inline-size;
+    container-name: hc-din;
+    gap: 12px;
+  }
+
+  .hc-din-dialog-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    min-width: 0;
+  }
+
+  .hc-din-dialog-title-row {
+    display: inline-flex;
+    align-items: center;
+    gap: 9px;
+    min-width: 0;
+  }
+
+  .hc-din-dialog-title-row .hc-din-title-icon {
+    inline-size: 22px;
+    block-size: 22px;
+    --mdc-icon-size: 22px;
+  }
+
+  .hc-din-dialog-title {
+    min-width: 0;
+  }
+
+  .hc-din-progress-end {
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px 8px;
+    margin-inline-start: auto;
+  }
+
+  .hc-din-dialog-close {
+    flex-shrink: 0;
+    width: 32px;
+    height: 32px;
+    --mdc-icon-size: 18px;
+  }
+
   .hc-din-body {
     display: flex;
     flex-direction: column;
-    gap: 10px;
-    padding: 10px 12px 12px;
+    gap: 12px;
+    padding-block-start: 12px;
     border-block-start: 1px solid var(--mv-divider);
   }
 
@@ -541,7 +561,6 @@ export const HOUSE_CARD_STYLES = css`
     gap: 4px;
     min-height: 28px;
     margin: 0;
-    margin-inline-start: auto;
     padding: 3px 8px;
     border-radius: var(--mv-radius-pill);
     border: 1px solid var(--mv-divider);
@@ -626,10 +645,6 @@ export const HOUSE_CARD_STYLES = css`
     align-items: stretch;
   }
 
-  .hc-din-stage-anchor {
-    display: contents;
-  }
-
   .hc-din-stage {
     appearance: none;
     box-sizing: border-box;
@@ -643,7 +658,7 @@ export const HOUSE_CARD_STYLES = css`
     padding: 8px 10px;
     border: none;
     border-radius: var(--mv-radius-s);
-    background: var(--mv-surface-card);
+    background: var(--mv-surface-tonal);
     color: var(--primary-text-color);
     font-family: inherit;
     text-align: start;
@@ -748,10 +763,41 @@ export const HOUSE_CARD_STYLES = css`
 
   .hc-din-stage-title {
     display: inline-flex;
-    align-items: baseline;
+    align-items: center;
     gap: 4px;
     min-width: 0;
     max-width: 100%;
+  }
+
+  .hc-din-stage-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    inline-size: 14px;
+    block-size: 14px;
+    --mdc-icon-size: 14px;
+    color: var(--mv-subtle-muted);
+    flex-shrink: 0;
+  }
+
+  .hc-din-stage.is-current.tone-ok .hc-din-stage-icon,
+  .hc-din-stage.is-reached.tone-ok .hc-din-stage-icon {
+    color: var(--mv-recovery-accent);
+  }
+
+  .hc-din-stage.is-current.tone-info .hc-din-stage-icon,
+  .hc-din-stage.is-reached.tone-info .hc-din-stage-icon {
+    color: var(--mv-supply-accent);
+  }
+
+  .hc-din-stage.is-current.tone-warn .hc-din-stage-icon,
+  .hc-din-stage.is-reached.tone-warn .hc-din-stage-icon {
+    color: var(--mv-warn-accent);
+  }
+
+  .hc-din-stage.is-current.tone-neutral .hc-din-stage-icon,
+  .hc-din-stage.is-reached.tone-neutral .hc-din-stage-icon {
+    color: var(--primary-text-color);
   }
 
   .hc-din-stage-code {
@@ -826,10 +872,7 @@ export const HOUSE_CARD_STYLES = css`
     overflow-wrap: anywhere;
   }
 
-  .hc-din-confirm-popout {
-    grid-column: 1 / -1;
-    order: 10;
-    margin-top: 2px;
+  .hc-din-confirm-bar {
     font-variant-numeric: tabular-nums;
   }
 
@@ -987,7 +1030,7 @@ export const HOUSE_CARD_STYLES = css`
   }
 
   @media (pointer: coarse) {
-    .hc-din-summary {
+    .hc-din-trigger {
       min-height: 44px;
     }
 
@@ -1001,21 +1044,7 @@ export const HOUSE_CARD_STYLES = css`
     }
   }
 
-  @media (prefers-reduced-motion: no-preference) {
-    .hc-din-summary-start::before {
-      transition: rotate var(--mv-dur-normal) var(--mv-ease-standard);
-    }
-
-    .hc-din-disclosure::details-content {
-      transition: block-size, content-visibility, display;
-      transition-duration: var(--mv-dur-slow);
-      transition-timing-function: var(--mv-ease-standard);
-      transition-behavior: allow-discrete;
-    }
-  }
-
   @media (forced-colors: active) {
-    .hc-din-disclosure,
     .hc-din-stage,
     .hc-din-seg {
       border: 1px solid CanvasText;
@@ -1025,8 +1054,7 @@ export const HOUSE_CARD_STYLES = css`
       border: 2px solid Highlight;
     }
 
-    .hc-din-seg-fill,
-    .hc-din-summary-start::before {
+    .hc-din-seg-fill {
       background-color: CanvasText;
     }
   }
@@ -1406,19 +1434,19 @@ export const HOUSE_CARD_STYLES = css`
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    font-size: var(--mv-font-s);
+    font-size: var(--mv-font-m);
     font-weight: 600;
     color: var(--mv-subtle-muted);
     white-space: nowrap;
-    --mdc-icon-size: 18px;
+    --mdc-icon-size: 20px;
   }
 
   .mv-custom-slider-label ha-icon {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 18px;
-    height: 18px;
+    width: 20px;
+    height: 20px;
     line-height: 1;
     flex-shrink: 0;
   }
@@ -1485,35 +1513,14 @@ export const HOUSE_CARD_STYLES = css`
       margin-top: 0;
       padding: 12px 14px;
       border-radius: var(--mv-radius-l);
+      border: 1px solid var(--mv-border-overlay);
+      background: var(--mv-surface-overlay);
       box-shadow: var(--mv-shadow-popover);
     }
 
     .mv-confirm-anchor[data-menu="confirm-intensive"] > .mv-house-confirm-popout {
       inset-inline-start: 0;
       inset-inline-end: auto;
-    }
-
-    .hc-din-stage-anchor {
-      display: flex;
-      flex-direction: column;
-      position: relative;
-      min-width: 0;
-    }
-
-    .hc-din-stage-anchor > .hc-din-stage {
-      flex: 1 1 auto;
-    }
-
-    .hc-din-stage-anchor[data-stage="fl"] > .hc-din-confirm-popout,
-    .hc-din-stage-anchor[data-stage="rl"] > .hc-din-confirm-popout {
-      inset-inline-start: 0;
-      inset-inline-end: auto;
-    }
-
-    .hc-din-stage-anchor[data-stage="nl"] > .hc-din-confirm-popout,
-    .hc-din-stage-anchor[data-stage="il"] > .hc-din-confirm-popout {
-      inset-inline-start: auto;
-      inset-inline-end: 0;
     }
 
     .mv-custom-panel {
@@ -1526,8 +1533,8 @@ export const HOUSE_CARD_STYLES = css`
       width: min(392px, calc(100cqi - 32px));
       max-width: min(392px, calc(100vw - 24px));
       margin-top: 0;
-      border: 1px solid var(--mv-divider);
-      background: var(--mv-surface-card);
+      border: 1px solid var(--mv-border-overlay);
+      background: var(--mv-surface-overlay);
       box-shadow: var(--mv-shadow-popover);
     }
 
@@ -1543,13 +1550,13 @@ export const HOUSE_CARD_STYLES = css`
     }
   }
 
-  /* ── Desktop 2-Zone Command Bar Split (Controls + DIN Concept Beside House) */
+  /* ── Desktop 2-Zone Command Bar Split (Controls + Compact DIN Trigger Beside House) */
   @container mv-house-card (min-width: 860px) {
     .mv-house-main {
       display: grid;
       grid-template-columns: minmax(0, 1.02fr) minmax(0, 0.98fr);
       gap: 16px;
-      align-items: start;
+      align-items: stretch;
     }
 
     .mv-house-side {
@@ -1573,28 +1580,32 @@ export const HOUSE_CARD_STYLES = css`
     }
   }
 
-  /* Adapt expanded DIN stage tiles to the disclosure's own column width (2x2 in desktop right column & mobile). */
-  @container hc-din (max-width: 720px) {
+  /* Adapt DIN stage tiles inside the modal dialog (4x1 on desktop/tablet, 2x2 on mobile). */
+  @container hc-din (max-width: 580px) {
     .hc-din-stages {
       grid-template-columns: repeat(2, minmax(0, 1fr));
     }
-
-    .hc-din-stage-anchor[data-stage="fl"] > .hc-din-confirm-popout,
-    .hc-din-stage-anchor[data-stage="nl"] > .hc-din-confirm-popout {
-      inset-inline-start: 0;
-      inset-inline-end: auto;
-    }
-
-    .hc-din-stage-anchor[data-stage="rl"] > .hc-din-confirm-popout,
-    .hc-din-stage-anchor[data-stage="il"] > .hc-din-confirm-popout {
-      inset-inline-start: auto;
-      inset-inline-end: 0;
-    }
   }
 
-  @container hc-din (max-width: 460px) {
-    .hc-din-summary-end {
-      margin-inline-start: 22px;
+  /* ── Intermediate Side-Aligned Stage (440px..499px canvas width) ────────── */
+  @container mv-hf-canvas (min-width: 440px) and (max-width: 499px) {
+    .mv-flow-cell.mv-hf-side {
+      gap: 6px;
+      padding: 2px 3px;
+    }
+
+    .mv-flow-icon {
+      width: 22px;
+      height: 22px;
+      --mdc-icon-size: 22px;
+    }
+
+    .mv-flow-num {
+      font-size: var(--mv-font-kpi, 1.25rem);
+    }
+
+    .mv-flow-unit {
+      font-size: var(--mv-font-s);
     }
   }
 
@@ -1627,16 +1638,11 @@ export const HOUSE_CARD_STYLES = css`
       font-size: var(--mv-font-s);
     }
 
-    .mv-hf-balance-prefix {
-      position: absolute;
-      width: 1px;
-      height: 1px;
-      overflow: hidden;
-      clip-path: inset(50%);
-      white-space: nowrap;
+    .mv-hf-stage {
+      height: 92px;
     }
 
-    .mv-hf-stage {
+    .mv-hf-svg {
       height: 108px;
     }
   }
@@ -1660,6 +1666,10 @@ export const HOUSE_CARD_STYLES = css`
     .mv-custom-slider-row {
       grid-template-columns: 1fr;
       gap: 4px;
+    }
+
+    .hc-din-trigger {
+      width: 100%;
     }
   }
 
@@ -1704,7 +1714,8 @@ export const HOUSE_CARD_STYLES = css`
   }
 
   @media (forced-colors: active) {
-    .mv-custom-panel {
+    .mv-custom-panel,
+    .hc-din-trigger {
       border: 1px solid CanvasText;
     }
   }
@@ -1713,12 +1724,10 @@ export const HOUSE_CARD_STYLES = css`
     .mv-flow-cell,
     .mv-flow-icon,
     .mv-house-chevron,
-    .hc-din-summary,
+    .hc-din-trigger,
     .hc-din-stage,
     .hc-din-details-btn,
-    .hc-din-seg-fill,
-    .hc-din-summary-start::before,
-    .hc-din-disclosure::details-content {
+    .hc-din-seg-fill {
       transition: none;
     }
 
