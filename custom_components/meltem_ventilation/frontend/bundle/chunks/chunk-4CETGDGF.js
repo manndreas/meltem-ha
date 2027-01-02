@@ -97,7 +97,11 @@ import{b as w,c as u}from"./chunk-JPR4MEZX.js";import{b as M,c as C,d,f as k}fro
 
   .is-dark {
     --mv-hf-supply: color-mix(in oklab, var(--mv-supply-color) 76%, var(--primary-text-color));
-    --mv-hf-supply-text: var(--mv-supply-accent);
+    --mv-hf-supply-text: color-mix(
+      in oklab,
+      var(--mv-supply-color) 42%,
+      var(--primary-text-color)
+    );
     --mv-hf-supply-soft: color-mix(in oklab, var(--mv-supply-color) 16%, var(--mv-surface-card));
     --mv-hf-supply-border: color-mix(in oklab, var(--mv-supply-color) 40%, var(--mv-surface-card));
 

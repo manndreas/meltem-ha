@@ -80,6 +80,8 @@ const PAIRING_DIALOG_STYLES = css`
   .mv-pd-head-stack {
     display: flex;
     flex-direction: column;
+    align-items: stretch;
+    width: 100%;
     gap: var(--mv-dialog-gap, 14px);
     min-width: 0;
   }
@@ -137,6 +139,12 @@ const PAIRING_DIALOG_STYLES = css`
     align-items: center;
     justify-content: space-between;
     gap: 8px;
+    width: 100%;
+  }
+
+  .mv-pd-step-compact > span {
+    white-space: nowrap;
+    flex-shrink: 0;
   }
 
   .mv-pd-step-bars {

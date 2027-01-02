@@ -864,7 +864,8 @@ export const HRV_CARD_STYLES = css`
     }
 
     .mv-hrv-core-badge {
-      position: static;
+      position: relative;
+      inset: auto;
       grid-column: 1 / -1;
       grid-row: 1;
       justify-self: center;

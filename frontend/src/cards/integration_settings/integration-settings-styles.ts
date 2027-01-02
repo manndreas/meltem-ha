@@ -845,6 +845,26 @@ export const INTEGRATION_SETTINGS_STYLES = css`
     white-space: nowrap;
   }
 
+  .ig-ws-nav-btn:has(.ig-ws-pairing-chip) {
+    flex-wrap: wrap;
+    row-gap: 4px;
+  }
+
+  .ig-ws-nav-btn:has(.ig-ws-pairing-chip) .ig-ws-nav-lead {
+    flex: 1 0 100%;
+  }
+
+  .ig-ws-nav-btn:has(.ig-ws-pairing-chip) .ig-ws-nav-trail {
+    box-sizing: border-box;
+    width: 100%;
+    padding-inline-start: 26px;
+    justify-content: flex-start;
+  }
+
+  .ig-ws-nav-btn:has(.ig-ws-pairing-chip) .mv-chip.ig-ws-pairing-chip {
+    max-width: 100%;
+  }
+
   /* ── External Link Row (Rescan) ────────────────────────────────────────── */
   .ig-link-row {
     display: flex;

@@ -1120,6 +1120,23 @@ import{a as mt}from"./chunk-EL5Z7TQH.js";import{a as ft}from"./chunk-KEK3GS4B.js
     overscroll-behavior-x: contain;
     -webkit-overflow-scrolling: touch;
     border-radius: var(--mv-radius-s);
+    background:
+      linear-gradient(to right, var(--mv-surface-card) 30%, transparent) left center / 18px 100%
+        no-repeat local,
+      linear-gradient(to left, var(--mv-surface-card) 30%, transparent) right center / 18px 100%
+        no-repeat local,
+      radial-gradient(
+          farthest-side at 0 50%,
+          color-mix(in oklab, var(--primary-text-color, #212121) 18%, transparent),
+          transparent
+        )
+        left center / 10px 100% no-repeat scroll,
+      radial-gradient(
+          farthest-side at 100% 50%,
+          color-mix(in oklab, var(--primary-text-color, #212121) 18%, transparent),
+          transparent
+        )
+        right center / 10px 100% no-repeat scroll;
   }
 
   .sh-selftest-table-wrap:focus-visible {
@@ -1129,12 +1146,19 @@ import{a as mt}from"./chunk-EL5Z7TQH.js";import{a as ft}from"./chunk-KEK3GS4B.js
 
   .sh-selftest-table {
     width: 100%;
-    min-width: 268px;
+    min-width: 244px;
     border-collapse: collapse;
     font-size: var(--mv-font-s);
     line-height: 1.3;
     font-variant-numeric: tabular-nums;
     color: var(--primary-text-color, #212121);
+  }
+
+  @container sh-health-card (max-width: 340px) {
+    .sh-selftest-table th,
+    .sh-selftest-table td {
+      padding: 4px 3px;
+    }
   }
 
   .sh-selftest-table th,
