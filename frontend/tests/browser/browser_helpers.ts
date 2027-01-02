@@ -1255,6 +1255,7 @@ export function makeBrowserUnitSchedulePayload(
   return makeUnitSchedulePayload({
     language: "de",
     name: "Wohnzimmer",
+    today_minute_of_day: 1200,
     points: [
       makeScheduleSwitchPoint({ slot: 0, day_of_week: 0, hour: 6, minute: 30, mode: "medium" }),
       makeScheduleSwitchPoint({ slot: 1, day_of_week: 0, hour: 22, minute: 0, mode: "low" }),

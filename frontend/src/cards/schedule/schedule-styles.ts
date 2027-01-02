@@ -92,6 +92,37 @@ export const SCHEDULE_STYLES = css`
     min-width: 0;
   }
 
+  .sc-timeline-section.is-inactive .sc-track,
+  .sc-timeline-section.is-inactive .sc-legend-swatch {
+    filter: saturate(0.22);
+  }
+
+  .sc-inactive-hint {
+    display: flex;
+    align-items: flex-start;
+    gap: 6px;
+    padding: 6px 10px;
+    border-radius: var(--mv-radius-s);
+    background: var(--mv-surface-tonal);
+    font-size: var(--mv-font-s);
+    line-height: var(--mv-lh-normal);
+    color: var(--mv-subtle-muted);
+    overflow-wrap: anywhere;
+  }
+
+  .sc-inactive-hint ha-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 15px;
+    height: 15px;
+    --mdc-icon-size: 15px;
+    line-height: 1;
+    flex-shrink: 0;
+    margin-top: 2px;
+    color: var(--mv-subtle-muted);
+  }
+
   .sc-axis-row {
     display: grid;
     grid-template-columns: 44px minmax(0, 1fr) 40px;
@@ -187,6 +218,19 @@ export const SCHEDULE_STYLES = css`
     background: var(--mv-surface-recessed);
     overflow: hidden;
     min-width: 0;
+  }
+
+  .sc-now-line {
+    position: absolute;
+    top: -2px;
+    bottom: -2px;
+    width: 2px;
+    transform: translateX(-1px);
+    background: var(--primary-text-color, #212121);
+    box-shadow: 0 0 0 1px var(--mv-surface-card);
+    border-radius: 1px;
+    pointer-events: none;
+    z-index: 2;
   }
 
   .sc-seg {
@@ -320,6 +364,14 @@ export const SCHEDULE_STYLES = css`
     height: 10px;
     border-radius: 3px;
     flex-shrink: 0;
+  }
+
+  .sc-legend-swatch.is-carryover {
+    background-image: repeating-linear-gradient(
+      -45deg,
+      transparent 0 2px,
+      color-mix(in srgb, var(--mv-surface-card) 68%, transparent) 2px 4px
+    );
   }
 
   /* -------------------------------------------------------------------------
@@ -625,6 +677,16 @@ export const SCHEDULE_STYLES = css`
       align-items: center;
     }
 
+    .sc-actions:not(.has-trailing-toggle) > .sc-popout-anchor[data-menu="clear"] {
+      margin-inline-start: auto;
+    }
+
+    .sc-actions.has-trailing-toggle > .sc-popout-anchor[data-menu="clear"] {
+      margin-inline-start: 6px;
+      padding-inline-start: 10px;
+      border-inline-start: 1px solid var(--mv-divider);
+    }
+
     .sc-detail-head,
     .sc-point-row {
       position: relative;
@@ -775,9 +837,41 @@ export const SCHEDULE_STYLES = css`
       background-image: none;
     }
 
+    .sc-timeline-section.is-inactive .sc-track,
+    .sc-timeline-section.is-inactive .sc-legend-swatch {
+      filter: none;
+    }
+
+    .sc-timeline-section.is-inactive .sc-seg {
+      background: Canvas;
+      border-color: GrayText;
+      color: GrayText;
+    }
+
+    .sc-inactive-hint {
+      border: 1px solid CanvasText;
+      background: Canvas;
+      color: CanvasText;
+    }
+
+    .sc-inactive-hint ha-icon {
+      color: CanvasText;
+    }
+
+    .sc-now-line {
+      background: CanvasText;
+      box-shadow: none;
+      outline: 1px solid Canvas;
+    }
+
     .sc-legend-swatch,
     .sc-point-swatch {
       border: 1px solid CanvasText;
+    }
+
+    .sc-legend-swatch.is-carryover {
+      border-style: dashed;
+      background-image: none;
     }
 
     .sc-form-panel,

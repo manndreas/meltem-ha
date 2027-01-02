@@ -940,6 +940,7 @@ export function makeUnitSchedulePayload(
     gateway_connected: true,
     can_manage: true,
     today_day_of_week: 1,
+    today_minute_of_day: 1200,
     time_program_active: true,
     time_program_entity_id: "switch.living_time_program",
     time_program_write_status: null,

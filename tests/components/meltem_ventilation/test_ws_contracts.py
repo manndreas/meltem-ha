@@ -85,6 +85,7 @@ from custom_components.meltem_ventilation.frontend import (
     build_house_overview_response,
     build_room_overview_response,
     build_system_health_response,
+    build_unit_schedule_response,
     build_unit_settings_response,
 )
 from custom_components.meltem_ventilation.frontend import schemas as ws_schemas
@@ -1803,6 +1804,17 @@ async def test_climate_and_settings_ws_contracts(hass: HomeAssistant) -> None:
             else:
                 assert settings["device_url"] is None
                 assert co2_start["write_status_detail"] is None
+
+    for unit_key, expected_found in (("slave_2", True), ("missing_unit", False)):
+        sched = build_unit_schedule_response(hass, unit=unit_key, language="en", is_admin=True)
+        assert sched["found"] is expected_found
+        assert 0 <= sched["today_minute_of_day"] < 1440
+        assert_matches_typeddict(
+            sched,
+            UnitSchedulePayload,
+            path=f"unit_schedule.{unit_key}",
+            forbid_secrets=_SERIAL_SECRETS,
+        )
 
     # Complete house totals populate non-None float flow values in house climate history meta.
     _bring_guest_online(coord)
