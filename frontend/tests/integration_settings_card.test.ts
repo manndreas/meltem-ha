@@ -14,7 +14,11 @@ import type {
   IntegrationSettingsPayload,
   SetIntegrationSettingsResponsePayload,
 } from "../src/types.ts";
-import { makeDeviceConfigHubPayload, makeDeviceConfigHubUnit } from "./helpers/fixtures.ts";
+import {
+  makeDeviceConfigHubPayload,
+  makeDeviceConfigHubUnit,
+  makeGatewayPairingPayload,
+} from "./helpers/fixtures.ts";
 import {
   captureEvents,
   createDeferred,
@@ -58,6 +62,7 @@ function makePayload(
       {
         key: "living",
         name: "Wohnzimmer",
+        profile_label: "M-WRG-II (-FC)",
         slave: 2,
         floor_name: "Erdgeschoss",
         has_humidity_sensor: true,
@@ -68,6 +73,7 @@ function makePayload(
       {
         key: "bath",
         name: "Badezimmer",
+        profile_label: "M-WRG-II (-F)",
         slave: 5,
         floor_name: "Obergeschoss",
         has_humidity_sensor: true,
@@ -76,6 +82,18 @@ function makePayload(
         device_url: "/config/devices/device/dev_bath",
       },
     ],
+    gateway: {
+      connected: true,
+      model_id: "BRDG-02EM23",
+      sw_version: "65332",
+      sw_build_date: "2023-10-18",
+      clock_status: "synced",
+      free_slot_count: 13,
+      free_slaves: [3, 4, 6, 7],
+      max_units: 15,
+      self_test_running: false,
+    },
+    pairing: makeGatewayPairingPayload({ status: "idle" }),
     ...overrides,
   };
 }
@@ -901,5 +919,706 @@ describe("MeltemIntegrationSettingsCard", () => {
     };
     window.dispatchEvent(new CustomEvent(DEVICE_CONFIG_SELECT_UNIT_EVENT, { detail: afterDetach }));
     expect(afterDetach.handled).toBe(false);
+  });
+
+  it("renders EN/DE support footer in compact and workspace layouts and respects show_support_links", async () => {
+    const enPayload = makePayload({ language: "en", can_manage: true });
+    const card = mountCard(makeMockHass({ language: "en", callWS: async () => enPayload }), {
+      language: "en",
+      layout: "compact",
+    });
+    await vi.waitFor(() => {
+      expect(card.shadowRoot?.querySelector(".ig-support-footer")).not.toBeNull();
+    });
+    const footer = card.shadowRoot!.querySelector(".ig-support-footer")!;
+    expect(footer.querySelector(".ig-support-prefix")?.textContent?.trim()).toBe(
+      "Meltem Modbus is free & open source · Support development:",
+    );
+    const links = Array.from(footer.querySelectorAll<HTMLAnchorElement>("a.mv-ext-link"));
+    expect(links).toHaveLength(2);
+    expect(links.map((a) => a.getAttribute("href"))).toEqual([
+      "https://github.com/sponsors/manndreas",
+      "https://ko-fi.com/manndreas",
+    ]);
+    expect(links.map((a) => a.getAttribute("aria-label"))).toEqual([
+      "GitHub Sponsors (opens in a new tab)",
+      "Ko-fi (opens in a new tab)",
+    ]);
+
+    card.setConfig({
+      show_header: true,
+      language: "en",
+      layout: "compact",
+      show_support_links: false,
+    });
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelector(".ig-support-footer")).toBeNull();
+
+    // Workspace layout renders full-width German support footer when enabled, hides when false.
+    const dePayload = makePayload({ language: "de", can_manage: false });
+    const wsCard = mountCard(
+      makeMockHass({
+        language: "de",
+        callWS: async (msg) =>
+          msg.type === WS_COMMANDS.deviceConfigHub ? makeDeviceConfigHubPayload() : dePayload,
+      }),
+      { language: "de", layout: "workspace" },
+    );
+    await vi.waitFor(() => {
+      expect(wsCard.shadowRoot?.querySelector(".ig-support-footer.is-workspace")).not.toBeNull();
+    });
+    expect(wsCard.shadowRoot?.querySelector(".ig-support-prefix")?.textContent?.trim()).toBe(
+      "Meltem Modbus ist kostenlos & Open Source · Entwicklung unterstützen:",
+    );
+    wsCard.setConfig({
+      show_header: true,
+      language: "de",
+      layout: "workspace",
+      show_support_links: false,
+    });
+    await wsCard.updateComplete;
+    expect(wsCard.shadowRoot?.querySelector(".ig-support-footer")).toBeNull();
+  });
+
+  it("handles gateway management actions, paired-units disclosure, Reboot & Unbind dialogs, reload holdover, and room overflow unbind", async () => {
+    const wsCalls: Array<Record<string, unknown>> = [];
+    let failSync = false;
+    let dstSupported = false;
+    let failReboot = false;
+    let failUnbind = false;
+    const basePayload = makePayload({
+      language: "en",
+      entry_id: "entry_1",
+      can_manage: true,
+      gateway: {
+        connected: true,
+        model_id: "BRDG-02EM23",
+        sw_version: "65332",
+        sw_build_date: "2023-10-18",
+        clock_status: "tz_mismatch",
+        free_slot_count: 13,
+        free_slaves: [3, 4, 6],
+        max_units: 15,
+        self_test_running: false,
+      },
+    });
+    const { hass: rawHass, push } = makeSubHass(basePayload, {
+      callWS: async (msg) => {
+        wsCalls.push(msg);
+        if (msg.type === WS_COMMANDS.deviceConfigHub) {
+          return makeDeviceConfigHubPayload({
+            units: [
+              makeDeviceConfigHubUnit({ key: "living", name: "Wohnzimmer" }),
+              makeDeviceConfigHubUnit({ key: "bath", name: "Badezimmer" }),
+            ],
+          });
+        }
+        if (msg.type === WS_COMMANDS.syncGatewayTimeSettings) {
+          if (failSync) throw new Error("Sync failed");
+          return { dst_rule_supported: dstSupported };
+        }
+        if (msg.type === WS_COMMANDS.rebootGateway) {
+          if (failReboot) throw new Error("Reboot blocked");
+          return { rebooted: true };
+        }
+        if (msg.type === WS_COMMANDS.unbindUnit) {
+          if (failUnbind) throw new Error("Unbind blocked");
+          return { slave: msg.slave, removed_from_ha: true, reloading: true };
+        }
+        return { found: false };
+      },
+    });
+    const origSub = rawHass.connection!.subscribeMessage!;
+    const hass: HomeAssistant = {
+      ...rawHass,
+      connection: {
+        ...rawHass.connection!,
+        subscribeMessage: (cb, msg) => {
+          if (msg.type === WS_COMMANDS.subscribeIntegrationSettings) {
+            return origSub(cb, msg);
+          }
+          if (msg.type === WS_COMMANDS.subscribeDeviceConfigHub) {
+            cb(
+              makeDeviceConfigHubPayload({
+                units: [
+                  makeDeviceConfigHubUnit({ key: "living", name: "Wohnzimmer" }),
+                  makeDeviceConfigHubUnit({ key: "bath", name: "Badezimmer" }),
+                ],
+              }) as never,
+            );
+            return Promise.resolve(() => {});
+          }
+          cb({ found: false } as never);
+          return Promise.resolve(() => {});
+        },
+      },
+    };
+
+    const card = mountCard(hass, { language: "en", layout: "compact" });
+    await vi.waitFor(() => {
+      expect(card.shadowRoot?.querySelectorAll(".ig-disclosure-btn").length).toBe(4);
+    });
+
+    // Open Advanced & gateway section.
+    card.shadowRoot!.querySelectorAll<HTMLButtonElement>(".ig-disclosure-btn")[3].click();
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelector(".ig-gw-hw-sub")?.textContent?.trim()).toBe(
+      "BRDG-02EM23 · FW 65332 (2023-10-18)",
+    );
+    expect(card.shadowRoot?.querySelector(".ig-gw-chips")?.textContent).toContain(
+      "Timezone mismatch",
+    );
+    expect(card.shadowRoot?.querySelector(".ig-gw-chips")?.textContent).toContain(
+      "13 of 15 slots free",
+    );
+
+    // Sync timezone error -> alert appears and dismisses (with focus restoration); success with EU & non-EU DST.
+    failSync = true;
+    card.shadowRoot!.querySelector<HTMLButtonElement>('[data-action="sync-tz"]')!.click();
+    await vi.waitFor(() => {
+      expect(
+        card.shadowRoot?.querySelector(".ig-gw-action-error .mv-error-box")?.textContent,
+      ).toContain("Sync failed");
+    });
+    const dismissErrBtn = card.shadowRoot!.querySelector<HTMLButtonElement>(
+      ".ig-gw-action-error .mv-retry-btn",
+    )!;
+    dismissErrBtn.focus();
+    dismissErrBtn.click();
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelector(".ig-gw-action-error .mv-error-box")).toBeNull();
+
+    failSync = false;
+    dstSupported = false;
+    card.shadowRoot!.querySelector<HTMLButtonElement>('[data-action="sync-tz"]')!.click();
+    await vi.waitFor(() => {
+      expect(wsCalls.filter((m) => m.type === WS_COMMANDS.syncGatewayTimeSettings)).toHaveLength(2);
+    });
+    await settle(card);
+    dstSupported = true;
+    card.shadowRoot!.querySelector<HTMLButtonElement>('[data-action="sync-tz"]')!.click();
+    await vi.waitFor(() => {
+      expect(wsCalls.filter((m) => m.type === WS_COMMANDS.syncGatewayTimeSettings)).toHaveLength(3);
+    });
+    await settle(card);
+
+    // Reboot modal: cancel, error + dismiss with focus, confirm success -> arms 10 s holdover.
+    card.shadowRoot!.querySelector<HTMLButtonElement>('[data-action="reboot"]')!.click();
+    await card.updateComplete;
+    const confirmDlg = card.shadowRoot!.querySelector<HTMLDialogElement>(
+      "dialog.ig-confirm-dialog",
+    )!;
+    expect(confirmDlg.open).toBe(true);
+    card.shadowRoot!.querySelector<HTMLButtonElement>(".ig-dialog-cancel")!.click();
+    await card.updateComplete;
+    expect(confirmDlg.open).toBe(false);
+
+    failReboot = true;
+    card.shadowRoot!.querySelector<HTMLButtonElement>('[data-action="reboot"]')!.click();
+    await card.updateComplete;
+    card.shadowRoot!.querySelector<HTMLButtonElement>('[data-action="confirm-modal"]')!.click();
+    await vi.waitFor(() => {
+      expect(confirmDlg.open).toBe(true);
+      expect(
+        confirmDlg.querySelector('.ig-dialog-error[role="alert"] .mv-error-box')?.textContent,
+      ).toContain("Reboot blocked");
+    });
+    expect(card.shadowRoot?.querySelector(".ig-gw-action-error .mv-error-box")).toBeNull();
+    const modalDismiss = confirmDlg.querySelector<HTMLButtonElement>(
+      ".ig-dialog-error .mv-retry-btn",
+    )!;
+    modalDismiss.focus();
+    modalDismiss.click();
+    await card.updateComplete;
+    expect(confirmDlg.querySelector(".ig-dialog-error .mv-error-box")).toBeNull();
+
+    failReboot = false;
+    card.shadowRoot!.querySelector<HTMLButtonElement>('[data-action="confirm-modal"]')!.click();
+    await vi.waitFor(() => {
+      expect(confirmDlg.open).toBe(false);
+    });
+
+    // Transient { found: false } during holdover keeps payload intact and renders reload banner.
+    push(makePayload({ found: false, gateway: null, rooms: [] }));
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelector(".ig-reload-banner")).not.toBeNull();
+    expect(card.shadowRoot!.querySelector<HTMLButtonElement>(".ig-gw-pair-btn")!.disabled).toBe(
+      true,
+    );
+
+    // Recovery clears holdover banner immediately.
+    push(basePayload);
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelector(".ig-reload-banner")).toBeNull();
+
+    // Paired ventilation units disclosure is collapsed by default; expanding shows rows with Unbind.
+    const pairedToggle = card.shadowRoot!.querySelector<HTMLButtonElement>(".ig-paired-toggle")!;
+    expect(pairedToggle.getAttribute("aria-expanded")).toBe("false");
+    pairedToggle.click();
+    await card.updateComplete;
+    expect(pairedToggle.getAttribute("aria-expanded")).toBe("true");
+    const pairedRows = card.shadowRoot!.querySelectorAll(".ig-paired-row");
+    expect(pairedRows).toHaveLength(2);
+    expect(pairedRows[0].textContent).toContain("Wohnzimmer");
+    expect(pairedRows[0].textContent).toContain("M-WRG-II (-FC)");
+    expect(pairedRows[0].textContent).toContain("#2");
+
+    // Unbind from paired-units list: error stays visible in dialog, then retry succeeds.
+    failUnbind = true;
+    pairedRows[0].querySelector<HTMLButtonElement>('[data-action="unbind"]')!.click();
+    await card.updateComplete;
+    expect(confirmDlg.open).toBe(true);
+    card.shadowRoot!.querySelector<HTMLButtonElement>('[data-action="confirm-modal"]')!.click();
+    await vi.waitFor(() => {
+      expect(confirmDlg.querySelector(".ig-dialog-error .mv-error-box")?.textContent).toContain(
+        "Unbind blocked",
+      );
+    });
+    failUnbind = false;
+    card.shadowRoot!.querySelector<HTMLButtonElement>('[data-action="confirm-modal"]')!.click();
+    await vi.waitFor(() => {
+      expect(confirmDlg.open).toBe(false);
+      expect(wsCalls.filter((m) => m.type === WS_COMMANDS.unbindUnit)).toHaveLength(2);
+    });
+
+    // Self-test running and gateway offline states show hints and disable actions.
+    push({
+      ...basePayload,
+      gateway: { ...basePayload.gateway!, self_test_running: true },
+    });
+    await card.updateComplete;
+    expect(card.shadowRoot?.textContent).toContain("paused while a unit self-test is running");
+    expect(
+      card.shadowRoot!.querySelector<HTMLButtonElement>('[data-action="sync-tz"]')!.disabled,
+    ).toBe(true);
+
+    push({
+      ...basePayload,
+      gateway: { ...basePayload.gateway!, connected: false, self_test_running: false },
+    });
+    await card.updateComplete;
+    expect(card.shadowRoot?.textContent).toContain("Connect the Meltem gateway");
+    expect(card.shadowRoot!.querySelector<HTMLButtonElement>(".ig-gw-pair-btn")!.disabled).toBe(
+      true,
+    );
+
+    // Switch to workspace layout and trigger Unbind from room overflow ⋮ menu -> opens root modal outside <form>.
+    push(basePayload);
+    card.setConfig({ show_header: true, language: "en", layout: "workspace" });
+    await card.updateComplete;
+    const roomBtn = card.shadowRoot!.querySelector<HTMLButtonElement>(".ig-ws-room-btn")!;
+    roomBtn.click();
+    await card.updateComplete;
+    card.shadowRoot!.querySelector<HTMLButtonElement>(".ig-ws-room-menu-btn")!.click();
+    await card.updateComplete;
+    const dangerItem = card.shadowRoot!.querySelector<HTMLButtonElement>(
+      ".ig-ws-room-menu .mv-menu-item.is-danger",
+    )!;
+    expect(dangerItem).not.toBeNull();
+    dangerItem.click();
+    await card.updateComplete;
+    const wsConfirmDlg = card.shadowRoot!.querySelector<HTMLDialogElement>(
+      "dialog.ig-confirm-dialog",
+    )!;
+    expect(wsConfirmDlg.open).toBe(true);
+    expect(wsConfirmDlg.closest("form")).toBeNull();
+
+    // Live admin revocation closes open confirm modal and hides gateway management.
+    push({ ...basePayload, can_manage: false, pairing: null });
+    await card.updateComplete;
+    expect(wsConfirmDlg.open).toBe(false);
+    expect(card.shadowRoot?.querySelector("dialog.ig-confirm-dialog")).toBeNull();
+  });
+
+  it("handles Day-1 empty-gateway initial workspace nav, resumable pairing auto-expand, lazy pairing dialog, holdover timer, and disconnect cleanup", async () => {
+    vi.useFakeTimers();
+    try {
+      const emptyPayload = makePayload({
+        language: "en",
+        rooms: [],
+        gateway: {
+          connected: true,
+          model_id: "BRDG-02EM23",
+          sw_version: "65332",
+          sw_build_date: null,
+          clock_status: "synced",
+          free_slot_count: 15,
+          free_slaves: [2, 3, 4],
+          max_units: 15,
+          self_test_running: false,
+        },
+        pairing: makeGatewayPairingPayload({ status: "idle" }),
+      });
+
+      const { hass, push } = makeSubHass(emptyPayload, {
+        callWS: async (msg) => {
+          if (msg.type === WS_COMMANDS.deviceConfigHub)
+            return makeDeviceConfigHubPayload({ units: [] });
+          return { ok: true };
+        },
+      });
+
+      // 1. Day-1 empty gateway in workspace mode auto-selects "advanced" once, but never overrides later tab switches.
+      const wsCard = mountCard(hass, { language: "en", layout: "workspace" });
+      await vi.advanceTimersByTimeAsync(0);
+      await wsCard.updateComplete;
+      const activeNav = wsCard.shadowRoot!.querySelector<HTMLButtonElement>(
+        ".ig-ws-nav-btn.is-active",
+      );
+      expect(activeNav?.textContent).toContain("Advanced & gateway");
+      expect(wsCard.shadowRoot?.querySelector('[data-action="pair-first"]')).not.toBeNull();
+
+      // Switch to Dashboard, then push another empty payload -> stays on Dashboard!
+      wsCard.shadowRoot!.querySelectorAll<HTMLButtonElement>(".ig-ws-nav-btn")[0].click();
+      await wsCard.updateComplete;
+      push({ ...emptyPayload, server_now_utc: "2026-12-31T18:01:00Z" });
+      await wsCard.updateComplete;
+      expect(
+        wsCard.shadowRoot!.querySelector<HTMLButtonElement>(".ig-ws-nav-btn.is-active")
+          ?.textContent,
+      ).toContain("Dashboard");
+
+      // Switch back to Advanced & open lazy <mv-pairing-dialog>.
+      wsCard.shadowRoot!.querySelectorAll<HTMLButtonElement>(".ig-ws-nav-btn")[3].click();
+      await wsCard.updateComplete;
+      wsCard.shadowRoot!.querySelector<HTMLButtonElement>('[data-action="pair-first"]')!.click();
+      await vi.waitFor(() => {
+        const dlg = wsCard.shadowRoot?.querySelector<HTMLElement & { open?: boolean }>(
+          "mv-pairing-dialog",
+        );
+        expect(dlg?.open).toBe(true);
+      });
+
+      // Dispatch completed (reloading=true) -> arms holdover -> push found=false -> advance 10.5 s clears holdover.
+      const pairingEl = wsCard.shadowRoot!.querySelector("mv-pairing-dialog")!;
+      pairingEl.dispatchEvent(
+        new CustomEvent("mv-pairing-completed", {
+          detail: { unitKey: "slave_2", slave: 2, name: "Living", reloading: true },
+          bubbles: true,
+          composed: true,
+        }),
+      );
+      await wsCard.updateComplete;
+      push({ ...emptyPayload, found: false, gateway: null });
+      await wsCard.updateComplete;
+      expect(wsCard.shadowRoot?.querySelector(".ig-reload-banner.is-workspace")).not.toBeNull();
+      await vi.advanceTimersByTimeAsync(10_500);
+      await wsCard.updateComplete;
+      expect(wsCard.shadowRoot?.querySelector(".ig-reload-banner")).toBeNull();
+
+      // Failed pairing chip appears until acknowledged via mv-pairing-failure-acknowledged.
+      push({
+        ...emptyPayload,
+        pairing: makeGatewayPairingPayload({
+          status: "failed",
+          error_code: "no_answer",
+          started_at: "2026-12-30T12:00:00Z",
+          finished_at: "2026-12-30T12:00:45Z",
+          slave: 2,
+        }),
+      });
+      await wsCard.updateComplete;
+      expect(wsCard.shadowRoot?.querySelector(".ig-ws-pairing-chip")?.textContent?.trim()).toBe(
+        "Pairing failed",
+      );
+      wsCard.shadowRoot!.querySelector("mv-pairing-dialog")!.dispatchEvent(
+        new CustomEvent("mv-pairing-failure-acknowledged", {
+          detail: {},
+          bubbles: true,
+          composed: true,
+        }),
+      );
+      await wsCard.updateComplete;
+      expect(wsCard.shadowRoot?.querySelector(".ig-ws-pairing-chip")).toBeNull();
+      wsCard
+        .shadowRoot!.querySelector("mv-pairing-dialog")!
+        .dispatchEvent(new CustomEvent("mv-pairing-undone", { bubbles: true, composed: true }));
+      wsCard
+        .shadowRoot!.querySelector("mv-pairing-dialog")!
+        .dispatchEvent(new CustomEvent("mv-pairing-refresh", { bubbles: true, composed: true }));
+      wsCard
+        .shadowRoot!.querySelector("mv-pairing-dialog")!
+        .dispatchEvent(new CustomEvent("mv-pairing-close", { bubbles: true, composed: true }));
+      wsCard.remove();
+
+      // 2. Compact mode: resumable pairing auto-expands "advanced", respects user collapse via _toggleSection & _toggleAllSections.
+      localStorage.clear();
+      const { hass: compactHass, push: pushCompact } = makeSubHass(
+        makePayload({
+          language: "en",
+          pairing: makeGatewayPairingPayload({ status: "running", slave: 3 }),
+        }),
+      );
+      const compactCard = mountCard(compactHass, { language: "en", layout: "compact" });
+      await vi.advanceTimersByTimeAsync(0);
+      await compactCard.updateComplete;
+      const advBtn =
+        compactCard.shadowRoot!.querySelectorAll<HTMLButtonElement>(".ig-disclosure-btn")[3];
+      expect(advBtn.getAttribute("aria-expanded")).toBe("true");
+      expect(advBtn.textContent).toContain("Pairing in progress");
+
+      // Collapse via toggleSection -> stays collapsed on subsequent running push.
+      advBtn.click();
+      await compactCard.updateComplete;
+      expect(advBtn.getAttribute("aria-expanded")).toBe("false");
+      pushCompact(
+        makePayload({
+          language: "en",
+          server_now_utc: "2026-12-31T18:02:00Z",
+          pairing: makeGatewayPairingPayload({ status: "running", slave: 3 }),
+        }),
+      );
+      await compactCard.updateComplete;
+      expect(advBtn.getAttribute("aria-expanded")).toBe("false");
+
+      // Expand all -> collapse all while pairing resumable -> sets userCollapsed flag cleanly.
+      const toggleAllBtn =
+        compactCard.shadowRoot!.querySelector<HTMLButtonElement>(".ig-toolbar-btn")!;
+      toggleAllBtn.click();
+      await compactCard.updateComplete;
+      expect(advBtn.getAttribute("aria-expanded")).toBe("true");
+      toggleAllBtn.click();
+      await compactCard.updateComplete;
+      expect(advBtn.getAttribute("aria-expanded")).toBe("false");
+
+      // 3. Non-subscribed fallback refreshes both _widget and _hubWidget, blocks Escape while busy, and cleans up on disconnect/hass=null.
+      let settingsCalls = 0;
+      let hubCalls = 0;
+      const pendingReboot = createDeferred<unknown>();
+      const fallbackHass = makeMockHass({
+        callWS: (msg) => {
+          if (msg.type === WS_COMMANDS.integrationSettings) {
+            settingsCalls += 1;
+            return Promise.resolve(
+              makePayload({ language: "en", rooms: [makePayload().rooms[0]] }),
+            );
+          }
+          if (msg.type === WS_COMMANDS.deviceConfigHub) {
+            hubCalls += 1;
+            return Promise.resolve(makeDeviceConfigHubPayload());
+          }
+          if (msg.type === WS_COMMANDS.rebootGateway) return pendingReboot.promise;
+          if (msg.type === WS_COMMANDS.syncGatewayTimeSettings) {
+            return Promise.resolve({ dst_rule_supported: true });
+          }
+          return Promise.resolve({ ok: true });
+        },
+      });
+      const fbCard = mountCard(fallbackHass, { language: "en", layout: "workspace" });
+      await vi.advanceTimersByTimeAsync(0);
+      await fbCard.updateComplete;
+      fbCard.shadowRoot!.querySelectorAll<HTMLButtonElement>(".ig-ws-nav-btn")[3].click();
+      await fbCard.updateComplete;
+
+      // Single-unit paired count label ("1 unit")
+      expect(fbCard.shadowRoot?.querySelector(".ig-paired-toggle")?.textContent).toContain(
+        "1 unit",
+      );
+
+      const beforeSync = settingsCalls;
+      const beforeHubSync = hubCalls;
+      fbCard.shadowRoot!.querySelector<HTMLButtonElement>('[data-action="sync-tz"]')!.click();
+      await Promise.resolve();
+      await Promise.resolve();
+      await vi.advanceTimersByTimeAsync(0);
+      await fbCard.updateComplete;
+      expect(settingsCalls).toBeGreaterThan(beforeSync);
+      expect(hubCalls).toBeGreaterThan(beforeHubSync);
+
+      // Confirm dialog @cancel idle vs busy + cancel when dialog.open is false.
+      fbCard.shadowRoot!.querySelector<HTMLButtonElement>('[data-action="reboot"]')!.click();
+      await fbCard.updateComplete;
+      const dlg = fbCard.shadowRoot!.querySelector<HTMLDialogElement>("dialog.ig-confirm-dialog")!;
+      const idleCancel = new Event("cancel", { cancelable: true });
+      dlg.dispatchEvent(idleCancel);
+      expect(idleCancel.defaultPrevented).toBe(false);
+
+      fbCard.shadowRoot!.querySelector<HTMLButtonElement>('[data-action="confirm-modal"]')!.click();
+      await fbCard.updateComplete;
+      const busyCancel = new Event("cancel", { cancelable: true });
+      dlg.dispatchEvent(busyCancel);
+      expect(busyCancel.defaultPrevented).toBe(true);
+
+      pendingReboot.resolve({ rebooted: true });
+      await Promise.resolve();
+      await Promise.resolve();
+      await vi.advanceTimersByTimeAsync(0);
+      await fbCard.updateComplete;
+      expect(dlg.open).toBe(false);
+
+      // Cancel when dialog.open attribute already removed clears modal cleanly.
+      fbCard.shadowRoot!.querySelector<HTMLButtonElement>('[data-action="reboot"]')!.click();
+      await fbCard.updateComplete;
+      dlg.removeAttribute("open");
+      fbCard.shadowRoot!.querySelector<HTMLButtonElement>(".ig-dialog-cancel")!.click();
+      await fbCard.updateComplete;
+
+      // Setting hass = null & changing entry_id resets transient gateway state cleanly.
+      fbCard.hass = null as unknown as HomeAssistant;
+      await fbCard.updateComplete;
+      fbCard.setConfig({
+        show_header: true,
+        language: "en",
+        layout: "workspace",
+        entry_id: "entry_2",
+      });
+      await fbCard.updateComplete;
+      fbCard.remove();
+      compactCard.remove();
+
+      // 4. Empty & non-empty gateway with unknown clock/no hw subtitle, disconnect mid-flight, unfocused error dismiss, and unbind reloading=false.
+      const syncOkDef = createDeferred<{ dst_rule_supported: boolean }>();
+      const syncErrDef = createDeferred<unknown>();
+      const rebootErrDef = createDeferred<unknown>();
+      const unbindDef = createDeferred<{ reloading: boolean }>();
+      const bareGwPayload = makePayload({
+        language: "en",
+        entry_id: null,
+        rooms: [],
+        gateway: {
+          connected: true,
+          model_id: null,
+          sw_version: null,
+          sw_build_date: null,
+          clock_status: "unknown",
+          free_slot_count: 15,
+          free_slaves: [2],
+          max_units: 15,
+          self_test_running: false,
+        },
+        pairing: makeGatewayPairingPayload({ status: "idle" }),
+      });
+
+      const { hass: bareHass, push: pushBare } = makeSubHass(bareGwPayload, {
+        callWS: (msg) => {
+          if (msg.type === WS_COMMANDS.syncGatewayTimeSettings)
+            return Promise.reject(new Error("Sync err"));
+          if (msg.type === WS_COMMANDS.unbindUnit) return Promise.resolve({ reloading: false });
+          return Promise.resolve({ ok: true });
+        },
+      });
+      const bareCard = mountCard(bareHass, { language: "en", layout: "compact" });
+      await vi.advanceTimersByTimeAsync(0);
+      await bareCard.updateComplete;
+      bareCard.shadowRoot!.querySelectorAll<HTMLButtonElement>(".ig-disclosure-btn")[3].click();
+      await bareCard.updateComplete;
+      expect(bareCard.shadowRoot?.querySelector(".ig-gw-hw-sub")).toBeNull();
+      expect(bareCard.shadowRoot?.querySelector(".ig-gw-chips")).toBeNull();
+
+      // Dismiss gateway action error without focus inside error box.
+      bareCard.shadowRoot!.querySelector<HTMLButtonElement>('[data-action="sync-tz"]')!.click();
+      await Promise.resolve();
+      await Promise.resolve();
+      await bareCard.updateComplete;
+      bareCard
+        .shadowRoot!.querySelector<HTMLButtonElement>(".ig-gw-action-error .mv-retry-btn")!
+        .click();
+      await bareCard.updateComplete;
+      expect(bareCard.shadowRoot?.querySelector(".ig-gw-action-error .mv-error-box")).toBeNull();
+
+      // Non-empty gateway with unknown clock, no hw subtitle, active pairing, and unbind with reloading=false.
+      pushBare({
+        ...bareGwPayload,
+        rooms: [makePayload().rooms[0]],
+        pairing: makeGatewayPairingPayload({ status: "awaiting_completion", slave: 3 }),
+      });
+      await bareCard.updateComplete;
+      expect(bareCard.shadowRoot?.querySelector(".ig-gw-hw-sub")).toBeNull();
+      expect(bareCard.shadowRoot?.querySelector(".ig-gw-chips")?.textContent).toContain(
+        "Unit paired",
+      );
+      bareCard.shadowRoot!.querySelector<HTMLButtonElement>(".ig-paired-toggle")!.click();
+      await bareCard.updateComplete;
+      bareCard.shadowRoot!.querySelector<HTMLButtonElement>('[data-action="unbind"]')!.click();
+      await bareCard.updateComplete;
+      bareCard
+        .shadowRoot!.querySelector<HTMLButtonElement>('[data-action="confirm-modal"]')!
+        .click();
+      await Promise.resolve();
+      await Promise.resolve();
+      await bareCard.updateComplete;
+      expect(bareCard.shadowRoot?.querySelector(".ig-reload-banner")).toBeNull();
+
+      // Open pairing dialog, dispatch mv-pairing-completed with reloading=false (does NOT arm holdover).
+      bareCard.shadowRoot!.querySelector<HTMLButtonElement>(".ig-gw-pair-btn")!.click();
+      await Promise.resolve();
+      await Promise.resolve();
+      await bareCard.updateComplete;
+      bareCard.shadowRoot!.querySelector("mv-pairing-dialog")?.dispatchEvent(
+        new CustomEvent("mv-pairing-completed", {
+          detail: { unitKey: "slave_3", slave: 3, name: "Study", reloading: false },
+          bubbles: true,
+          composed: true,
+        }),
+      );
+      pushBare({ ...bareGwPayload, found: false, gateway: null });
+      await bareCard.updateComplete;
+      expect(bareCard.shadowRoot?.querySelector(".ig-reload-banner")).toBeNull();
+      bareCard.remove();
+
+      // Disconnect mid-flight on sync-tz (resolve + reject), reboot (reject), and unbind (resolve).
+      const midPayload = makePayload({ language: "en" });
+      localStorage.clear();
+      const mid1 = mountCard(makeSubHass(midPayload, { callWS: () => syncOkDef.promise }).hass, {
+        language: "en",
+        layout: "compact",
+      });
+      await vi.advanceTimersByTimeAsync(0);
+      await mid1.updateComplete;
+      mid1.shadowRoot!.querySelectorAll<HTMLButtonElement>(".ig-disclosure-btn")[3].click();
+      await mid1.updateComplete;
+      mid1.shadowRoot!.querySelector<HTMLButtonElement>('[data-action="sync-tz"]')!.click();
+      mid1.remove();
+      syncOkDef.resolve({ dst_rule_supported: true });
+
+      localStorage.clear();
+      const mid2 = mountCard(makeSubHass(midPayload, { callWS: () => syncErrDef.promise }).hass, {
+        language: "en",
+        layout: "compact",
+      });
+      await vi.advanceTimersByTimeAsync(0);
+      await mid2.updateComplete;
+      mid2.shadowRoot!.querySelectorAll<HTMLButtonElement>(".ig-disclosure-btn")[3].click();
+      await mid2.updateComplete;
+      mid2.shadowRoot!.querySelector<HTMLButtonElement>('[data-action="sync-tz"]')!.click();
+      mid2.remove();
+      syncErrDef.reject(new Error("late sync err"));
+
+      localStorage.clear();
+      const mid3 = mountCard(makeSubHass(midPayload, { callWS: () => rebootErrDef.promise }).hass, {
+        language: "en",
+        layout: "compact",
+      });
+      await vi.advanceTimersByTimeAsync(0);
+      await mid3.updateComplete;
+      mid3.shadowRoot!.querySelectorAll<HTMLButtonElement>(".ig-disclosure-btn")[3].click();
+      await mid3.updateComplete;
+      mid3.shadowRoot!.querySelector<HTMLButtonElement>('[data-action="reboot"]')!.click();
+      await mid3.updateComplete;
+      mid3.shadowRoot!.querySelector<HTMLButtonElement>('[data-action="confirm-modal"]')!.click();
+      mid3.remove();
+      rebootErrDef.reject(new Error("late reboot err"));
+
+      localStorage.clear();
+      const mid4 = mountCard(makeSubHass(midPayload, { callWS: () => unbindDef.promise }).hass, {
+        language: "en",
+        layout: "compact",
+      });
+      await vi.advanceTimersByTimeAsync(0);
+      await mid4.updateComplete;
+      mid4.shadowRoot!.querySelectorAll<HTMLButtonElement>(".ig-disclosure-btn")[3].click();
+      await mid4.updateComplete;
+      mid4.shadowRoot!.querySelector<HTMLButtonElement>(".ig-paired-toggle")!.click();
+      await mid4.updateComplete;
+      mid4.shadowRoot!.querySelector<HTMLButtonElement>('[data-action="unbind"]')!.click();
+      await mid4.updateComplete;
+      mid4.shadowRoot!.querySelector<HTMLButtonElement>('[data-action="confirm-modal"]')!.click();
+      mid4.remove();
+      unbindDef.resolve({ reloading: true });
+      await Promise.resolve();
+      await Promise.resolve();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

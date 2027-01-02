@@ -6,7 +6,7 @@ import math
 import time
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from functools import lru_cache
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Final, cast
@@ -27,6 +27,8 @@ from ..const import (
     GATEWAY_ENTITY_DOMAIN_BY_KEY,
     HUMIDITY_PROFILES,
     LEVEL_SOURCE_PENDING,
+    MAX_UNIT_SLAVE,
+    MIN_UNIT_SLAVE,
     OPERATION_MODE_AUTOMATIC,
     OPERATION_MODE_CO2_CONTROL,
     OPERATION_MODE_HUMIDITY_CONTROL,
@@ -52,6 +54,12 @@ from ..environment import (
     room_heat_recovery_power,
     room_mold_risk,
 )
+from ..gateway_pairing import (
+    PAIRING_PASS_TIMEOUT_SECONDS,
+    GatewayPairingRunner,
+    PairingSnapshot,
+    evaluate_gateway_clock,
+)
 from ..i18n import format_number, format_percent, normalize_language, t
 from ..identifiers import (
     entry_entity_unique_id_prefix,
@@ -62,6 +70,8 @@ from ..identifiers import (
 from ..levels import pending_operation_mode
 from ..models import (
     EMPTY_ROOM_STATE,
+    GatewayClockStatus,
+    GatewayIdentityInfo,
     RoomConfig,
     RoomState,
     ScheduleSwitchPoint,
@@ -70,6 +80,7 @@ from ..models import (
     sensor_control_options,
 )
 from ..read_health import any_group_stale, group_stale, rf_last_seen_stale
+from ..self_test import SelfTestRunner
 from ..units import GatewayAggregateKey, gateway_aggregate, loaded_coordinator
 from ..ventilation_concept import VentilationConceptConfig, VentilationConceptEvaluation
 from ..write_confirmation import confirmation_status, is_recent
@@ -77,6 +88,8 @@ from .schemas import (
     ActiveCrossVentilationPayload,
     AlertItemPayload,
     AlertSeverity,
+    GatewayClockStateKind,
+    GatewayPairingPayload,
     HeatRecoveryStatusKind,
     LevelSourceKind,
     MoldRiskBasis,
@@ -142,6 +155,132 @@ SCHEDULE_MODE_WIRE: Final[Mapping[str, ScheduleModeKind]] = MappingProxyType(
         "automatic": "automatic",
     }
 )
+
+
+@dataclass(frozen=True, slots=True)
+class GatewayIdentityFields:
+    """Cached gateway product identity metadata."""
+
+    model_id: str | None
+    sw_version: str | None
+    sw_build_date: str | None
+
+
+def gateway_identity_fields(
+    coordinator: MeltemDataUpdateCoordinator,
+) -> GatewayIdentityFields:
+    """Extract cached gateway model, firmware version, and build date metadata."""
+
+    raw_identity = getattr(coordinator, "gateway_identity", None)
+    identity = raw_identity if isinstance(raw_identity, GatewayIdentityInfo) else None
+    if identity is None:
+        return GatewayIdentityFields(model_id=None, sw_version=None, sw_build_date=None)
+    return GatewayIdentityFields(
+        model_id=opt_str(identity.product_name),
+        sw_version=(
+            str(identity.software_version) if identity.software_version is not None else None
+        ),
+        sw_build_date=opt_str(identity.software_build_date),
+    )
+
+
+def gateway_free_slaves(coordinator: MeltemDataUpdateCoordinator) -> list[int]:
+    """Return available Modbus slave addresses excluding configured, discovered, and pairing slots."""
+
+    occupied_slaves: set[int] = {room.slave for room in coordinator.rooms}
+    new_unit_issue = getattr(coordinator, "new_unit_issue", None)
+    new_units = getattr(new_unit_issue, "new_units", ())
+    if isinstance(new_units, (tuple, list, set, frozenset)):
+        occupied_slaves.update(slave for slave in new_units if isinstance(slave, int))
+    raw_pairing = getattr(coordinator, "pairing", None)
+    if (
+        isinstance(raw_pairing, GatewayPairingRunner)
+        and (reserved_slave := raw_pairing.active_or_pending_slave) is not None
+    ):
+        occupied_slaves.add(reserved_slave)
+    return [
+        slave for slave in range(MIN_UNIT_SLAVE, MAX_UNIT_SLAVE + 1) if slave not in occupied_slaves
+    ]
+
+
+def _pairing_expires_at_utc(snapshot: PairingSnapshot) -> str | None:
+    if snapshot.status != "running":
+        return None
+    anchor = snapshot.pass_started_at or snapshot.started_at
+    if anchor is None:
+        return None
+    try:
+        anchor_dt = datetime.fromisoformat(anchor)
+    except ValueError:
+        return None
+    if anchor_dt.tzinfo is None:
+        anchor_dt = anchor_dt.replace(tzinfo=UTC)
+    return (anchor_dt + timedelta(seconds=PAIRING_PASS_TIMEOUT_SECONDS)).astimezone(UTC).isoformat()
+
+
+def serialize_pairing_snapshot(snapshot: PairingSnapshot) -> GatewayPairingPayload:
+    """Serialize a secret-free gateway pairing snapshot for admin WS consumers."""
+
+    return {
+        "status": snapshot.status,
+        "mode": snapshot.mode,
+        "series_choice": snapshot.series_choice,
+        "current_pass": snapshot.current_pass,
+        "total_passes": snapshot.total_passes,
+        "slave": snapshot.slave,
+        "detected_series": snapshot.detected_series,
+        "sw_version": snapshot.sw_version,
+        "sw_build_date": snapshot.sw_build_date,
+        "error_code": snapshot.error_code,
+        "started_at": snapshot.started_at,
+        "finished_at": snapshot.finished_at,
+        "expires_at_utc": _pairing_expires_at_utc(snapshot),
+    }
+
+
+def build_gateway_clock_summary(
+    hass: HomeAssistant,
+    clock_status: GatewayClockStatus | None,
+    *,
+    now_utc: datetime,
+    sampled_at_utc: datetime | None = None,
+) -> tuple[GatewayClockStateKind, int | None, int | None, bool | None, int | None]:
+    """Evaluate cached gateway clock registers against Home Assistant's timezone and UTC clock."""
+
+    if clock_status is None:
+        return ("unknown", None, None, None, None)
+
+    tz_name = opt_str(getattr(hass.config, "time_zone", None)) or "UTC"
+    try:
+        evaluation = evaluate_gateway_clock(
+            clock_status,
+            tz_name=tz_name,
+            now_utc=now_utc,
+            sampled_at_utc=sampled_at_utc,
+        )
+    except ValueError:
+        return (
+            "unknown",
+            clock_status.dst_type,
+            clock_status.tz_offset_minutes,
+            False,
+            None,
+        )
+
+    return (
+        evaluation.state,
+        clock_status.dst_type,
+        clock_status.tz_offset_minutes,
+        evaluation.dst_rule_supported,
+        evaluation.drift_seconds,
+    )
+
+
+def is_self_test_running(coordinator: MeltemDataUpdateCoordinator) -> bool:
+    """Return True when the coordinator's unit self-test runner is currently executing."""
+
+    raw_runner = getattr(coordinator, "self_test", None)
+    return isinstance(raw_runner, SelfTestRunner) and raw_runner.is_running
 
 
 def resolve_language(hass: HomeAssistant, language: str | None) -> str:

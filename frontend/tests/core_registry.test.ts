@@ -945,7 +945,6 @@ describe("registry, toast, strategies & card metadata", () => {
         stubMatch: {
           type: "custom:meltem-system-health-card",
           show_header: true,
-          show_support_links: true,
         },
         defaultSize: 5,
         enLabel: ["default_expand_diagnostics", "cumulative"],
@@ -1110,6 +1109,7 @@ describe("registry, toast, strategies & card metadata", () => {
     const chartForm = formOf("meltem-climate-chart-card");
     const matrixForm = formOf("meltem-climate-matrix-card");
     const settingsForm = formOf("meltem-unit-settings-card");
+    const integrationSettingsForm = formOf("meltem-integration-settings-card");
     const healthForm = formOf("meltem-system-health-card");
 
     document.documentElement.lang = "en";
@@ -1139,10 +1139,10 @@ describe("registry, toast, strategies & card metadata", () => {
     );
     expect(healthForm.computeLabel({ name: "device_config_path" })).toContain("Device settings");
     expect(healthForm.computeHelper({ name: "device_config_path" })).toContain("device-config");
-    expect(healthForm.computeLabel({ name: "show_support_links" })).toBe(
+    expect(integrationSettingsForm.computeLabel({ name: "show_support_links" })).toBe(
       "Show project support links",
     );
-    expect(healthForm.computeHelper({ name: "show_support_links" })).toBe(
+    expect(integrationSettingsForm.computeHelper({ name: "show_support_links" })).toBe(
       "Display optional links to support Meltem Modbus development in the card footer.",
     );
 
@@ -1162,10 +1162,10 @@ describe("registry, toast, strategies & card metadata", () => {
       "Geräteeinstellungen",
     );
     expect(healthForm.computeHelper({ name: "device_config_path" })).toContain("device-config");
-    expect(healthForm.computeLabel({ name: "show_support_links" })).toBe(
+    expect(integrationSettingsForm.computeLabel({ name: "show_support_links" })).toBe(
       "Projekt-Unterstützungslinks anzeigen",
     );
-    expect(healthForm.computeHelper({ name: "show_support_links" })).toBe(
+    expect(integrationSettingsForm.computeHelper({ name: "show_support_links" })).toBe(
       "Optionale Links zur Unterstützung der Meltem-Modbus-Entwicklung im Kartenfuß anzeigen.",
     );
 

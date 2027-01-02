@@ -21,6 +21,7 @@ export interface IntegrationSettingsCardConfig {
   readonly show_header?: boolean;
   readonly layout?: IntegrationSettingsLayout;
   readonly room_navigation_enabled?: boolean;
+  readonly show_support_links?: boolean;
   readonly language?: string;
 }
 

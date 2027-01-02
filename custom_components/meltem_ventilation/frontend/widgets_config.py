@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Hashable, Mapping
+from datetime import datetime
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Final
 
@@ -25,6 +26,7 @@ from ..const import (
     DOMAIN,
     EXTERNAL_INPUT_LIMITS,
     HUMIDITY_PROFILES,
+    MAX_GATEWAY_UNITS,
     MAX_MAX_REQUESTS_PER_SECOND,
     MIN_MAX_REQUESTS_PER_SECOND,
     OPERATION_MODE_TEMPERATURE_PROGRAM,
@@ -45,9 +47,11 @@ from ..filter_maintenance import (
     DEFAULT_FILTER_HEATING_SEASON_HINT,
     FilterCheckConfig,
 )
+from ..gateway_pairing import GatewayPairingRunner
 from ..identifiers import room_identifier
 from ..models import (
     EMPTY_ROOM_STATE,
+    GatewayClockStatus,
     RoomConfig,
     RoomState,
     gateway_connected,
@@ -66,22 +70,29 @@ from ._widget_common import (
     EXTERNAL_INPUT_FIELDS,
     HUMIDITY_CONTROL_FIELDS,
     SCHEDULE_MODE_WIRE,
+    build_gateway_clock_summary,
     cached_int_setting,
     coordinator_ordered_rooms,
     device_url,
     entry_secret,
+    gateway_free_slaves,
+    gateway_identity_fields,
+    is_self_test_running,
     resolve_entry_entity_index,
     resolve_language,
     resolve_loaded_coordinator,
     resolve_room,
     resolved_time_program_active,
     room_view_path,
+    serialize_pairing_snapshot,
     serialize_schedule_point,
     setting_write_status,
 )
 from .schemas import (
     DeviceConfigHubPayload,
     DeviceConfigHubUnitPayload,
+    GatewayPairingPayload,
+    IntegrationSettingsGatewayPayload,
     IntegrationSettingsPayload,
     IntegrationSettingsRoomPayload,
     PresetAirflowsPayload,
@@ -841,6 +852,8 @@ def _empty_integration_settings(
         "min_requests_per_second": MIN_MAX_REQUESTS_PER_SECOND,
         "max_requests_per_second_limit": MAX_MAX_REQUESTS_PER_SECOND,
         "rooms": [],
+        "gateway": None,
+        "pairing": None,
     }
 
 
@@ -854,7 +867,8 @@ def build_integration_settings_response(
     """Build runtime integration and dashboard options payload without performing I/O."""
 
     lang = resolve_language(hass, language)
-    now_iso = dt_util.utcnow().isoformat()
+    now = dt_util.utcnow()
+    now_iso = now.isoformat()
     coordinator = resolve_loaded_coordinator(hass, entry_id=entry_id)
     if coordinator is None:
         return _empty_integration_settings(lang, now_iso, is_admin=is_admin)
@@ -892,6 +906,7 @@ def build_integration_settings_response(
             {
                 "key": room.key,
                 "name": coordinator.unit_display_name(room),
+                "profile_label": profile_label(room.profile),
                 "slave": room.slave,
                 "floor_name": floor_name,
                 "has_humidity_sensor": room.profile in HUMIDITY_PROFILES,
@@ -903,6 +918,36 @@ def build_integration_settings_response(
                 ),
             }
         )
+
+    identity = gateway_identity_fields(coordinator)
+    raw_clock = getattr(coordinator, "gateway_clock_status", None)
+    cached_clock = raw_clock if isinstance(raw_clock, GatewayClockStatus) else None
+    raw_clock_sampled = getattr(coordinator, "gateway_clock_read_at_utc", None)
+    cached_clock_sampled = raw_clock_sampled if isinstance(raw_clock_sampled, datetime) else None
+    clock_state, *_ = build_gateway_clock_summary(
+        hass,
+        cached_clock,
+        now_utc=now,
+        sampled_at_utc=cached_clock_sampled,
+    )
+    free_slaves = gateway_free_slaves(coordinator)
+    gw_payload: IntegrationSettingsGatewayPayload = {
+        "connected": gateway_connected(coordinator.client.transport_diagnostics()),
+        "model_id": identity.model_id,
+        "sw_version": identity.sw_version,
+        "sw_build_date": identity.sw_build_date,
+        "clock_status": clock_state,
+        "free_slot_count": len(free_slaves),
+        "free_slaves": free_slaves,
+        "max_units": MAX_GATEWAY_UNITS,
+        "self_test_running": is_self_test_running(coordinator),
+    }
+    raw_pairing = getattr(coordinator, "pairing", None)
+    pairing_payload: GatewayPairingPayload | None = (
+        serialize_pairing_snapshot(raw_pairing.snapshot)
+        if is_admin and isinstance(raw_pairing, GatewayPairingRunner)
+        else None
+    )
 
     return {
         "found": True,
@@ -932,4 +977,6 @@ def build_integration_settings_response(
         "min_requests_per_second": MIN_MAX_REQUESTS_PER_SECOND,
         "max_requests_per_second_limit": MAX_MAX_REQUESTS_PER_SECOND,
         "rooms": rooms_payload,
+        "gateway": gw_payload,
+        "pairing": pairing_payload,
     }

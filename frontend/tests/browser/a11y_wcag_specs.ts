@@ -489,7 +489,6 @@ export function buildAllElevenCardSpecs(): readonly CardAuditSpec[] {
         show_header: true,
         room_navigation_enabled: true,
         default_expand_diagnostics: true,
-        show_support_links: true,
       },
       makeHass: () => makeBrowserHass(makeRichHealthPayload()),
       waitForSelector: ".sh-unit-summary",
@@ -974,7 +973,6 @@ export function buildSecondaryVariantSpecs(): readonly CardAuditSpec[] {
       config: {
         show_header: true,
         room_navigation_enabled: true,
-        show_support_links: true,
       },
       makeHass: () => makeBrowserHass(makeSelfTestRunningHealthPayload()),
       waitForSelector: "progress.sh-selftest-progress",
@@ -990,7 +988,6 @@ export function buildSecondaryVariantSpecs(): readonly CardAuditSpec[] {
       config: {
         show_header: true,
         room_navigation_enabled: true,
-        show_support_links: true,
       },
       makeHass: () => makeBrowserHass(makeSelfTestCompletedHealthPayload()),
       waitForSelector: ".sh-selftest-toggle",
@@ -1015,7 +1012,6 @@ export function buildSecondaryVariantSpecs(): readonly CardAuditSpec[] {
       config: {
         show_header: true,
         room_navigation_enabled: true,
-        show_support_links: true,
       },
       makeHass: () => {
         const base = makeBrowserHealthPayload();
@@ -1319,7 +1315,6 @@ export function buildSecondaryVariantSpecs(): readonly CardAuditSpec[] {
       config: {
         show_header: true,
         room_navigation_enabled: true,
-        show_support_links: true,
       },
       makeHass: () => {
         const base = makeBrowserHealthPayload();

@@ -90,6 +90,7 @@
                   'columns': 'full',
                   'rows': 'auto',
                 }),
+                'settings_path': 'settings',
                 'show_header': True,
                 'type': 'custom:meltem-system-health-card',
               }),

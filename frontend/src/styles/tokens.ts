@@ -112,6 +112,11 @@ export const MV_TOKENS = css`
       var(--error-color, #e53935) 80%,
       var(--primary-text-color, #212121)
     );
+    --mv-error-ink: color-mix(
+      in srgb,
+      var(--error-color, #e53935) 68%,
+      var(--primary-text-color, #212121)
+    );
     --mv-primary-accent: color-mix(
       in srgb,
       var(--primary-color, #03a9f4) 68%,
@@ -1743,6 +1748,22 @@ export const MV_MENU_STYLES = css`
   .mv-menu-item.is-active:hover:not(:disabled):not([aria-disabled="true"]),
   .mv-menu-item[aria-checked="true"]:hover:not(:disabled):not([aria-disabled="true"]) {
     background: var(--mv-active-fill-hover);
+  }
+
+  .mv-menu-item.is-danger {
+    color: var(--mv-error-ink);
+  }
+
+  .mv-menu-item.is-danger ha-icon {
+    color: var(--mv-error-ink);
+  }
+
+  .mv-menu-item.is-danger:hover:not(:disabled):not([aria-disabled="true"]) {
+    background: var(--mv-tint-error);
+  }
+
+  .mv-menu-item.is-danger:active:not(:disabled):not([aria-disabled="true"]) {
+    background: color-mix(in srgb, var(--error-color, #e53935) 20%, var(--mv-surface-card));
   }
 
   .mv-menu-item:disabled,

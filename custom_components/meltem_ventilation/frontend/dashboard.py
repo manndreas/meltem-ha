@@ -347,6 +347,7 @@ def _overview_view(
             _grid_section(
                 _custom_card(
                     CARD_TYPE_HOUSE_CONTROL,
+                    room_navigation_enabled=True if include_subview_links else None,
                     compact_alerts=True,
                 ),
                 column_span=max_columns,
@@ -583,6 +584,7 @@ def _maintenance_view(
                 _custom_card(
                     CARD_TYPE_SYSTEM_HEALTH,
                     room_navigation_enabled=True if allow_room_nav else None,
+                    settings_path=SETTINGS_VIEW_PATH if include_subview_links else None,
                 )
             ),
         ]

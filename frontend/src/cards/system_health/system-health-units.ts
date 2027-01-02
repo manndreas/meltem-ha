@@ -25,7 +25,6 @@ import {
   badgeChipTone,
   cleanText,
   connPresentation,
-  type GatewayConfirmModalState,
   isNonNegativeFinite,
   isPositiveFinite,
   type LabelSpec,
@@ -41,10 +40,6 @@ import {
   formatAgeSeconds,
   formatRelativeAge,
   formatWriteKeyLabel,
-  isPairingActive,
-  isPairingResumable,
-  pairingFailureKey,
-  pairingStatusLabelKey,
   partitionReadGroups,
   type ReadGroupStateKind,
   readGroupLabel,
@@ -102,18 +97,15 @@ export interface UnitsSectionOptions {
   readonly host: HTMLElement;
   readonly data: SystemHealthPayload;
   readonly units: readonly SystemHealthUnitPayload[];
-  readonly holdingOver: boolean;
   readonly roomNavigationEnabled: boolean | undefined;
   readonly serverNowMs: number;
   readonly expandedUnits: ReadonlySet<string>;
   readonly expandedReadGroups: ReadonlySet<string>;
   readonly expandedErrorDetails: ReadonlySet<string>;
-  readonly gatewayActionBusy: boolean;
   readonly text: SystemHealthTextHelper;
   readonly onToggleUnit: (key: string) => void;
   readonly onToggleReadGroups: (key: string) => void;
   readonly onToggleErrorDetail: (id: string) => void;
-  readonly onOpenUnbindModal: (modal: GatewayConfirmModalState) => void;
 }
 
 function _renderUnitTelemetryChips(
@@ -399,7 +391,7 @@ function _renderUnitDetails(
   unit: SystemHealthUnitPayload,
   panelId: string,
 ): TemplateResult {
-  const { host, data, holdingOver, roomNavigationEnabled, gatewayActionBusy, text } = opts;
+  const { host, data, roomNavigationEnabled, text } = opts;
   const { lang } = text;
   const gatewayOffline = data.gateway?.connected === false;
   const health = unitHealthStatus(unit, gatewayOffline);
@@ -410,18 +402,10 @@ function _renderUnitDetails(
     cleanEntityId(unit.entities.connectivity) ??
     cleanEntityId(unit.entities.data_health) ??
     cleanEntityId(unit.entities.error_status);
-  const canUnbind = data.can_manage_gateway === true;
-  const unbindDisabled =
-    holdingOver ||
-    gatewayActionBusy ||
-    gatewayOffline ||
-    data.self_test?.status === "running" ||
-    isPairingActive(data.pairing);
-  const hasActions = canNav || Boolean(fallbackEntity) || Boolean(deviceUrl) || canUnbind;
+  const hasActions = canNav || Boolean(fallbackEntity) || Boolean(deviceUrl);
   const openRoomLabel = text.t("open_room");
   const openDetailsLabel = text.common("open_details");
   const openDeviceLabel = text.t("open_device");
-  const unbindLabel = text.t("unit_unbind_btn");
 
   return html`
     <div id=${panelId} class="sh-unit-details">
@@ -519,23 +503,6 @@ function _renderUnitDetails(
                       })
                     : nothing
                 }
-                ${
-                  canUnbind
-                    ? html`
-                        <button
-                          type="button"
-                          class="mv-btn-secondary is-danger"
-                          data-action="unbind"
-                          ?disabled=${unbindDisabled}
-                          aria-label=${text.scopedUnitLabel(unbindLabel, unit.name) ?? nothing}
-                          @click=${() => opts.onOpenUnbindModal({ kind: "unbind", unit })}
-                        >
-                          <ha-icon icon="mdi:link-variant-off" aria-hidden="true"></ha-icon>
-                          <span>${unbindLabel}</span>
-                        </button>
-                      `
-                    : nothing
-                }
               </div>
             `
           : nothing
@@ -567,7 +534,7 @@ function _renderUnitRow(opts: UnitsSectionOptions, unit: SystemHealthUnitPayload
   const panelId = `sh-unit-panel-${safeDomId(unit.key)}`;
   const profileLabel = cleanText(unit.profile_label);
   const slaveLabel = isNonNegativeFinite(unit.slave)
-    ? text.t("unit_address", { slave: formatInteger(unit.slave, lang) })
+    ? text.common("unit_address", { slave: formatInteger(unit.slave, lang) })
     : "";
   const addressLine = [slaveLabel, profileLabel].filter(Boolean).join(" · ");
   const rfParts: string[] = [];
@@ -657,58 +624,40 @@ export function renderUnitsSection(opts: UnitsSectionOptions): TemplateResult {
 }
 
 export interface EmptyUnitsBlockOptions {
+  readonly host: HTMLElement;
   readonly data: SystemHealthPayload;
-  readonly gw: SystemHealthGatewayPayload;
-  readonly holdingOver: boolean;
-  readonly gatewayActionBusy: boolean;
-  readonly acknowledgedPairingFailureKey: string | null;
+  readonly settingsPath: string | undefined;
   readonly text: SystemHealthTextHelper;
-  readonly onOpenPairing: () => void;
 }
 
 export function renderEmptyUnitsBlock(
   opts: EmptyUnitsBlockOptions,
 ): TemplateResult | typeof nothing {
-  const { data, gw, holdingOver, gatewayActionBusy, acknowledgedPairingFailureKey, text } = opts;
+  const { host, data, settingsPath, text } = opts;
   if (!data.can_manage_gateway) {
     return renderEmptyState(text.common("no_units"), "mdi:air-filter");
   }
-  const pairing = data.pairing;
-  const resumable = isPairingResumable(pairing);
-  const failureKey = pairingFailureKey(pairing);
-  const hasUnackedFailure = failureKey !== null && failureKey !== acknowledgedPairingFailureKey;
-  const showPairingStatus = (resumable || hasUnackedFailure) && pairing !== null;
-  const statusText =
-    showPairingStatus && pairing ? text.t(pairingStatusLabelKey(pairing.status)) : null;
-  const disabled =
-    holdingOver ||
-    gatewayActionBusy ||
-    gw.connected === false ||
-    data.self_test?.status === "running";
 
   return html`
     <div class="sh-empty-onboarding">
       <div class="sh-empty-onboarding-head">
         <ha-icon icon="mdi:radio-tower" aria-hidden="true"></ha-icon>
-        <h3 class="sh-empty-onboarding-title">${text.t("empty_units_onboarding_title")}</h3>
+        <h3 class="sh-empty-onboarding-title">${text.t("empty_units_title")}</h3>
       </div>
-      <p class="sh-hint">${text.t("empty_units_onboarding_body")}</p>
-      <button
-        type="button"
-        class="mv-btn-primary"
-        data-action="pair-first"
-        ?disabled=${disabled}
-        @click=${opts.onOpenPairing}
-      >
-        <ha-icon icon=${showPairingStatus ? "mdi:radio-tower" : "mdi:plus-circle-outline"} aria-hidden="true"></ha-icon>
-        <span>
-          ${
-            showPairingStatus && statusText
-              ? text.t("gateway_mgmt_resume_pairing", { status: statusText })
-              : text.t("gateway_mgmt_pair_first_btn")
-          }
-        </span>
-      </button>
+      <p class="sh-hint">${text.t("empty_units_settings_hint")}</p>
+      ${
+        settingsPath
+          ? renderNavLink(
+              host,
+              settingsPath,
+              "mdi:cog-outline",
+              text.t("open_gateway_settings_btn"),
+              {
+                resolveRelative: true,
+              },
+            )
+          : nothing
+      }
     </div>
   `;
 }

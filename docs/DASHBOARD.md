@@ -18,8 +18,8 @@ The dashboard adapts automatically to your configured units and profiles:
 | --- | --- | --- | --- |
 | **Overview** *(DE: **Übersicht**)* | `overview` *(icon `mdi:home-outline`)* | Always | For `>= 2` units: whole-house balance, quick-preset, and **Auto** sensor-control cockpit (`meltem-house-control-card`, with a **Cross-ventilation ▾** menu and active banner to saved favorites or the Studio) + responsive grid of directly operable `meltem-room-card` cards (2-column grid for 2 or 4 units so 4 rooms form a balanced 2×2 layout, 3-column grid for 3 or `>= 5` units; `compact` with calm `overview` KPIs, or `tile` layout automatically at `>= 7` units). For `1` unit: renders the balanced 2-column room cockpit directly on Overview with no extra subview click. For `0` units (Day-1 empty gateway): mounts `meltem-house-control-card` cleanly with an empty-gateway onboarding state linking to **System** to pair your first unit. |
 | **Climate** *(or **History**; DE: **Klima** / **Verlauf**)* | `climate` | `>= 2` units | Full-width whole-house climate & temperature history chart (`meltem-climate-chart-card`, defaulting to `scope: house` whenever at least one climate unit is present), automatic compact room-comparison matrix (`meltem-climate-matrix-card`) from `>= 2` climate units, and 4-airstream HRV schematics (`meltem-heat-recovery-card`) in a 2- or 3-column grid for up to `3` climate units (omitted at `>= 4` climate units where the matrix already provides 1-tap drill-down to each room's HRV view). On plain-unit-only setups (`>= 2` units without humidity sensors), adapts to a **History** tab showing whole-house and per-unit airflow trends. |
-| **System** *(DE: **Wartung**)* | `maintenance` | Always | 2-column desktop layout pairing urgency-sorted filter countdown & opt-in operating hours (`meltem-filter-maintenance-card`) alongside gateway Modbus link telemetry, urgency-sorted auto-expanded per-unit read-group & write health, admin **Gateway management & unit pairing**, opt-in cumulative counters, and admin quick links (`meltem-system-health-card`), with the 24 h native HA system `logbook` (about 8 entries tall, scrolling) full-width underneath so Filters and System Health always stay ahead of the logbook on mobile. |
-| **Settings** *(DE: **Einstellungen**)* | `settings` *(icon `mdi:cog-outline`; legacy `device-config` alias preserved)* | Always | Full-width split-pane Settings workspace (`meltem-integration-settings-card`, `layout: "workspace"`) combining **Integration & dashboard** options (unified room sorting & sidebar toggle, DIN 1946-6 building physics & external outdoor sensor, filter maintenance reminders, Modbus request rate) with **Devices & schedules**: a house-wide **Device overview** table (`meltem-device-config-hub-card`) plus an auto-collapsing per-room tree opening each device category (**Keypad & intensive**, **App programs**, **Cross-ventilation**, **Standby & LEDs**, **Sensor curves**, **External 230 V input**, and **Weekly schedule**) as a flat, accordion-free page. |
+| **System** *(DE: **Wartung**)* | `maintenance` | Always | 2-column desktop layout pairing urgency-sorted filter countdown & opt-in operating hours (`meltem-filter-maintenance-card`) alongside gateway Modbus link telemetry, urgency-sorted auto-expanded per-unit read-group & write health, admin unit self-test, opt-in cumulative counters, and diagnostic quick links (`meltem-system-health-card`), with the 24 h native HA system `logbook` (about 8 entries tall, scrolling) full-width underneath so Filters and System Health always stay ahead of the logbook on mobile. |
+| **Settings** *(DE: **Einstellungen**)* | `settings` *(icon `mdi:cog-outline`; legacy `device-config` alias preserved)* | Always | Full-width split-pane Settings workspace (`meltem-integration-settings-card`, `layout: "workspace"`) combining **Integration & dashboard** options (unified room sorting & sidebar toggle, DIN 1946-6 building physics & external outdoor sensor, filter maintenance reminders, admin **Gateway management & unit pairing**, and Modbus request rate) with **Devices & schedules**: a house-wide **Device overview** table (`meltem-device-config-hub-card`) plus an auto-collapsing per-room tree opening each device category (**Keypad & intensive**, **App programs**, **Cross-ventilation**, **Standby & LEDs**, **Sensor curves**, **External 230 V input**, and **Weekly schedule**) as an accordion-free page. |
 | **Cross-ventilation** *(subview)* | `cross-ventilation` *(`back_path: overview`)* | `>= 2` units *(via House card)* | Interactive Supply / Unchanged / Extract studio (`meltem-cross-ventilation-card`) with smart 1-click draft suggestions and saved browser favorites, paired beside a multi-room climate comparison chart (`meltem-climate-chart-card` with `default_house_temp_mode: "rooms"` on climate setups, or `scope: "house"` airflow on plain-unit setups). |
 | **Room detail** *(subview)* | `room-<unit-slug>` *(e.g. `room-slave-2`)* | Per configured unit *(when `>= 2` units)* | Focused 2-column live/telemetry cockpit across **all profiles**: on climate units, `meltem-room-card` (with a direct gear shortcut to that room in **Settings**) and `meltem-heat-recovery-card` sit above a full-width `meltem-climate-chart-card` (`column_span: 2`); on plain units, `meltem-room-card` and `meltem-climate-chart-card` sit side by side. Persistent device settings and weekly schedules live centrally in the **Settings** tab (and remain available standalone in the Card Picker). Also works as a normal visible view when embedded standalone via `view: room`. |
 
@@ -358,10 +358,15 @@ standalone in the Card Picker (`layout: "compact"`):
     building physics** (living area, insulation level, specialist planner
     overrides, external outdoor temperature sensor, and per-room volumes /
     cold-surface sensors), **Filter maintenance** (half-year / custom reminder
-    threshold and pre-heating-season hint), and **Advanced & gateway** (live
-    Modbus request-rate cap and Home Assistant integration link). All edits
-    share the backend `integration_settings` validator and persist live without
-    restarting Modbus.
+    threshold and pre-heating-season hint), and **Advanced & gateway**
+    (admin-only **Gateway management & unit pairing** with hardware/clock status
+    summary, free gateway slots, **Pair unit** / **Pair first unit** launching
+    the 4-step Pairing Wizard, **Sync timezone**, confirmed non-destructive
+    **Reboot gateway…**, and a collapsible **Paired ventilation units** list
+    with confirmed **Unbind…** buttons — alongside live Modbus request-rate
+    throttling and Home Assistant gateway/integration links). On an empty
+    gateway (`0` paired units), the workspace automatically opens to **Advanced
+    & gateway** so **Pair first unit** is immediately visible.
   - **Devices & schedules:** links to the house-wide **Device overview**
     (`meltem-device-config-hub-card`) and an auto-collapsing **Ventilation
     units** tree where expanding a room shows direct, accordion-free subpages
@@ -369,16 +374,29 @@ standalone in the Card Picker (`layout: "compact"`):
     **Standby & LEDs**, **Sensor curves** (when supported), **External 230 V
     input** (showing live controls when enabled or a direct HA device-page link
     when disabled), and **Weekly schedule** (with switchpoint count badge).
-    Each room dot reflects live online/offline/initializing status.
+    Each room header includes a `⋮` menu with refresh, copy, device/room links,
+    and admin-only **Unbind from gateway…** (confirmation dialog). Each room dot
+    reflects live online/offline/initializing status.
+- **4-step Pairing Wizard:** opens in a modal dialog guiding you through
+  *1. Identify* (**Code / QR** P2P or **Broadcast** mode + optional series and
+  gateway-address overrides) → *2. Power cycle* (guided 5-second power-cycle
+  checklist) → *3. Pairing* (live countdown, pass progress, **Minimize** to
+  continue in background, or **Cancel pairing**) → *4. Save unit* (room name,
+  profile selector, **Add to Home Assistant**, or **Undo pairing** to release
+  the slot immediately). Holds the previous card state briefly during the
+  expected post-add/unbind/reboot reload so the UI closes cleanly with a
+  confirmation toast instead of flashing an empty state.
 - **`layout: "compact"` (default standalone card):** renders the 4 Integration
-  & dashboard groups as persisted collapsible hairline disclosures with live
-  summaries and a unified Save/Discard bar.
+  & dashboard groups as collapsible sections with live summaries, a unified
+  Save/Discard bar, and optional project support links (GitHub Sponsors &
+  Ko-fi; hideable via `show_support_links: false`).
 
 ```yaml
 type: custom:meltem-integration-settings-card
 layout: compact # compact | workspace
 show_header: true
 room_navigation_enabled: false # set true automatically on the Meltem Settings tab
+show_support_links: true
 ```
 
 ### `custom:meltem-unit-settings-card`
@@ -531,8 +549,8 @@ room_navigation_enabled: false # set true automatically on the Meltem sidebar da
 
 ### `custom:meltem-system-health-card`
 
-Dedicated gateway, offline commissioning, and Modbus diagnostics cockpit for
-administrators and troubleshooting:
+Dedicated gateway and Modbus diagnostics cockpit for administrators and
+troubleshooting:
 
 - **Gateway & Modbus link:** live connectivity status badge, gateway hardware
   subtitle (model name, firmware version, and firmware build date when
@@ -542,25 +560,6 @@ administrators and troubleshooting:
   5-minute request success rate (`%`), combined **Last answer** + opt-in
   **Uptime** tile, plus strictly opt-in RF load and RF messages/h readouts when
   enabled.
-- **Gateway management & unit pairing (admin-only, collapsed by default):**
-  collapsible section showing free gateway slots (`X of 15 slots free`),
-  **Pair unit** (or an onboarding card with **Pair first unit** when `0`
-  units are paired; resumes an in-progress session across tabs), **Sync
-  timezone** (syncing Home Assistant's timezone and EU DST rules locally to the
-  gateway, with a non-EU DST seasonal re-sync note when applicable), and
-  **Reboot gateway…** (opens a confirmation dialog for a non-destructive
-  `~3 s` soft-reboot that keeps all pairings, schedules, and settings intact;
-  factory reset is permanently blocked). Gateway management actions pause
-  automatically while a unit self-test is active.
-- **4-step Pairing Wizard:** opens in a modal dialog guiding you through
-  *1. Identify* (**Code / QR** P2P or **Broadcast** mode + optional series and
-  gateway-address overrides) → *2. Power cycle* (guided 5-second power-cycle
-  checklist) → *3. Pairing* (live countdown, pass progress, **Minimize** to
-  continue in background, or **Cancel pairing**) → *4. Save unit* (room name,
-  profile selector, **Add to Home Assistant**, or **Undo pairing** to release
-  the slot immediately). Holds the previous card state briefly during the
-  expected post-add/unbind reload so the UI closes cleanly with a confirmation
-  toast instead of flashing an empty state.
 - **Unit communication & read health:** urgency-sorted expandable per-unit
   matrix (unhealthy units with faults, offline state, stale groups, or write
   issues auto-expand on load) showing unit error, optional fault flags, and
@@ -568,26 +567,25 @@ administrators and troubleshooting:
   every supported read group, consecutive failure counts, recent write
   confirmation outcomes (`confirmed`, `pending`, `mismatch`, `unconfirmed`,
   `unverifiable`, `failed`, `superseded`), redacted error details, optional RF
-  signal/age telemetry, links to the room subview (or `more-info` fallback on
-  standalone dashboards) and device page, and an admin-only **Unbind from
-  gateway…** action backed by a confirmation dialog.
+  signal/age telemetry, and links to the room subview (or `more-info` fallback
+  on standalone dashboards) and device page. On an empty gateway (`0` units),
+  administrators see a direct **Open gateway settings** link to **Settings →
+  Advanced & gateway**.
 - **Unit self-test (admin-only):** collapsible panel to run or cancel a
   sequential airflow self-test (`20 → 50 → 80 m³/h`) for one or all units with
   live step progress, per-step deviation verdicts, and restoration status.
 - **Cumulative diagnostics & footer links:** collapsible section showing
   enabled persistent cumulative counters with an inline-confirmed **Reset
-  counters** button (`gateway_reset_diagnostics`), admin-only shortcuts to
-  Integration options, Repairs, Gateway & diagnostics, and **Report a problem**
-  (opening a prefilled, redacted GitHub bug report that includes any recent
-  self-test summary), plus optional project support links (GitHub Sponsors &
-  Ko-fi; hideable via `show_support_links: false`).
+  counters** button (`gateway_reset_diagnostics`) and admin-only shortcuts to
+  Repairs, Gateway & diagnostics, and **Report a problem** (opening a
+  prefilled, redacted GitHub bug report that includes any recent self-test
+  summary).
 
 ```yaml
 type: custom:meltem-system-health-card
 show_header: true
 default_expand_diagnostics: false
 room_navigation_enabled: false # set true automatically on the Meltem sidebar dashboard
-show_support_links: true
 ```
 
 ## Standard Home Assistant card examples

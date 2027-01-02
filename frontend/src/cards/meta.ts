@@ -714,13 +714,30 @@ export const CARD_METAS = Object.freeze([
       de: "Meltem Integrations- & Dashboard-Einstellungen",
     },
     description: {
-      en: "Centralized runtime settings for room ordering, sidebar dashboard, DIN 1946-6 ventilation concept, room volumes, external temperature sensors, filter reminders, and Modbus request rate.",
-      de: "Zentrale Einstellungen für Raumreihenfolge, Seitenleisten-Dashboard, DIN-1946-6-Lüftungskonzept, Raumvolumina, externe Temperatursensoren, Filtererinnerungen und Modbus-Abfragerate.",
+      en: "Centralized settings for room ordering, sidebar dashboard, DIN 1946-6 ventilation concept, room volumes, external temperature sensors, filter reminders, gateway management & unit pairing, and Modbus request rate.",
+      de: "Zentrale Einstellungen für Raumreihenfolge, Seitenleisten-Dashboard, DIN-1946-6-Lüftungskonzept, Raumvolumina, externe Temperatursensoren, Filtererinnerungen, Gateway-Verwaltung & Gerätekopplung sowie Modbus-Abfragerate.",
     },
     stubDefaults: {
       show_header: true,
+      show_support_links: true,
     },
-    schema: () => [_boolField("show_header"), _boolField("room_navigation_enabled")],
+    schema: () => [
+      _boolField("show_header"),
+      _boolField("room_navigation_enabled"),
+      _boolField("show_support_links"),
+    ],
+    labels: {
+      show_support_links: {
+        en: "Show project support links",
+        de: "Projekt-Unterstützungslinks anzeigen",
+      },
+    },
+    helpers: {
+      show_support_links: {
+        en: "Display optional links to support Meltem Modbus development in the card footer.",
+        de: "Optionale Links zur Unterstützung der Meltem-Modbus-Entwicklung im Kartenfuß anzeigen.",
+      },
+    },
     cardSize: (config) => (config?.layout === "workspace" ? 9 : 4),
     gridOptions: (config) =>
       config?.layout === "workspace"
@@ -750,19 +767,17 @@ export const CARD_METAS = Object.freeze([
       de: "Meltem System- & Modbus-Status",
     },
     description: {
-      en: "Gateway Modbus link telemetry, expandable per-unit read-group and command health, optional cumulative diagnostics with confirmation before reset, and admin quick links.",
-      de: "Gateway-Verbindungsstatus, aufklappbare Lesegruppen und Befehlsrückmeldungen je Gerät, optionale kumulative Diagnosezähler mit Rücksetzbestätigung sowie Schnelllinks.",
+      en: "Gateway Modbus link telemetry, expandable per-unit read-group and command health, unit self-test, optional cumulative diagnostics with confirmation before reset, and diagnostic quick links.",
+      de: "Gateway-Verbindungsstatus, aufklappbare Lesegruppen und Befehlsrückmeldungen je Gerät, Geräte-Selbsttest, optionale kumulative Diagnosezähler mit Rücksetzbestätigung sowie Diagnose-Schnelllinks.",
     },
     stubDefaults: {
       show_header: true,
-      show_support_links: true,
     },
     schema: () => [
       _boolField("show_header"),
       _boolField("default_expand_diagnostics"),
       _boolField("room_navigation_enabled"),
       _textField("device_config_path"),
-      _boolField("show_support_links"),
     ],
     labels: {
       default_expand_diagnostics: {
@@ -773,10 +788,6 @@ export const CARD_METAS = Object.freeze([
         en: "Device settings view path (optional)",
         de: "Pfad zu Geräteeinstellungen (optional)",
       },
-      show_support_links: {
-        en: "Show project support links",
-        de: "Projekt-Unterstützungslinks anzeigen",
-      },
     },
     helpers: {
       default_expand_diagnostics: {
@@ -786,10 +797,6 @@ export const CARD_METAS = Object.freeze([
       device_config_path: {
         en: "Optional view path (e.g. device-config) for the Device settings & schedules shortcut.",
         de: "Optionaler Ansichtspfad (z.\u00a0B. device-config) für den Direktlink zu Geräteeinstellungen & Zeitprogrammen.",
-      },
-      show_support_links: {
-        en: "Display optional links to support Meltem Modbus development in the card footer.",
-        de: "Optionale Links zur Unterstützung der Meltem-Modbus-Entwicklung im Kartenfuß anzeigen.",
       },
     },
     cardSize: 5,

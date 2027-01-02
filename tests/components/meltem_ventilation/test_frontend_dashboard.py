@@ -71,7 +71,7 @@ _ALLOWED_CARD_KEYS: Final[Mapping[str, frozenset[str]]] = MappingProxyType(
         | {"entry_id", "layout", "room_navigation_enabled"},
         "custom:meltem-filter-maintenance-card": _COMMON_CARD_KEYS | {"room_navigation_enabled"},
         "custom:meltem-system-health-card": _COMMON_CARD_KEYS
-        | {"room_navigation_enabled", "device_config_path"},
+        | {"room_navigation_enabled", "device_config_path", "settings_path"},
     }
 )
 _VIEW_BASE_KEYS: Final[frozenset[str]] = frozenset(
@@ -268,8 +268,17 @@ def _assert_valid_dashboard(dashboard: object) -> None:
                         assert card[link_key] in subview_paths, (
                             f"Card {card['type']!r} links to missing subview {card[link_key]!r}"
                         )
+                if "settings_path" in card:
+                    assert card["settings_path"] in top_level_paths | subview_paths, (
+                        f"Card {card['type']!r} links to missing settings_path "
+                        f"{card['settings_path']!r}"
+                    )
                 if card.get("room_navigation_enabled") is True:
-                    assert room_subview_paths, (
+                    has_target = bool(room_subview_paths) or (
+                        card["type"] == "custom:meltem-house-control-card"
+                        and SETTINGS_VIEW_PATH in top_level_paths
+                    )
+                    assert has_target, (
                         f"Card {card['type']!r} enables room navigation without room subviews"
                     )
 
@@ -319,14 +328,20 @@ class TestDashboardLayouts:
         ]
         assert empty_dash["views"][0]["sections"][0]["column_span"] == 2
         assert empty_dash["views"][0]["sections"][0]["cards"] == [
-            _expected_card("meltem-house-control-card", compact_alerts=True)
+            _expected_card(
+                "meltem-house-control-card",
+                room_navigation_enabled=True,
+                compact_alerts=True,
+            )
         ]
         empty_maint = empty_dash["views"][1]
         assert len(empty_maint["sections"]) == 3
         assert empty_maint["sections"][0]["cards"] == [
             _expected_card("meltem-filter-maintenance-card")
         ]
-        assert empty_maint["sections"][1]["cards"] == [_expected_card("meltem-system-health-card")]
+        assert empty_maint["sections"][1]["cards"] == [
+            _expected_card("meltem-system-health-card", settings_path=SETTINGS_VIEW_PATH)
+        ]
         assert empty_maint["sections"][2]["column_span"] == 2
         empty_logbook = empty_maint["sections"][2]["cards"][0]
         assert empty_logbook["type"] == "logbook"
@@ -427,7 +442,9 @@ class TestDashboardLayouts:
         maint = single_dash["views"][1]
         assert len(maint["sections"]) == 3
         assert maint["sections"][0]["cards"] == [_expected_card("meltem-filter-maintenance-card")]
-        assert maint["sections"][1]["cards"] == [_expected_card("meltem-system-health-card")]
+        assert maint["sections"][1]["cards"] == [
+            _expected_card("meltem-system-health-card", settings_path=SETTINGS_VIEW_PATH)
+        ]
         assert maint["sections"][2]["column_span"] == 2
         assert maint["sections"][2]["cards"][0]["type"] == "logbook"
 
@@ -518,7 +535,9 @@ class TestDashboardLayouts:
         assert maint_single["sections"][0]["cards"] == [
             _expected_card("meltem-filter-maintenance-card")
         ]
-        assert maint_single["sections"][1]["cards"] == [_expected_card("meltem-system-health-card")]
+        assert maint_single["sections"][1]["cards"] == [
+            _expected_card("meltem-system-health-card", settings_path=SETTINGS_VIEW_PATH)
+        ]
         assert maint_single["sections"][2]["column_span"] == 2
         assert maint_single["sections"][2]["cards"][0]["type"] == "logbook"
 
@@ -874,6 +893,7 @@ class TestDashboardLayouts:
             _expected_card(
                 "meltem-system-health-card",
                 room_navigation_enabled=True,
+                settings_path=SETTINGS_VIEW_PATH,
             )
         ]
         assert dash_maint["sections"][2]["column_span"] == 2

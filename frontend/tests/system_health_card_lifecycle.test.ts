@@ -205,7 +205,6 @@ describe("MeltemSystemHealthCard updates, lifecycle & accessibility", () => {
     expect(stubConfig).toEqual({
       type: "custom:meltem-system-health-card",
       show_header: true,
-      show_support_links: true,
     });
     const form = MeltemSystemHealthCard.getConfigForm();
     expect(form.schema.map((f) => f.name)).toEqual([
@@ -213,7 +212,6 @@ describe("MeltemSystemHealthCard updates, lifecycle & accessibility", () => {
       "default_expand_diagnostics",
       "room_navigation_enabled",
       "device_config_path",
-      "show_support_links",
     ]);
 
     const callWS = mockCallWS(async (msg) =>
@@ -244,24 +242,10 @@ describe("MeltemSystemHealthCard updates, lifecycle & accessibility", () => {
       show_header: false,
       default_expand_diagnostics: true,
       room_navigation_enabled: true,
-      show_support_links: false,
     });
     await card.updateComplete;
     expect(callWS).toHaveBeenCalledTimes(1);
     expect(query(card, ".mv-card-header")).toBeNull();
-    expect(query(card, ".sh-support-footer")).toBeNull();
-    expect(query(card, "#sh-reset-confirm-bar")).not.toBeNull();
-
-    // Toggling show_support_links back on stays display-only and keeps confirm bar open.
-    card.setConfig({
-      show_header: false,
-      default_expand_diagnostics: true,
-      room_navigation_enabled: true,
-      show_support_links: true,
-    });
-    await card.updateComplete;
-    expect(callWS).toHaveBeenCalledTimes(1);
-    expect(query(card, ".sh-support-footer")).not.toBeNull();
     expect(query(card, "#sh-reset-confirm-bar")).not.toBeNull();
 
     // Changing default_expand_diagnostics from true -> false collapses disclosure and closes confirm bar.
@@ -284,14 +268,12 @@ describe("MeltemSystemHealthCard updates, lifecycle & accessibility", () => {
       show_header: "false",
       default_expand_diagnostics: "false",
       room_navigation_enabled: "true",
-      show_support_links: "false",
       language: "   ",
     } as unknown as SystemHealthCardConfig);
     await card.updateComplete;
     expect(callWS).toHaveBeenCalledTimes(1);
     expect(query(card, ".mv-card-header")).not.toBeNull();
     expect(query(card, ".mv-disclosure-body")).toBeNull();
-    expect(query(card, ".sh-support-footer")).not.toBeNull();
     // Living Room is at index 1 (after urgency-sorted Bathroom); expanding confirms relative link stays disabled.
     queryAll<HTMLButtonElement>(card, ".sh-unit-summary")[1].click();
     await card.updateComplete;

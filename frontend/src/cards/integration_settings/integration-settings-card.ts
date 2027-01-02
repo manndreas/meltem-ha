@@ -13,6 +13,7 @@
 
 import { html, nothing, type TemplateResult } from "lit";
 
+import type { PairingCompletedEventDetail } from "../../components/pairing_dialog.ts";
 import { OutsidePointerController } from "../../controllers/outside_pointer.ts";
 import { WidgetDataController } from "../../controllers/widget_data.ts";
 import { extractHaErrorMessage } from "../../errors.ts";
@@ -28,13 +29,14 @@ import {
   type DeviceConfigSelectUnitDetail,
   WS_COMMANDS,
 } from "../../shared/ws_commands.ts";
-import { MV_SWITCH_STYLES } from "../../styles/card_patterns.ts";
+import { MV_DIALOG_STYLES, MV_SWITCH_STYLES } from "../../styles/card_patterns.ts";
 import {
   MV_ALERT_STYLES,
   MV_BUTTON_STYLES,
   MV_CARD_CHROME_STYLES,
   MV_CHIP_STYLES,
   MV_DISCLOSURE_STYLES,
+  MV_EXTERNAL_LINK_STYLES,
   MV_MENU_STYLES,
   MV_TOKENS,
 } from "../../styles/tokens.ts";
@@ -53,6 +55,7 @@ import {
   MeltemWidgetCard,
 } from "../base_card.ts";
 import {
+  chipToneClass,
   renderActionErrorBox,
   renderAlertRow,
   renderCardChromeState,
@@ -61,8 +64,18 @@ import {
   renderPostLoadErrorBanner,
 } from "../chrome.ts";
 import { cardMeta } from "../meta.ts";
-import { resolveCardLang, tCard } from "../shared.ts";
+import { focusShadowElement, resolveCardLang, tCard } from "../shared.ts";
 import type { MvEmbeddedCardHost } from "./embedded-card-host.ts";
+import { isPairingActive, isPairingResumable, pairingFailureKey } from "./gateway-pairing-logic.ts";
+import {
+  type GatewayActionKind,
+  type GatewayConfirmModalState,
+  type GatewayManagementRenderContext,
+  renderGatewayConfirmModal,
+  renderReloadBanner,
+  renderSupportFooter,
+  resolveActivePairingBadge,
+} from "./integration-settings-gateway.ts";
 import {
   buildSettingsPatch,
   computeDraftChanges,
@@ -98,6 +111,7 @@ let _instanceCounter = 0;
 const _WS_DEVICES_BRANCH_KEY = "settings_workspace:devices_branch";
 const _WS_NAV_STORAGE_KEY = "meltem_disclosure_v1:settings_workspace_nav";
 const _WS_ROOM_TAB_STORAGE_KEY = "meltem_disclosure_v1:settings_workspace_room_tab";
+const _RELOAD_HOLDOVER_MS = 10_000;
 
 function _disclosureKey(sectionId: IntegrationSettingsSectionId): string {
   return `integration_settings:${sectionId}`;
@@ -149,7 +163,9 @@ export class MeltemIntegrationSettingsCard extends MeltemWidgetCard<
     MV_BUTTON_STYLES,
     MV_CHIP_STYLES,
     MV_DISCLOSURE_STYLES,
+    MV_EXTERNAL_LINK_STYLES,
     MV_MENU_STYLES,
+    MV_DIALOG_STYLES,
     MV_SWITCH_STYLES,
     INTEGRATION_SETTINGS_STYLES,
   ];
@@ -164,15 +180,32 @@ export class MeltemIntegrationSettingsCard extends MeltemWidgetCard<
     _roomSubpage: { state: true },
     _roomMenuOpen: { state: true },
     _devicesExpanded: { state: true },
+    _pairedUnitsExpanded: { state: true },
+    _gatewayActionBusy: { state: true },
+    _gatewayActionKind: { state: true },
+    _gatewayActionError: { state: true },
+    _gatewayConfirmModal: { state: true },
+    _pairingDialogLoaded: { state: true },
+    _pairingDialogOpen: { state: true },
   };
 
   private readonly _uid = `ig${++_instanceCounter}`;
   private readonly _hubWidget: WidgetDataController<DeviceConfigHubPayload>;
   private readonly _outsidePointer: OutsidePointerController;
   private _saveGen = 0;
+  private _gatewayActionGen = 0;
   private _lastPayload: IntegrationSettingsPayload | null = null;
+  private _lastValidPayload: IntegrationSettingsPayload | null = null;
   private _savedOverride: IntegrationSettingsPayload | null = null;
   private _unitSelectWindow: Window | null = null;
+  private _reloadHoldoverUntilMs = 0;
+  private _reloadHoldoverTimer: ReturnType<typeof setTimeout> | null = null;
+  private _pairingWasResumable = false;
+  private _pairingUserCollapsedWhileRunning = false;
+  private _acknowledgedPairingFailureKey: string | null = null;
+  private _pairingDialogLoadPromise: Promise<unknown> | null = null;
+  private _hadSavedNav = false;
+  private _didApplyInitialEmptyNav = false;
 
   declare private _draft: IntegrationSettingsDraft | null;
   declare private _expandedSections: ReadonlySet<IntegrationSettingsSectionId>;
@@ -183,6 +216,13 @@ export class MeltemIntegrationSettingsCard extends MeltemWidgetCard<
   declare private _roomSubpage: WorkspaceRoomSubpage;
   declare private _roomMenuOpen: boolean;
   declare private _devicesExpanded: boolean;
+  declare private _pairedUnitsExpanded: boolean;
+  declare private _gatewayActionBusy: boolean;
+  declare private _gatewayActionKind: GatewayActionKind | null;
+  declare private _gatewayActionError: string | null;
+  declare private _gatewayConfirmModal: GatewayConfirmModalState | null;
+  declare private _pairingDialogLoaded: boolean;
+  declare private _pairingDialogOpen: boolean;
 
   constructor() {
     super({
@@ -206,6 +246,13 @@ export class MeltemIntegrationSettingsCard extends MeltemWidgetCard<
     this._roomSubpage = "keypad";
     this._roomMenuOpen = false;
     this._devicesExpanded = true;
+    this._pairedUnitsExpanded = false;
+    this._gatewayActionBusy = false;
+    this._gatewayActionKind = null;
+    this._gatewayActionError = null;
+    this._gatewayConfirmModal = null;
+    this._pairingDialogLoaded = false;
+    this._pairingDialogOpen = false;
   }
 
   private _isWorkspace(): boolean {
@@ -250,12 +297,17 @@ export class MeltemIntegrationSettingsCard extends MeltemWidgetCard<
 
   override connectedCallback(): void {
     super.connectedCallback();
-    this._expandedSections = _initialExpandedSections(this);
+    const initialExpanded = new Set(_initialExpandedSections(this));
+    if (this._pairingWasResumable && !this._pairingUserCollapsedWhileRunning) {
+      initialExpanded.add("advanced");
+    }
+    this._expandedSections = initialExpanded;
     const savedBranch = loadDisclosureOpen(_WS_DEVICES_BRANCH_KEY, this);
     this._devicesExpanded = savedBranch !== false;
     const savedTab = _readStorageString(_WS_ROOM_TAB_STORAGE_KEY, this);
     this._roomSubpage = parseWorkspaceRoomSubpage(savedTab);
     const savedNav = _readStorageString(_WS_NAV_STORAGE_KEY, this);
+    this._hadSavedNav = savedNav !== null;
     if (savedNav) {
       this._activeNode = savedNav as WorkspaceNodeId;
     }
@@ -266,10 +318,13 @@ export class MeltemIntegrationSettingsCard extends MeltemWidgetCard<
     this._roomMenuOpen = false;
     this._outsidePointer.stop();
     this._detachWorkspaceWindowListener();
+    this._resetTransientGatewayState(false);
+    this._clearReloadHoldover();
     super.disconnectedCallback();
   }
 
-  protected override updated(): void {
+  protected override updated(changed: Map<PropertyKey, unknown>): void {
+    super.updated(changed);
     this._outsidePointer.sync(
       this._roomMenuOpen,
       () => {
@@ -280,6 +335,17 @@ export class MeltemIntegrationSettingsCard extends MeltemWidgetCard<
         return Boolean(anchor && path.includes(anchor));
       },
     );
+    if (changed.has("_gatewayConfirmModal")) {
+      const dialog = this.shadowRoot?.querySelector<HTMLDialogElement>("dialog.ig-confirm-dialog");
+      if (dialog) {
+        if (this._gatewayConfirmModal && !dialog.open && dialog.isConnected) {
+          dialog.showModal();
+          this.shadowRoot?.querySelector<HTMLButtonElement>(".ig-dialog-cancel")?.focus();
+        } else if (!this._gatewayConfirmModal && dialog.open) {
+          dialog.close();
+        }
+      }
+    }
   }
 
   protected override _normalizeConfig(raw: Record<string, unknown>): IntegrationSettingsCardConfig {
@@ -289,6 +355,7 @@ export class MeltemIntegrationSettingsCard extends MeltemWidgetCard<
       show_header: cleanOptionalBoolean(raw.show_header),
       layout: _normalizeLayout(raw.layout),
       room_navigation_enabled: cleanOptionalBoolean(raw.room_navigation_enabled),
+      show_support_links: cleanOptionalBoolean(raw.show_support_links),
       language: cleanConfigString(raw.language),
     };
   }
@@ -315,9 +382,13 @@ export class MeltemIntegrationSettingsCard extends MeltemWidgetCard<
     if (prevConfig.entry_id !== nextConfig.entry_id) {
       this._draft = null;
       this._lastPayload = null;
+      this._lastValidPayload = null;
       this._savedOverride = null;
       this._actionError = null;
       this._reloadRecommended = false;
+      this._didApplyInitialEmptyNav = false;
+      this._resetTransientGatewayState(true);
+      this._clearReloadHoldover();
       this._hubWidget.resetForConfig(true);
     } else if (prevConfig.language !== nextConfig.language) {
       this._hubWidget.resetForConfig(false);
@@ -331,6 +402,90 @@ export class MeltemIntegrationSettingsCard extends MeltemWidgetCard<
     nextHass: HomeAssistant | null | undefined,
   ): void {
     this._hubWidget.setHass(this._isWorkspace() ? nextHass : null);
+    if (!nextHass) {
+      this._resetTransientGatewayState(false);
+    }
+  }
+
+  private _clearReloadHoldover(): void {
+    this._reloadHoldoverUntilMs = 0;
+    if (this._reloadHoldoverTimer !== null) {
+      clearTimeout(this._reloadHoldoverTimer);
+      this._reloadHoldoverTimer = null;
+    }
+  }
+
+  private _armReloadHoldover(): void {
+    this._savedOverride = null;
+    this._clearReloadHoldover();
+    this._reloadHoldoverUntilMs = Date.now() + _RELOAD_HOLDOVER_MS;
+    this._reloadHoldoverTimer = setTimeout(() => {
+      this._reloadHoldoverTimer = null;
+      this._reloadHoldoverUntilMs = 0;
+      this.requestUpdate();
+    }, _RELOAD_HOLDOVER_MS);
+  }
+
+  private _isInReloadHoldover(): boolean {
+    return this._reloadHoldoverUntilMs > 0 && Date.now() < this._reloadHoldoverUntilMs;
+  }
+
+  private _resetTransientGatewayState(resetScope: boolean): void {
+    this._gatewayActionGen += 1;
+    this._gatewayActionBusy = false;
+    this._gatewayActionKind = null;
+    this._gatewayActionError = null;
+    this._gatewayConfirmModal = null;
+    const dialog = this.shadowRoot?.querySelector<HTMLDialogElement>("dialog.ig-confirm-dialog");
+    if (dialog?.open) {
+      dialog.close();
+    }
+    if (resetScope) {
+      this._pairedUnitsExpanded = false;
+      this._pairingDialogOpen = false;
+      this._pairingWasResumable = false;
+      this._pairingUserCollapsedWhileRunning = false;
+      this._acknowledgedPairingFailureKey = null;
+    }
+  }
+
+  private async _ensurePairingDialogLoaded(): Promise<void> {
+    if (this._pairingDialogLoaded) return;
+    if (!this._pairingDialogLoadPromise) {
+      this._pairingDialogLoadPromise = import("../../components/pairing_dialog.ts").catch((err) => {
+        this._pairingDialogLoadPromise = null;
+        throw err;
+      });
+    }
+    await this._pairingDialogLoadPromise;
+    if (this.isConnected) {
+      this._pairingDialogLoaded = true;
+    }
+  }
+
+  private async _openPairingDialog(): Promise<void> {
+    try {
+      await this._ensurePairingDialogLoaded();
+      if (this.isConnected) {
+        this._pairingDialogOpen = true;
+      }
+    } catch (err) {
+      if (!this.isConnected) return;
+      const errMessage = extractHaErrorMessage(err, undefined, this._lang());
+      this._gatewayActionError = errMessage;
+      showToast(errMessage, { kind: "error", host: this, lang: this._lang() });
+    }
+  }
+
+  private _refreshAfterGatewayAction(): void {
+    if (!this._widget.isSubscribed) {
+      this._widget.invalidateWatchKey();
+      void this._widget.refresh();
+    }
+    if (this._isWorkspace() && !this._hubWidget.isSubscribed) {
+      this._hubWidget.invalidateWatchKey();
+      void this._hubWidget.refresh();
+    }
   }
 
   protected override _wsParams(): Record<string, unknown> {
@@ -351,12 +506,56 @@ export class MeltemIntegrationSettingsCard extends MeltemWidgetCard<
       return;
     }
     this._savedOverride = null;
+
+    const inHoldover = this._isInReloadHoldover();
+    if (payload.found) {
+      this._lastValidPayload = payload;
+      this._clearReloadHoldover();
+    } else if (inHoldover) {
+      return;
+    } else {
+      this._lastValidPayload = null;
+    }
+
     const prevData = this._lastPayload;
     this._lastPayload = payload;
     if (!payload.found) {
+      this._resetTransientGatewayState(true);
       this._draft = null;
       return;
     }
+
+    if (!payload.can_manage) {
+      this._resetTransientGatewayState(true);
+    } else {
+      const resumable = isPairingResumable(payload.pairing);
+      if (resumable) {
+        this._acknowledgedPairingFailureKey = null;
+        if (!this._pairingWasResumable) {
+          this._pairingUserCollapsedWhileRunning = false;
+        }
+        if (!this._isWorkspace() && !this._pairingUserCollapsedWhileRunning) {
+          const next = new Set(this._expandedSections);
+          next.add("advanced");
+          this._expandedSections = next;
+        }
+        this._pairingWasResumable = true;
+        void this._ensurePairingDialogLoaded();
+      } else {
+        this._pairingWasResumable = false;
+        this._pairingUserCollapsedWhileRunning = false;
+      }
+    }
+
+    // One-shot Day-1 empty-gateway navigation: land on Advanced & gateway once so
+    // the "Pair first unit" CTA is immediately visible without overriding later tab switches.
+    if (!this._didApplyInitialEmptyNav) {
+      this._didApplyInitialEmptyNav = true;
+      if (payload.can_manage && payload.rooms.length === 0 && !this._hadSavedNav) {
+        this._activeNode = "advanced";
+      }
+    }
+
     // Keep active user edits intact across background pushes; initialize or refresh when clean.
     if (this._draft === null || !prevData?.found) {
       this._draft = draftFromPayload(payload);
@@ -388,6 +587,14 @@ export class MeltemIntegrationSettingsCard extends MeltemWidgetCard<
       next.delete(sectionId);
     }
     saveDisclosureOpen(_disclosureKey(sectionId), willOpen, this);
+    if (sectionId === "advanced") {
+      if (isPairingResumable(this._resolvedData()?.pairing)) {
+        this._pairingUserCollapsedWhileRunning = !willOpen;
+      }
+      if (!willOpen) {
+        this._gatewayActionError = null;
+      }
+    }
     this._expandedSections = next;
   }
 
@@ -398,7 +605,165 @@ export class MeltemIntegrationSettingsCard extends MeltemWidgetCard<
       saveDisclosureOpen(_disclosureKey(sectionId), !allOpen, this);
       if (!allOpen) next.add(sectionId);
     }
+    if (isPairingResumable(this._resolvedData()?.pairing)) {
+      this._pairingUserCollapsedWhileRunning = allOpen;
+    }
+    if (allOpen) {
+      this._gatewayActionError = null;
+    }
     this._expandedSections = next;
+  }
+
+  private _dismissGatewayActionError(): void {
+    const restoreFocus = this.shadowRoot?.activeElement?.closest(".ig-gw-action-error") !== null;
+    this._gatewayActionError = null;
+    if (restoreFocus) {
+      focusShadowElement(this, [".ig-gw-pair-btn", ".ig-disclosure-btn"]);
+    }
+  }
+
+  private _dismissConfirmModalError(): void {
+    const restoreFocus = this.shadowRoot?.activeElement?.closest(".ig-dialog-error") !== null;
+    this._gatewayActionError = null;
+    if (restoreFocus) {
+      focusShadowElement(this, [
+        '.ig-confirm-dialog [data-action="confirm-modal"]',
+        ".ig-dialog-cancel",
+      ]);
+    }
+  }
+
+  private _openGatewayConfirmModal(modal: GatewayConfirmModalState): void {
+    if (this._gatewayActionBusy) return;
+    this._gatewayActionError = null;
+    this._gatewayConfirmModal = modal;
+  }
+
+  private _closeGatewayConfirmModal(): void {
+    if (this._gatewayActionBusy) return;
+    const dialog = this.shadowRoot?.querySelector<HTMLDialogElement>("dialog.ig-confirm-dialog");
+    if (dialog?.open) {
+      dialog.close();
+    } else {
+      this._gatewayActionError = null;
+      this._gatewayConfirmModal = null;
+    }
+  }
+
+  private _onConfirmDialogCancel(ev: Event): void {
+    if (this._gatewayActionBusy) {
+      ev.preventDefault();
+    }
+  }
+
+  private _onConfirmDialogClose(): void {
+    const dialog = this.shadowRoot?.querySelector<HTMLDialogElement>("dialog.ig-confirm-dialog");
+    if (dialog) {
+      dialog.returnValue = "";
+    }
+    this._gatewayActionError = null;
+    this._gatewayConfirmModal = null;
+  }
+
+  private async _syncGatewayTime(entryId: string | null): Promise<void> {
+    const hass = this._widget.hass;
+    if (!hass || this._gatewayActionBusy) return;
+    const gen = ++this._gatewayActionGen;
+    this._gatewayActionBusy = true;
+    this._gatewayActionKind = "sync_tz";
+    this._gatewayActionError = null;
+    const lang = this._lang();
+    const cleanEntryId = entryId?.trim() || null;
+    const msg: HassWebSocketMessage = {
+      type: WS_COMMANDS.syncGatewayTimeSettings,
+      language: lang,
+    };
+    if (cleanEntryId) msg.entry_id = cleanEntryId;
+
+    try {
+      const res = await hass.callWS<{ dst_rule_supported?: boolean | null }>(msg);
+      if (gen !== this._gatewayActionGen || !this.isConnected) return;
+      const toastMsg =
+        res?.dst_rule_supported === false
+          ? `${this._t("gateway_mgmt_sync_tz_toast")} · ${this._t("gateway_mgmt_sync_tz_non_eu_note")}`
+          : this._t("gateway_mgmt_sync_tz_toast");
+      showToast(toastMsg, { kind: "success", host: this, lang });
+      this._refreshAfterGatewayAction();
+    } catch (err) {
+      if (gen !== this._gatewayActionGen || !this.isConnected) return;
+      const errMessage = extractHaErrorMessage(err, undefined, this._lang());
+      this._gatewayActionError = errMessage;
+      showToast(errMessage, { kind: "error", host: this, lang: this._lang() });
+    } finally {
+      if (gen === this._gatewayActionGen) {
+        this._gatewayActionBusy = false;
+        this._gatewayActionKind = null;
+      }
+    }
+  }
+
+  private async _confirmGatewayModal(entryId: string | null): Promise<void> {
+    const modal = this._gatewayConfirmModal;
+    const hass = this._widget.hass;
+    if (!modal || !hass || this._gatewayActionBusy) return;
+    const gen = ++this._gatewayActionGen;
+    this._gatewayActionBusy = true;
+    this._gatewayActionKind = modal.kind;
+    this._gatewayActionError = null;
+    const lang = this._lang();
+    const cleanEntryId = entryId?.trim() || null;
+
+    try {
+      if (modal.kind === "reboot") {
+        const msg: HassWebSocketMessage = {
+          type: WS_COMMANDS.rebootGateway,
+          language: lang,
+        };
+        if (cleanEntryId) msg.entry_id = cleanEntryId;
+        this._armReloadHoldover();
+        await hass.callWS(msg);
+        if (gen !== this._gatewayActionGen || !this.isConnected) return;
+        this._gatewayActionBusy = false;
+        this._gatewayActionKind = null;
+        this._closeGatewayConfirmModal();
+        showToast(this._t("gateway_mgmt_reboot_toast"), { kind: "success", host: this, lang });
+      } else {
+        const msg: HassWebSocketMessage = {
+          type: WS_COMMANDS.unbindUnit,
+          slave: modal.unit.slave,
+          remove_from_ha: true,
+          language: lang,
+        };
+        if (cleanEntryId) msg.entry_id = cleanEntryId;
+        const res = await hass.callWS<{ reloading?: boolean }>(msg);
+        if (gen !== this._gatewayActionGen || !this.isConnected) return;
+        if (res?.reloading) {
+          this._armReloadHoldover();
+        }
+        this._gatewayActionBusy = false;
+        this._gatewayActionKind = null;
+        this._closeGatewayConfirmModal();
+        showToast(this._t("unit_unbind_toast", { unit: modal.unit.name }), {
+          kind: "success",
+          host: this,
+          lang,
+        });
+      }
+      this._refreshAfterGatewayAction();
+    } catch (err) {
+      if (gen !== this._gatewayActionGen || !this.isConnected) return;
+      this._clearReloadHoldover();
+      const errMessage = extractHaErrorMessage(err, undefined, this._lang());
+      this._gatewayActionError = errMessage;
+      this._gatewayActionBusy = false;
+      this._gatewayActionKind = null;
+      showToast(errMessage, { kind: "error", host: this, lang: this._lang() });
+    } finally {
+      if (gen === this._gatewayActionGen) {
+        this._gatewayActionBusy = false;
+        this._gatewayActionKind = null;
+      }
+    }
   }
 
   private _selectWorkspaceNode(node: WorkspaceNodeId): void {
@@ -468,8 +833,19 @@ export class MeltemIntegrationSettingsCard extends MeltemWidgetCard<
     this._actionError = null;
   }
 
+  private _isHoldingOver(): boolean {
+    return (
+      !this._savedOverride?.found &&
+      !this._widget.data?.found &&
+      this._isInReloadHoldover() &&
+      this._lastValidPayload !== null
+    );
+  }
+
   private _resolvedData(): IntegrationSettingsPayload | null {
     if (this._savedOverride?.found) return this._savedOverride;
+    if (this._widget.data?.found) return this._widget.data;
+    if (this._isInReloadHoldover() && this._lastValidPayload?.found) return this._lastValidPayload;
     return this._widget.data;
   }
 
@@ -544,9 +920,75 @@ export class MeltemIntegrationSettingsCard extends MeltemWidgetCard<
     win?.location?.reload();
   }
 
+  private _renderGatewayDialogs(
+    resolvedData: IntegrationSettingsPayload,
+    lang: string,
+  ): TemplateResult | typeof nothing {
+    const gw = resolvedData.gateway;
+    if (!resolvedData.can_manage || !gw) return nothing;
+    return html`
+      ${renderGatewayConfirmModal({
+        entryId: resolvedData.entry_id,
+        lang,
+        modal: this._gatewayConfirmModal,
+        actionBusy: this._gatewayActionBusy,
+        actionKind: this._gatewayActionKind,
+        actionError: this._gatewayActionError,
+        t: (key, vars) => this._t(key, vars),
+        tc: (key, vars) => this._tc(key, vars),
+        onCancelDialog: (ev) => this._onConfirmDialogCancel(ev),
+        onCloseDialog: () => this._onConfirmDialogClose(),
+        onCloseModal: () => this._closeGatewayConfirmModal(),
+        onConfirmModal: (entryId) => void this._confirmGatewayModal(entryId),
+        onDismissModalError: () => this._dismissConfirmModalError(),
+      })}
+      ${
+        this._pairingDialogLoaded
+          ? html`
+              <mv-pairing-dialog
+                .hass=${this._widget.hass}
+                .entryId=${resolvedData.entry_id}
+                .lang=${lang}
+                .pairing=${resolvedData.pairing}
+                .freeSlaves=${gw.free_slaves}
+                .serverClockOffsetMs=${this._widget.clockOffsetMs}
+                .open=${this._pairingDialogOpen}
+                @mv-pairing-close=${() => {
+                  this._pairingDialogOpen = false;
+                }}
+                @mv-pairing-failure-acknowledged=${(ev: CustomEvent<{ failureKey?: string }>) => {
+                  this._acknowledgedPairingFailureKey =
+                    ev.detail?.failureKey ?? pairingFailureKey(resolvedData.pairing);
+                  this.requestUpdate();
+                }}
+                @mv-pairing-completed=${(ev: CustomEvent<PairingCompletedEventDetail>) => {
+                  this._pairingDialogOpen = false;
+                  if (this._lastValidPayload) {
+                    this._lastValidPayload = { ...this._lastValidPayload, pairing: null };
+                  }
+                  if (ev.detail?.reloading !== false) {
+                    this._armReloadHoldover();
+                  }
+                  this._refreshAfterGatewayAction();
+                }}
+                @mv-pairing-undone=${() => {
+                  this._pairingDialogOpen = false;
+                  this._refreshAfterGatewayAction();
+                }}
+                @mv-pairing-refresh=${() => {
+                  this._refreshAfterGatewayAction();
+                }}
+              ></mv-pairing-dialog>
+            `
+          : nothing
+      }
+    `;
+  }
+
   protected override render(): TemplateResult {
     const lang = this._lang();
     const { loading, error } = this._widget;
+    const holdingOver = this._isHoldingOver();
     const resolvedData = this._resolvedData();
 
     if (!resolvedData?.found) {
@@ -567,6 +1009,49 @@ export class MeltemIntegrationSettingsCard extends MeltemWidgetCard<
     const errors = validateIntegrationSettingsDraft(resolvedData, draft);
     const sensors = listTemperatureSensors(this._widget.hass);
     const showHeader = this._config.show_header !== false;
+    const showSupportLinks = this._config.show_support_links !== false;
+    const resolvedRooms = orderedDraftRooms(resolvedData, draft);
+    const t = (
+      key: IntegrationSettingsCardI18nKey,
+      vars?: Readonly<Record<string, string | number>>,
+    ): string => this._t(key, vars);
+    const tc = (key: CommonUiI18nKey, vars?: Readonly<Record<string, string | number>>): string =>
+      this._tc(key, vars);
+    const pairingBadge = resolveActivePairingBadge(
+      resolvedData.pairing,
+      this._acknowledgedPairingFailureKey,
+      t,
+    );
+    const unbindDisabled =
+      holdingOver ||
+      this._gatewayActionBusy ||
+      resolvedData.gateway?.connected === false ||
+      resolvedData.gateway?.self_test_running === true ||
+      isPairingActive(resolvedData.pairing);
+
+    const gatewayMgmt: GatewayManagementRenderContext = {
+      uid: this._uid,
+      lang,
+      payload: resolvedData,
+      rooms: resolvedRooms,
+      holdingOver,
+      pairedUnitsExpanded: this._pairedUnitsExpanded,
+      actionBusy: this._gatewayActionBusy,
+      actionKind: this._gatewayActionKind,
+      actionError: this._gatewayActionError,
+      hasConfirmModal: this._gatewayConfirmModal !== null,
+      acknowledgedPairingFailureKey: this._acknowledgedPairingFailureKey,
+      t,
+      tc,
+      onTogglePairedUnits: () => {
+        this._pairedUnitsExpanded = !this._pairedUnitsExpanded;
+      },
+      onOpenPairing: () => void this._openPairingDialog(),
+      onSyncGatewayTime: (entryId) => void this._syncGatewayTime(entryId),
+      onOpenRebootConfirm: () => this._openGatewayConfirmModal({ kind: "reboot" }),
+      onOpenUnbindModal: (unit) => this._openGatewayConfirmModal({ kind: "unbind", unit }),
+      onDismissActionError: () => this._dismissGatewayActionError(),
+    };
 
     const ctx: IntegrationSettingsSectionContext = {
       uid: this._uid,
@@ -577,19 +1062,22 @@ export class MeltemIntegrationSettingsCard extends MeltemWidgetCard<
       saving: this._saving,
       sensors,
       errors,
-      t: (key, vars) => this._t(key, vars),
-      tc: (key, vars) => this._tc(key, vars),
+      gatewayMgmt,
+      t,
+      tc,
       onUpdateDraft: (updater) => this._updateDraft(updater),
       onMoveRoom: (idx, delta) => this._moveRoom(idx, delta),
     };
 
+    const dialogs = this._renderGatewayDialogs(resolvedData, lang);
+
     if (this._isWorkspace()) {
-      const resolvedRooms = orderedDraftRooms(resolvedData, draft);
       return renderSettingsWorkspace({
         ...ctx,
         host: this,
         hass: this._widget.hass,
         showHeader,
+        showSupportLinks,
         entryId: this._config.entry_id ?? resolvedData.entry_id ?? null,
         roomNavigationEnabled: this._config.room_navigation_enabled === true,
         hubPayload: this._hubWidget.data?.found ? this._hubWidget.data : null,
@@ -600,8 +1088,12 @@ export class MeltemIntegrationSettingsCard extends MeltemWidgetCard<
         dirtySections,
         dirtyCount,
         reloadRecommended: this._reloadRecommended,
+        holdingOver,
+        pairingBadge,
+        unbindDisabled,
         widgetError: this._widget.error,
         actionError: this._actionError,
+        dialogs,
         onSelectNode: (node) => this._selectWorkspaceNode(node),
         onSelectRoomSubpage: (page) => this._selectRoomSubpage(page),
         onToggleRoomMenu: () => {
@@ -612,6 +1104,7 @@ export class MeltemIntegrationSettingsCard extends MeltemWidgetCard<
         },
         onRefreshUnit: () => this._triggerEmbeddedUnitAction("refresh"),
         onCopyUnit: () => this._triggerEmbeddedUnitAction("copy"),
+        onOpenUnbindModal: (unit) => this._openGatewayConfirmModal({ kind: "unbind", unit }),
         onToggleDevicesBranch: () => this._toggleDevicesBranch(),
         onRetryWidget: () => {
           void this._widget.refresh();
@@ -656,6 +1149,8 @@ export class MeltemIntegrationSettingsCard extends MeltemWidgetCard<
               : nothing
           }
 
+          ${renderReloadBanner(holdingOver, t, false)}
+
           ${renderPostLoadErrorBanner(this._widget.error, this._tc("retry"), () =>
             this._widget.refresh(),
           )}
@@ -696,6 +1191,8 @@ export class MeltemIntegrationSettingsCard extends MeltemWidgetCard<
                 const isDirty = dirtySections.has(sectionId);
                 const hasError = errors.some((err) => err.section === sectionId);
                 const bodyId = `${this._uid}-sec-${sectionId}`;
+                const showCompactPairingChip =
+                  sectionId === "advanced" && resolvedData.can_manage && pairingBadge !== null;
                 return html`
                   <div class="ig-flat-section">
                     <button
@@ -721,6 +1218,19 @@ export class MeltemIntegrationSettingsCard extends MeltemWidgetCard<
                         </span>
                       </span>
                       <span class="ig-disclosure-trail">
+                        ${
+                          showCompactPairingChip && pairingBadge
+                            ? html`
+                                <span
+                                  class="mv-chip is-compact${chipToneClass(
+                                    pairingBadge.tone === "muted" ? undefined : pairingBadge.tone,
+                                  )}"
+                                >
+                                  ${pairingBadge.label}
+                                </span>
+                              `
+                            : nothing
+                        }
                         ${
                           hasError
                             ? html`<ha-icon
@@ -802,7 +1312,10 @@ export class MeltemIntegrationSettingsCard extends MeltemWidgetCard<
                 : nothing
             }
           </form>
+
+          ${renderSupportFooter(showSupportLinks, t, tc, false)}
         </div>
+        ${dialogs}
       </ha-card>
     `;
   }

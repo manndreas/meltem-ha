@@ -108,6 +108,7 @@ from .dashboard import build_dashboard_config, build_section_config, build_view_
 from .subscriptions import (
     ALL_SUBSCRIPTION_TOPICS,
     FRONTEND_TOPIC_CONFIG,
+    FRONTEND_TOPIC_DIAGNOSTICS,
     FrontendUpdateTopic,
     subscribe_widget_payload,
 )
@@ -656,7 +657,7 @@ WIDGET_COMMAND_SPECS: Final[tuple[WidgetCommandSpec, ...]] = (
         builder=build_integration_settings_response,
         pass_is_admin=True,
         scope_to_room=False,
-        topics=frozenset({FRONTEND_TOPIC_CONFIG}),
+        topics=frozenset({FRONTEND_TOPIC_CONFIG, FRONTEND_TOPIC_DIAGNOSTICS}),
     ),
     WidgetCommandSpec(
         ws_type=WS_TYPE_FILTER_MAINTENANCE,

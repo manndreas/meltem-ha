@@ -616,11 +616,13 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
     gap: 8px;
   }
 
-  :where(.sh-detail-actions, .mv-disclosure-body) .mv-btn-secondary:where(:not(.is-danger)) {
+  :where(.sh-detail-actions, .mv-disclosure-body, .sh-empty-onboarding)
+    .mv-btn-secondary:where(:not(.is-danger)) {
     background: var(--mv-surface-card);
   }
 
-  :where(.sh-detail-actions, .sh-links-footer, .mv-disclosure-body) .mv-btn-secondary {
+  :where(.sh-detail-actions, .sh-links-footer, .mv-disclosure-body, .sh-empty-onboarding)
+    .mv-btn-secondary {
     max-width: 100%;
   }
 
@@ -634,24 +636,8 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
   }
 
   .sh-reset-error.is-empty:not(:first-child),
-  .sh-selftest-error.is-empty:not(:first-child),
-  .sh-gw-mgmt-error.is-empty:not(:first-child),
-  .sh-dialog-error.is-empty:not(:first-child) {
+  .sh-selftest-error.is-empty:not(:first-child) {
     margin-block-start: -10px;
-  }
-
-  .sh-gw-mgmt-actions {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 8px;
-  }
-
-  .sh-gw-mgmt-actions .mv-btn-secondary {
-    min-height: 36px;
-    padding: 7px 14px;
-    font-size: var(--mv-font-m);
-    --mdc-icon-size: 17px;
   }
 
   .sh-empty-onboarding {
@@ -684,10 +670,6 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
     font-weight: 600;
     line-height: var(--mv-lh-tight);
     color: var(--primary-text-color, #212121);
-  }
-
-  .sh-reload-banner {
-    margin-block-end: 10px;
   }
 
   .sh-selftest-controls {
@@ -939,40 +921,6 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
     display: flex;
     flex-wrap: wrap;
     gap: 8px;
-  }
-
-  .sh-support-footer {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 3px 7px;
-    font-size: var(--mv-font-s);
-    line-height: var(--mv-lh-normal);
-    color: var(--mv-subtle-muted);
-    min-width: 0;
-  }
-
-  .sh-links-footer + .sh-support-footer {
-    border-block-start: 1px solid var(--mv-divider);
-    padding-block-start: 10px;
-  }
-
-  .sh-support-prefix {
-    min-width: 0;
-    overflow-wrap: anywhere;
-  }
-
-  .sh-support-links {
-    display: inline-flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 4px;
-    margin-inline-start: -3px;
-    min-width: 0;
-  }
-
-  .sh-support-sep {
-    user-select: none;
   }
 
   @media (pointer: coarse) {
