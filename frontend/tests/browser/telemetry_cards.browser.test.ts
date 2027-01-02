@@ -77,7 +77,7 @@ function expectContrastAtLeast(
 }
 
 function extractCssColor(raw: string, label: string): string {
-  const match = /(?:rgba?|color)\([^)]+\)/.exec(raw);
+  const match = /(?:rgba?|color|oklab|oklch|lab|lch)\([^)]+\)/.exec(raw);
   if (!match) {
     throw new Error(`Expected CSS color inside "${raw}" (${label})`);
   }

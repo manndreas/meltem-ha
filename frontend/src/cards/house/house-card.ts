@@ -23,6 +23,7 @@ import { COMMON_UI_I18N } from "../../generated/i18n/common.ts";
 import { HOUSE_CARD_I18N } from "../../generated/i18n/house.ts";
 import { ROOM_CARD_I18N } from "../../generated/i18n/room.ts";
 import type { AlertItemPayload, HouseOverviewPayload } from "../../generated/ws_types.ts";
+import { bindDialogLightDismiss, MV_DIALOG_SHELL_STYLES } from "../../shared/dialog_helper.ts";
 import { cleanEntityId, isFiniteNumber, resolveTemperatureUnit } from "../../shared/format.ts";
 import { WS_COMMANDS } from "../../shared/ws_commands.ts";
 import { MV_DIALOG_STYLES } from "../../styles/card_patterns.ts";
@@ -150,6 +151,7 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
     MV_MENU_STYLES,
     MV_CROSS_BANNER_STYLES,
     MV_DIALOG_STYLES,
+    MV_DIALOG_SHELL_STYLES,
     MV_HOUSE_FLOW_STYLES,
     HOUSE_CARD_STYLES,
   ];
@@ -205,6 +207,8 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
   };
   private _favoritesEntryId: string | null | undefined = undefined;
   private _storageWindow: Window | null = null;
+  private _boundDinDialog: HTMLDialogElement | null = null;
+  private _unbindDinLightDismiss: (() => void) | null = null;
 
   constructor() {
     super({
@@ -276,11 +280,29 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
     this._busyDoneCount = 0;
     this._retryBatch = null;
     this._closeDrawers();
+    this._detachDinLightDismiss();
     this._closeDinDialog(false);
     this._escape.stop();
     this._outsidePointer.stop();
     this._popoutPosition.stop();
     this._detachStorageListener();
+  }
+
+  private _detachDinLightDismiss(): void {
+    this._unbindDinLightDismiss?.();
+    this._unbindDinLightDismiss = null;
+    this._boundDinDialog = null;
+  }
+
+  private _syncDinLightDismiss(dialog: HTMLDialogElement | null): void {
+    if (dialog === this._boundDinDialog) return;
+    this._detachDinLightDismiss();
+    if (!dialog) return;
+    this._boundDinDialog = dialog;
+    this._unbindDinLightDismiss = bindDialogLightDismiss(dialog, () => this._closeDinDialog(true), {
+      canDismiss: () => !this._busy,
+      manageAttribute: false,
+    });
   }
 
   protected override updated(): void {
@@ -299,8 +321,27 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
         return Boolean(anchor && path.includes(anchor));
       },
     );
-    const hasFloatingPopout = hasBody && (this._customOpen || hasNonDinConfirm);
+    const hasFloatingPopout =
+      hasBody && (this._customOpen || hasNonDinConfirm || this._presetMenuOpen || this._cvMenuOpen);
     this._popoutPosition.sync(this.isConnected && hasFloatingPopout, () => [
+      {
+        panel: this.shadowRoot?.querySelector<HTMLElement>(".mv-house-mode-menu"),
+        anchor: this.shadowRoot?.querySelector<HTMLElement>(".mv-preset-menu-trigger"),
+        preferredPlacement: "below",
+        topLayer: true,
+        align: "start",
+        minWidth: 236,
+        maxHeight: 420,
+      },
+      {
+        panel: this.shadowRoot?.querySelector<HTMLElement>(".mv-house-fav-menu"),
+        anchor: this.shadowRoot?.querySelector<HTMLElement>(".mv-preset-cv"),
+        preferredPlacement: "below",
+        topLayer: true,
+        align: "start",
+        minWidth: 248,
+        maxHeight: 420,
+      },
       {
         panel: this.shadowRoot?.querySelector<HTMLElement>(".mv-custom-panel"),
         preferredPlacement: "below",
@@ -310,7 +351,9 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
         preferredPlacement: "below",
       },
     ]);
-    const dinDialog = this.shadowRoot?.querySelector<HTMLDialogElement>("dialog.hc-din-dialog");
+    const dinDialog =
+      this.shadowRoot?.querySelector<HTMLDialogElement>("dialog.hc-din-dialog") ?? null;
+    this._syncDinLightDismiss(dinDialog);
     if (dinDialog) {
       if (this._dinOpen && !dinDialog.open && dinDialog.isConnected) {
         dinDialog.showModal();

@@ -30,6 +30,7 @@ import type {
   PairingSeriesKind,
 } from "../generated/ws_types.ts";
 import { defineElementOnce } from "../registry.ts";
+import { bindDialogLightDismiss, MV_DIALOG_SHELL_STYLES } from "../shared/dialog_helper.ts";
 import { WS_COMMANDS } from "../shared/ws_commands.ts";
 import { MV_DIALOG_STYLES } from "../styles/card_patterns.ts";
 import {
@@ -74,6 +75,23 @@ const PAIRING_DIALOG_STYLES = css`
   .mv-pd-surface {
     container-type: inline-size;
     --mv-dialog-gap: 14px;
+  }
+
+  .mv-pd-head-stack {
+    display: flex;
+    flex-direction: column;
+    gap: var(--mv-dialog-gap, 14px);
+    min-width: 0;
+  }
+
+  .mv-pd-live-stack {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+
+  .mv-pd-live-stack > .mv-live-region:not(.is-empty) {
+    margin-block-start: 6px;
   }
 
   .mv-pd-header {
@@ -198,11 +216,36 @@ const PAIRING_DIALOG_STYLES = css`
     }
   }
 
+  @media (max-height: 520px) {
+    .mv-pd-surface {
+      --mv-dialog-gap: 8px;
+    }
+
+    .mv-pd-step-compact {
+      display: flex;
+    }
+
+    .mv-pd-stepper {
+      display: none;
+    }
+  }
+
   .mv-pd-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--mv-dialog-gap, 12px);
+    min-width: 0;
+    overflow: hidden;
+  }
+
+  .mv-pd-scroll {
     display: flex;
     flex-direction: column;
     gap: 12px;
     min-width: 0;
+    padding-inline-end: 2px;
   }
 
   .mv-pd-field {
@@ -486,6 +529,7 @@ export class MeltemPairingDialog extends LitElement {
     MV_SEGMENTED_STYLES,
     MV_SELECT_STYLES,
     MV_DIALOG_STYLES,
+    MV_DIALOG_SHELL_STYLES,
     PAIRING_DIALOG_STYLES,
   ];
 
@@ -541,6 +585,9 @@ export class MeltemPairingDialog extends LitElement {
   private readonly _countdownTicker: IntervalController;
   private _wasOpen = false;
   private _wasActive = false;
+  private _suppressCloseEvent = false;
+  private _boundLightDismissDialog: HTMLDialogElement | null = null;
+  private _unbindLightDismiss: (() => void) | null = null;
   private _lastSyncedSlave: number | null = null;
   private _lastSyncedSeries: string | null = null;
   private _acknowledgedFailureKey: string | null = null;
@@ -581,11 +628,42 @@ export class MeltemPairingDialog extends LitElement {
   override disconnectedCallback(): void {
     super.disconnectedCallback();
     this._countdownTicker.stop();
+    this._detachLightDismiss();
     const dialog = this._dialogEl;
     if (dialog?.open) {
-      dialog.close();
+      this._suppressCloseEvent = true;
+      try {
+        dialog.close();
+      } finally {
+        this._suppressCloseEvent = false;
+      }
     }
     this._wasOpen = false;
+  }
+
+  private _isLightDismissBlocked(): boolean {
+    return (
+      isPairingActive(this.pairing) ||
+      this._submitting ||
+      this.pairing?.status === "awaiting_completion"
+    );
+  }
+
+  private _detachLightDismiss(): void {
+    this._unbindLightDismiss?.();
+    this._unbindLightDismiss = null;
+    this._boundLightDismissDialog = null;
+  }
+
+  private _syncLightDismiss(dialog: HTMLDialogElement | null): void {
+    if (dialog === this._boundLightDismissDialog) return;
+    this._detachLightDismiss();
+    if (!dialog) return;
+    this._boundLightDismissDialog = dialog;
+    this._unbindLightDismiss = bindDialogLightDismiss(dialog, () => this._requestCloseDialog(), {
+      canDismiss: () => !this._isLightDismissBlocked(),
+      manageAttribute: false,
+    });
   }
 
   private get _dialogEl(): HTMLDialogElement | null {
@@ -716,6 +794,7 @@ export class MeltemPairingDialog extends LitElement {
 
   protected override updated(changed: Map<PropertyKey, unknown>): void {
     const dialog = this._dialogEl;
+    this._syncLightDismiss(dialog);
     let justOpened = false;
     if (dialog) {
       if (this.open && !dialog.open && dialog.isConnected) {
@@ -784,7 +863,9 @@ export class MeltemPairingDialog extends LitElement {
     }
     this._wasOpen = false;
     this._activeCloseNotice = false;
-    this._notifyClosed();
+    if (!this._suppressCloseEvent) {
+      this._notifyClosed();
+    }
   }
 
   private _notifyClosed(): void {
@@ -1031,62 +1112,71 @@ export class MeltemPairingDialog extends LitElement {
 
   protected override render(): TemplateResult {
     const active = isPairingActive(this.pairing);
+    const lightDismissBlocked = this._isLightDismissBlocked();
+    const useMinimizeClose = active || this.pairing?.status === "awaiting_completion";
     const text = this._textHelper();
 
     return html`
       <dialog
         class="mv-dialog mv-pd-dialog"
+        closedby=${lightDismissBlocked ? "none" : "any"}
         aria-labelledby="mv-pd-title"
         @cancel=${(ev: Event) => this._onDialogCancel(ev)}
         @close=${() => this._onDialogClose()}
       >
         <div class="mv-dialog-surface mv-pd-surface">
-          <div class="mv-pd-header">
-            <div class="mv-pd-title-wrap">
-              <span class="mv-icon-badge" aria-hidden="true">
-                <ha-icon icon="mdi:radio-tower" aria-hidden="true"></ha-icon>
-              </span>
-              <h1 id="mv-pd-title" class="mv-pd-title">${this._t("pairing_dialog_title")}</h1>
+          <div class="mv-dialog-header mv-pd-head-stack">
+            <div class="mv-pd-header">
+              <div class="mv-pd-title-wrap">
+                <span class="mv-icon-badge" aria-hidden="true">
+                  <ha-icon icon="mdi:radio-tower" aria-hidden="true"></ha-icon>
+                </span>
+                <h1 id="mv-pd-title" class="mv-pd-title">${this._t("pairing_dialog_title")}</h1>
+              </div>
+              <button
+                type="button"
+                class="mv-icon-btn mv-pd-close-btn"
+                aria-label=${active ? this._t("pairing_minimize_btn") : this._common("close")}
+                @click=${() => (useMinimizeClose ? this._minimizeDialog() : this._requestCloseDialog())}
+              >
+                <ha-icon
+                  icon=${active ? "mdi:window-minimize" : "mdi:close"}
+                  aria-hidden="true"
+                ></ha-icon>
+              </button>
             </div>
-            <button
-              type="button"
-              class="mv-icon-btn mv-pd-close-btn"
-              aria-label=${active ? this._t("pairing_minimize_btn") : this._common("close")}
-              @click=${() => (active ? this._minimizeDialog() : this._requestCloseDialog())}
-            >
-              <ha-icon
-                icon=${active ? "mdi:window-minimize" : "mdi:close"}
-                aria-hidden="true"
-              ></ha-icon>
-            </button>
+
+            ${renderPairingStepper(this._step, text)}
+
+            <div class="mv-pd-live-stack">
+              ${renderLiveRegion({
+                content: this._actionError
+                  ? renderDismissibleErrorBox(
+                      this._actionError,
+                      this._common("close"),
+                      () => {
+                        this._actionError = null;
+                      },
+                      null,
+                    )
+                  : nothing,
+                role: "alert",
+                politeness: "assertive",
+              })}
+              ${renderLiveRegion({
+                content:
+                  this._activeCloseNotice && (active || this._submitting)
+                    ? html`
+                        <p id="mv-pd-active-notice" class="mv-pd-hint">
+                          ${this._t("pairing_active_close_notice")}
+                        </p>
+                      `
+                    : nothing,
+                role: "status",
+                politeness: "polite",
+              })}
+            </div>
           </div>
-
-          ${renderPairingStepper(this._step, text)}
-
-          ${renderLiveRegion({
-            content: this._actionError
-              ? renderDismissibleErrorBox(
-                  this._actionError,
-                  this._common("close"),
-                  () => {
-                    this._actionError = null;
-                  },
-                  null,
-                )
-              : nothing,
-            role: "alert",
-            politeness: "assertive",
-          })}
-
-          ${
-            this._activeCloseNotice && (active || this._submitting)
-              ? html`
-                  <p id="mv-pd-active-notice" class="mv-pd-hint" role="status" aria-live="polite">
-                    ${this._t("pairing_active_close_notice")}
-                  </p>
-                `
-              : nothing
-          }
 
           ${
             this._step === 1

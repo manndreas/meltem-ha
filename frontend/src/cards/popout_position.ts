@@ -1,11 +1,19 @@
 /**
- * Reusable desktop popout boundary clamping and vertical auto-flip helper.
+ * Reusable popout & dropdown menu boundary clamping, vertical auto-flip, and
+ * native Top-Layer Popover promotion helper.
  *
- * Keeps `position: absolute` popout panels inside both their card container and
- * the viewport (preserving >= 8px horizontal edge margin and >= 64px top
- * clearance for Home Assistant's sticky 56px topbar) without affecting mobile
- * inline (`position: static`) drawers or colliding with CSS `transform` enter
- * animations.
+ * - Keeps `position: absolute` popout panels inside both their card container
+ *   and the viewport (preserving >= 8px horizontal edge margin and >= 64px top
+ *   clearance for Home Assistant's sticky 56px topbar) without affecting mobile
+ *   inline (`position: static`) drawers or colliding with CSS `transform` enter
+ *   animations.
+ * - Promotes floating menu panels (`topLayer: true`) into the browser Top Layer
+ *   via `popover="manual"` + `showPopover()` when supported (with graceful
+ *   `position: fixed` fallback in older browsers / headless DOM shims),
+ *   computing viewport-clamped `top`, `left`, and `max-height` so menus never
+ *   overflow off-screen or get clipped by `overflow: hidden` ancestors.
+ * - Tracks scroll events across ancestor Shadow DOM boundaries as well as
+ *   `window` and `visualViewport`.
  */
 
 import type { ReactiveController, ReactiveControllerHost } from "lit";
@@ -25,12 +33,28 @@ export interface PopoutClampOptions {
   readonly topClearance?: number;
   /** Gap between anchor and popout in px (defaults to `8`). */
   readonly gap?: number;
+  /** Promote the panel into the browser Top Layer with fixed viewport-clamped coordinates. */
+  readonly topLayer?: boolean;
+  /** Horizontal alignment relative to anchor for top-layer menus (`"start"` or `"end"`). */
+  readonly align?: "start" | "end";
+  /** Maximum menu height cap in px for top-layer menus (defaults to `420`). */
+  readonly maxHeight?: number;
+  /** Minimum menu width in px for top-layer menus (defaults to `220`). */
+  readonly minWidth?: number;
 }
 
 export interface PopoutTarget {
   readonly panel: HTMLElement | null | undefined;
   readonly preferredPlacement?: PopoutPlacement;
   readonly anchor?: Element | null;
+  /** Promote this floating panel into the browser Top Layer (`popover="manual"` / `position: fixed`). */
+  readonly topLayer?: boolean;
+  /** Horizontal edge alignment relative to `anchor` when `topLayer` is enabled. */
+  readonly align?: "start" | "end";
+  /** Maximum menu height in px when `topLayer` is enabled (defaults to `420`). */
+  readonly maxHeight?: number;
+  /** Minimum menu width in px when `topLayer` is enabled (defaults to `220`). */
+  readonly minWidth?: number;
 }
 
 export interface PopoutClampResult {
@@ -48,15 +72,204 @@ const _DEFAULT_VIEWPORT_MARGIN = 8;
 const _DEFAULT_CARD_INSET = 8;
 const _DEFAULT_TOP_CLEARANCE = 64;
 const _DEFAULT_GAP = 8;
+const _DEFAULT_TOP_LAYER_GAP = 6;
+const _DEFAULT_TOP_LAYER_VERTICAL_MARGIN = 12;
+const _DEFAULT_TOP_LAYER_MAX_HEIGHT = 420;
+const _DEFAULT_TOP_LAYER_MIN_WIDTH = 220;
+const _MIN_COMFORTABLE_MENU_SPACE = 120;
+
+function _isNativePopoverOpen(panel: HTMLElement): boolean {
+  try {
+    return panel.matches(":popover-open");
+  } catch {
+    return false;
+  }
+}
+
+function _promoteToTopLayer(panel: HTMLElement): void {
+  if (typeof panel.showPopover !== "function") return;
+  if (!panel.hasAttribute("popover")) {
+    panel.setAttribute("popover", "manual");
+  }
+  if (_isNativePopoverOpen(panel)) return;
+  try {
+    panel.showPopover();
+  } catch {
+    // Fallback to fixed positioning when showPopover() rejects in unsupported/detached states.
+  }
+}
+
+function _demoteFromTopLayer(panel: HTMLElement): void {
+  if (typeof panel.hidePopover === "function" && _isNativePopoverOpen(panel)) {
+    try {
+      panel.hidePopover();
+    } catch {
+      // Ignore InvalidStateError if already hidden or disconnected.
+    }
+  }
+  panel.removeAttribute("data-popout-top-layer");
+  panel.style.removeProperty("position");
+  panel.style.removeProperty("inset");
+  panel.style.removeProperty("margin");
+  panel.style.removeProperty("top");
+  panel.style.removeProperty("left");
+  panel.style.removeProperty("min-width");
+  panel.style.removeProperty("max-width");
+  panel.style.removeProperty("max-height");
+  panel.style.removeProperty("overflow-y");
+  panel.style.removeProperty("overflow-x");
+  panel.style.removeProperty("overscroll-behavior");
+}
 
 function _resetPopoutStyles(panel: HTMLElement): void {
   panel.removeAttribute("data-popout-shifted");
   panel.removeAttribute("data-popout-placement");
   panel.style.removeProperty("--mv-popout-shift-x");
+  if (typeof panel.hasAttribute === "function" && panel.hasAttribute("data-popout-top-layer")) {
+    _demoteFromTopLayer(panel);
+  }
 }
 
 function _resolveWindow(el: Element): Window | null {
   return el.ownerDocument?.defaultView ?? (typeof window !== "undefined" ? window : null);
+}
+
+function _collectAncestorShadowRoots(node: Node): ShadowRoot[] {
+  const roots: ShadowRoot[] = [];
+  let current: Node = node;
+  while (true) {
+    const root = current.getRootNode();
+    if (!(root instanceof ShadowRoot)) break;
+    roots.push(root);
+    current = root.host;
+  }
+  return roots;
+}
+
+function _clampTopLayerPopout(
+  panel: HTMLElement,
+  win: Window,
+  opts: PopoutClampOptions,
+): PopoutClampResult {
+  const viewportMargin = opts.viewportMargin ?? _DEFAULT_VIEWPORT_MARGIN;
+  const verticalMargin = _DEFAULT_TOP_LAYER_VERTICAL_MARGIN;
+  const gap = opts.gap ?? _DEFAULT_TOP_LAYER_GAP;
+  const preferred: PopoutPlacement = opts.preferredPlacement ?? "below";
+  const maxHeightOpt = opts.maxHeight ?? _DEFAULT_TOP_LAYER_MAX_HEIGHT;
+  const minWidthOpt = opts.minWidth ?? _DEFAULT_TOP_LAYER_MIN_WIDTH;
+
+  const vv = win.visualViewport;
+  const rawVpLeft = vv?.offsetLeft ?? 0;
+  const rawVpTop = vv?.offsetTop ?? 0;
+  const rawVpWidth = vv?.width ?? win.innerWidth;
+  const rawVpHeight = vv?.height ?? win.innerHeight;
+  const vpLeft = rawVpLeft + viewportMargin;
+  const vpRight = rawVpLeft + rawVpWidth - viewportMargin;
+  const vpTop = rawVpTop + (opts.topClearance ?? verticalMargin);
+  const vpBottom = rawVpTop + rawVpHeight - verticalMargin;
+  const maxAllowedWidth = Math.max(120, Math.floor(rawVpWidth - viewportMargin * 2));
+  const maxHeightCap = Math.min(maxHeightOpt, Math.max(80, Math.floor(rawVpHeight - 24)));
+
+  // Promote to Top Layer before measuring geometry because closed `[popover]` is `display: none`.
+  _promoteToTopLayer(panel);
+
+  panel.setAttribute("data-popout-top-layer", "");
+  panel.removeAttribute("data-popout-shifted");
+  panel.style.removeProperty("--mv-popout-shift-x");
+  panel.style.position = "fixed";
+  panel.style.inset = "auto";
+  panel.style.margin = "0";
+  panel.style.overflowY = "auto";
+  panel.style.overflowX = "hidden";
+  panel.style.overscrollBehavior = "contain";
+  panel.style.maxWidth = `${maxAllowedWidth}px`;
+
+  const anchor = opts.anchor ?? panel.parentElement;
+  const anchorRect =
+    anchor && typeof anchor.getBoundingClientRect === "function"
+      ? anchor.getBoundingClientRect()
+      : null;
+
+  if (anchorRect && anchorRect.width > 0) {
+    const resolvedMinWidth = Math.min(
+      Math.max(minWidthOpt, Math.round(anchorRect.width)),
+      maxAllowedWidth,
+    );
+    panel.style.minWidth = `${resolvedMinWidth}px`;
+  } else {
+    panel.style.minWidth = `${Math.min(minWidthOpt, maxAllowedWidth)}px`;
+  }
+
+  // Temporarily remove maxHeight to measure the menu's full natural content height.
+  panel.style.removeProperty("max-height");
+  const measuredRect = panel.getBoundingClientRect();
+  const naturalHeight = Math.max(panel.scrollHeight, panel.offsetHeight, measuredRect.height);
+
+  if (!anchorRect || (anchorRect.width <= 0 && anchorRect.height <= 0)) {
+    panel.style.maxHeight = `${maxHeightCap}px`;
+    panel.dataset.popoutPlacement = preferred;
+    return { applied: true, shiftX: 0, placement: preferred };
+  }
+
+  const spaceBelow = Math.max(0, Math.floor(vpBottom - (anchorRect.bottom + gap)));
+  const spaceAbove = Math.max(0, Math.floor(anchorRect.top - gap - vpTop));
+  const desiredHeight = Math.min(naturalHeight, maxHeightCap);
+
+  let placement: PopoutPlacement = preferred;
+  if (preferred === "above") {
+    placement = spaceAbove >= desiredHeight || spaceAbove >= spaceBelow ? "above" : "below";
+  } else {
+    placement = spaceBelow >= desiredHeight || spaceBelow >= spaceAbove ? "below" : "above";
+  }
+  panel.dataset.popoutPlacement = placement;
+
+  let finalMaxHeight: number;
+  let renderedHeight: number;
+  let top: number;
+  const totalVpHeight = Math.max(48, Math.floor(vpBottom - vpTop));
+
+  if (placement === "below") {
+    if (spaceBelow >= _MIN_COMFORTABLE_MENU_SPACE || spaceBelow >= desiredHeight) {
+      finalMaxHeight = Math.min(maxHeightCap, Math.max(48, spaceBelow));
+      renderedHeight = Math.min(naturalHeight, finalMaxHeight);
+      top = anchorRect.bottom + gap;
+    } else {
+      finalMaxHeight = Math.min(maxHeightCap, totalVpHeight);
+      renderedHeight = Math.min(naturalHeight, finalMaxHeight);
+      top = vpBottom - renderedHeight;
+    }
+  } else if (spaceAbove >= _MIN_COMFORTABLE_MENU_SPACE || spaceAbove >= desiredHeight) {
+    finalMaxHeight = Math.min(maxHeightCap, Math.max(48, spaceAbove));
+    renderedHeight = Math.min(naturalHeight, finalMaxHeight);
+    top = anchorRect.top - gap - renderedHeight;
+  } else {
+    finalMaxHeight = Math.min(maxHeightCap, totalVpHeight);
+    renderedHeight = Math.min(naturalHeight, finalMaxHeight);
+    top = Math.min(anchorRect.top - gap - renderedHeight, vpBottom - renderedHeight);
+  }
+
+  top = Math.max(vpTop, Math.min(top, vpBottom - renderedHeight));
+  panel.style.maxHeight = `${Math.max(48, Math.floor(finalMaxHeight))}px`;
+  panel.style.top = `${Math.round(top)}px`;
+
+  // Re-read width after maxHeight/scrollbar settles so horizontal clamping stays exact.
+  const settledWidth = Math.min(
+    panel.getBoundingClientRect().width || minWidthOpt,
+    maxAllowedWidth,
+  );
+  const isRtl = win.getComputedStyle(panel).direction === "rtl";
+  const alignStart = opts.align === "start" || panel.classList.contains("is-align-start");
+  const preferredLeft = alignStart
+    ? isRtl
+      ? anchorRect.right - settledWidth
+      : anchorRect.left
+    : isRtl
+      ? anchorRect.left
+      : anchorRect.right - settledWidth;
+  const clampedLeft = Math.max(vpLeft, Math.min(preferredLeft, vpRight - settledWidth));
+  panel.style.left = `${Math.round(clampedLeft)}px`;
+
+  return { applied: true, shiftX: 0, placement };
 }
 
 /**
@@ -64,8 +277,12 @@ function _resolveWindow(el: Element): Window | null {
  * `<ha-card>`) and the visible viewport, and flip vertically (`data-popout-placement`)
  * when there is insufficient headroom in the preferred direction.
  *
+ * When `opts.topLayer` is `true`, promotes the panel into the browser Top Layer
+ * (`popover="manual"` when supported, with `position: fixed` fallback) and clamps
+ * `top`, `left`, and `max-height` directly within the viewport.
+ *
  * No-ops and clears positioning attributes when `panel` is not `position: absolute`
- * or `position: fixed` (e.g. mobile inline drawers).
+ * or `position: fixed` (e.g. mobile inline drawers) unless `opts.topLayer` is set.
  */
 export function clampPopoutToBounds(
   panel: HTMLElement,
@@ -76,6 +293,10 @@ export function clampPopoutToBounds(
   if (!win || !panel.isConnected) {
     _resetPopoutStyles(panel);
     return { applied: false, shiftX: 0, placement: null };
+  }
+
+  if (opts.topLayer) {
+    return _clampTopLayerPopout(panel, win, opts);
   }
 
   const pos = win.getComputedStyle(panel).position;
@@ -166,6 +387,8 @@ export class PopoutPositionController implements ReactiveController {
   private _getTargets: (() => readonly PopoutTarget[]) | null = null;
   private _listeningWindow: Window | null = null;
   private _listeningViewport: VisualViewport | null = null;
+  private _listeningShadowRoots: ShadowRoot[] = [];
+  private readonly _promotedPanels = new Set<HTMLElement>();
   private _rafId: number | null = null;
   private _connected: boolean;
 
@@ -199,15 +422,37 @@ export class PopoutPositionController implements ReactiveController {
     this._rafId = null;
   }
 
+  private _demoteAllPromoted(): void {
+    for (const panel of this._promotedPanels) {
+      _demoteFromTopLayer(panel);
+    }
+    this._promotedPanels.clear();
+  }
+
   private _positionNow(): void {
     if (!this._connected || !this._getTargets) return;
     const container = this._host.shadowRoot?.querySelector("ha-card") ?? this._host;
+    const activePromoted = new Set<HTMLElement>();
     for (const target of this._getTargets()) {
       if (!target.panel) continue;
       clampPopoutToBounds(target.panel, container, {
         preferredPlacement: target.preferredPlacement,
         anchor: target.anchor,
+        topLayer: target.topLayer,
+        align: target.align,
+        maxHeight: target.maxHeight,
+        minWidth: target.minWidth,
       });
+      if (target.topLayer && target.panel.isConnected) {
+        activePromoted.add(target.panel);
+        this._promotedPanels.add(target.panel);
+      }
+    }
+    for (const panel of Array.from(this._promotedPanels)) {
+      if (!activePromoted.has(panel)) {
+        _demoteFromTopLayer(panel);
+        this._promotedPanels.delete(panel);
+      }
     }
   }
 
@@ -228,10 +473,20 @@ export class PopoutPositionController implements ReactiveController {
       vv.addEventListener("scroll", this._schedulePosition, { passive: true });
       this._listeningViewport = vv;
     }
+    if (typeof this._host.getRootNode === "function") {
+      for (const root of _collectAncestorShadowRoots(this._host)) {
+        root.addEventListener("scroll", this._schedulePosition, { passive: true, capture: true });
+        this._listeningShadowRoots.push(root);
+      }
+    }
   }
 
   private _detach(): void {
     this._cancelRaf();
+    for (const root of this._listeningShadowRoots) {
+      root.removeEventListener("scroll", this._schedulePosition, { capture: true });
+    }
+    this._listeningShadowRoots = [];
     const vv = this._listeningViewport;
     if (vv) {
       this._listeningViewport = null;
@@ -266,6 +521,7 @@ export class PopoutPositionController implements ReactiveController {
   stop(): void {
     this._getTargets = null;
     this._detach();
+    this._demoteAllPromoted();
   }
 
   hostConnected(): void {
@@ -277,5 +533,6 @@ export class PopoutPositionController implements ReactiveController {
   hostDisconnected(): void {
     this._connected = false;
     this._detach();
+    this._demoteAllPromoted();
   }
 }

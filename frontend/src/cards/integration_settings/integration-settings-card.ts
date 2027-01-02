@@ -22,6 +22,7 @@ import {
   INTEGRATION_SETTINGS_CARD_I18N,
   type IntegrationSettingsCardI18nKey,
 } from "../../generated/i18n/integration_settings.ts";
+import { bindDialogLightDismiss, MV_DIALOG_SHELL_STYLES } from "../../shared/dialog_helper.ts";
 import { loadDisclosureOpen, saveDisclosureOpen } from "../../shared/disclosure_state.ts";
 import {
   DEVICE_CONFIG_SELECT_UNIT_EVENT,
@@ -168,6 +169,7 @@ export class MeltemIntegrationSettingsCard extends MeltemWidgetCard<
     MV_EXTERNAL_LINK_STYLES,
     MV_MENU_STYLES,
     MV_DIALOG_STYLES,
+    MV_DIALOG_SHELL_STYLES,
     MV_SWITCH_STYLES,
     INTEGRATION_SETTINGS_STYLES,
   ];
@@ -208,6 +210,8 @@ export class MeltemIntegrationSettingsCard extends MeltemWidgetCard<
   private _pairingDialogLoadPromise: Promise<unknown> | null = null;
   private _hadSavedNav = false;
   private _didApplyInitialEmptyNav = false;
+  private _boundConfirmDialog: HTMLDialogElement | null = null;
+  private _unbindConfirmLightDismiss: (() => void) | null = null;
 
   declare private _draft: IntegrationSettingsDraft | null;
   declare private _expandedSections: ReadonlySet<IntegrationSettingsSectionId>;
@@ -319,10 +323,32 @@ export class MeltemIntegrationSettingsCard extends MeltemWidgetCard<
   override disconnectedCallback(): void {
     this._roomMenuOpen = false;
     this._outsidePointer.stop();
+    this._detachConfirmLightDismiss();
     this._detachWorkspaceWindowListener();
     this._resetTransientGatewayState(false);
     this._clearReloadHoldover();
     super.disconnectedCallback();
+  }
+
+  private _detachConfirmLightDismiss(): void {
+    this._unbindConfirmLightDismiss?.();
+    this._unbindConfirmLightDismiss = null;
+    this._boundConfirmDialog = null;
+  }
+
+  private _syncConfirmLightDismiss(dialog: HTMLDialogElement | null): void {
+    if (dialog === this._boundConfirmDialog) return;
+    this._detachConfirmLightDismiss();
+    if (!dialog) return;
+    this._boundConfirmDialog = dialog;
+    this._unbindConfirmLightDismiss = bindDialogLightDismiss(
+      dialog,
+      () => this._closeGatewayConfirmModal(),
+      {
+        canDismiss: () => !this._gatewayActionBusy,
+        manageAttribute: false,
+      },
+    );
   }
 
   protected override updated(changed: Map<PropertyKey, unknown>): void {
@@ -337,14 +363,16 @@ export class MeltemIntegrationSettingsCard extends MeltemWidgetCard<
         return Boolean(anchor && path.includes(anchor));
       },
     );
+    const confirmDialog =
+      this.shadowRoot?.querySelector<HTMLDialogElement>("dialog.ig-confirm-dialog") ?? null;
+    this._syncConfirmLightDismiss(confirmDialog);
     if (changed.has("_gatewayConfirmModal")) {
-      const dialog = this.shadowRoot?.querySelector<HTMLDialogElement>("dialog.ig-confirm-dialog");
-      if (dialog) {
-        if (this._gatewayConfirmModal && !dialog.open && dialog.isConnected) {
-          dialog.showModal();
+      if (confirmDialog) {
+        if (this._gatewayConfirmModal && !confirmDialog.open && confirmDialog.isConnected) {
+          confirmDialog.showModal();
           this.shadowRoot?.querySelector<HTMLButtonElement>(".ig-dialog-cancel")?.focus();
-        } else if (!this._gatewayConfirmModal && dialog.open) {
-          dialog.close();
+        } else if (!this._gatewayConfirmModal && confirmDialog.open) {
+          confirmDialog.close();
         }
       }
     }

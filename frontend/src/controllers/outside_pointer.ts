@@ -1,14 +1,20 @@
 /**
- * Reusable Lit `ReactiveController` managing a document-level `pointerdown`
- * listener to dismiss floating popouts and menus on outside clicks without
- * leaking listeners when the host disconnects.
+ * Reusable Lit `ReactiveController` managing a capture-phase document-level
+ * `pointerdown` listener to dismiss floating popouts and menus on outside
+ * clicks without leaking listeners when the host disconnects — even when the
+ * clicked target stops propagation inside Shadow DOM.
  */
 
 import type { ReactiveController, ReactiveControllerHost } from "lit";
 
-export type OutsidePointerHandler = (ev: PointerEvent) => void;
+export type OutsidePointerHandler = (ev: Event) => void;
 
-export type OutsidePointerInsideCheck = (path: readonly EventTarget[], ev: PointerEvent) => boolean;
+export type OutsidePointerInsideCheck = (path: readonly EventTarget[], ev: Event) => boolean;
+
+export interface OutsidePointerControllerOptions {
+  /** Also listen for capture-phase outside `click` events (for synthetic/AT clicks). */
+  readonly includeClick?: boolean;
+}
 
 export type OutsidePointerHost = ReactiveControllerHost & {
   readonly isConnected?: boolean;
@@ -17,13 +23,15 @@ export type OutsidePointerHost = ReactiveControllerHost & {
 
 export class OutsidePointerController implements ReactiveController {
   private readonly _host: OutsidePointerHost;
+  private readonly _includeClick: boolean;
   private _onOutside: OutsidePointerHandler | null = null;
   private _isInside: OutsidePointerInsideCheck | null = null;
   private _listeningDoc: Document | null = null;
   private _connected: boolean;
 
-  constructor(host: OutsidePointerHost) {
+  constructor(host: OutsidePointerHost, options: OutsidePointerControllerOptions = {}) {
     this._host = host;
+    this._includeClick = options.includeClick === true;
     this._connected = typeof host.isConnected === "boolean" ? host.isConnected : true;
     host.addController(this);
   }
@@ -33,7 +41,7 @@ export class OutsidePointerController implements ReactiveController {
     return this._listeningDoc !== null;
   }
 
-  private readonly _handlePointerDown = (ev: PointerEvent): void => {
+  private readonly _handlePointerDown = (ev: Event): void => {
     const handler = this._onOutside;
     if (!handler) return;
     const path = typeof ev.composedPath === "function" ? ev.composedPath() : [];
@@ -55,7 +63,10 @@ export class OutsidePointerController implements ReactiveController {
     }
     if (this._listeningDoc === doc) return;
     this._detach();
-    doc.addEventListener("pointerdown", this._handlePointerDown);
+    doc.addEventListener("pointerdown", this._handlePointerDown, { capture: true });
+    if (this._includeClick) {
+      doc.addEventListener("click", this._handlePointerDown, { capture: true });
+    }
     this._listeningDoc = doc;
   }
 
@@ -63,7 +74,10 @@ export class OutsidePointerController implements ReactiveController {
     const doc = this._listeningDoc;
     if (!doc) return;
     this._listeningDoc = null;
-    doc.removeEventListener("pointerdown", this._handlePointerDown);
+    doc.removeEventListener("pointerdown", this._handlePointerDown, { capture: true });
+    if (this._includeClick) {
+      doc.removeEventListener("click", this._handlePointerDown, { capture: true });
+    }
   }
 
   /**

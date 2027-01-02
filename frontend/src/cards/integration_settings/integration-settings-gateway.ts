@@ -426,6 +426,7 @@ export function renderGatewayConfirmModal(opts: GatewayConfirmModalOptions): Tem
   return html`
     <dialog
       class="mv-dialog ig-confirm-dialog"
+      closedby=${actionBusy ? "none" : "any"}
       aria-labelledby=${modal ? "ig-confirm-dialog-title" : nothing}
       aria-describedby=${modal ? "ig-confirm-dialog-body" : nothing}
       @cancel=${opts.onCancelDialog}
@@ -435,22 +436,26 @@ export function renderGatewayConfirmModal(opts: GatewayConfirmModalOptions): Tem
         modal
           ? html`
               <div class="mv-dialog-surface">
-                <h1 id="ig-confirm-dialog-title" class="mv-dialog-title">${title}</h1>
-                <p id="ig-confirm-dialog-body" class="mv-dialog-body">${body}</p>
-                ${renderLiveRegion({
-                  content: actionError
-                    ? renderDismissibleErrorBox(
-                        actionError,
-                        tc("close"),
-                        opts.onDismissModalError,
-                        null,
-                      )
-                    : nothing,
-                  role: "alert",
-                  politeness: "assertive",
-                  extraClass: "ig-dialog-error",
-                })}
-                <div class="mv-dialog-actions">
+                <div class="mv-dialog-header">
+                  <h1 id="ig-confirm-dialog-title" class="mv-dialog-title">${title}</h1>
+                </div>
+                <div class="mv-dialog-body">
+                  <p id="ig-confirm-dialog-body" class="mv-dialog-body-text">${body}</p>
+                  ${renderLiveRegion({
+                    content: actionError
+                      ? renderDismissibleErrorBox(
+                          actionError,
+                          tc("close"),
+                          opts.onDismissModalError,
+                          null,
+                        )
+                      : nothing,
+                    role: "alert",
+                    politeness: "assertive",
+                    extraClass: "ig-dialog-error",
+                  })}
+                </div>
+                <div class="mv-dialog-actions mv-dialog-footer">
                   <button
                     type="button"
                     class="mv-btn-secondary ig-dialog-cancel"

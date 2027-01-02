@@ -38,6 +38,10 @@ const VIEWPORT_MARGIN_PX = 8;
 const BUBBLE_GAP_PX = 7;
 const CLIP_OVERFLOWS = new Set(["auto", "scroll", "hidden", "clip"]);
 
+// Track the single currently open tooltip instance across the document so
+// opening a second tooltip immediately dismisses any previously active one.
+let _activeTooltip: MeltemTooltip | null = null;
+
 export class MeltemTooltip extends LitElement {
   static override styles = [
     MV_TOKENS,
@@ -235,6 +239,8 @@ export class MeltemTooltip extends LitElement {
   private _listeningWin: Window | null = null;
   private _listeningViewport: VisualViewport | null = null;
   private _listeningShadowRoots: ShadowRoot[] = [];
+  private _scrollRafId: number | null = null;
+  private _scrollRafWin: Window | null = null;
 
   constructor() {
     super();
@@ -546,6 +552,7 @@ export class MeltemTooltip extends LitElement {
       return;
     }
     const restoreFocus = this._isRich && this._hasFocusInSlottedContent();
+    ev.preventDefault();
     ev.stopPropagation();
     this._close();
     if (restoreFocus) {
@@ -562,7 +569,15 @@ export class MeltemTooltip extends LitElement {
     this._syncViewportShift();
   };
 
-  private readonly _onScroll = (): void => {
+  private _cancelScrollRaf(): void {
+    if (this._scrollRafId === null) return;
+    this._scrollRafWin?.cancelAnimationFrame?.(this._scrollRafId);
+    this._scrollRafId = null;
+    this._scrollRafWin = null;
+  }
+
+  private _flushScrollUpdate(): void {
+    if (!this._open || !this.isConnected) return;
     const doc = this.ownerDocument;
     const win = doc.defaultView;
     const vp = this._getViewportBounds(doc, win);
@@ -571,6 +586,21 @@ export class MeltemTooltip extends LitElement {
       return;
     }
     this._syncViewportShift();
+  }
+
+  private readonly _onScroll = (): void => {
+    if (!this._open || !this.isConnected || this._scrollRafId !== null) return;
+    const win = this._listeningWin ?? this.ownerDocument.defaultView;
+    if (!win || typeof win.requestAnimationFrame !== "function") {
+      this._flushScrollUpdate();
+      return;
+    }
+    this._scrollRafWin = win;
+    this._scrollRafId = win.requestAnimationFrame(() => {
+      this._scrollRafId = null;
+      this._scrollRafWin = null;
+      this._flushScrollUpdate();
+    });
   };
 
   private _addGlobalListeners(): void {
@@ -606,6 +636,7 @@ export class MeltemTooltip extends LitElement {
   }
 
   private _removeGlobalListeners(): void {
+    this._cancelScrollRaf();
     if (this._listeningDoc) {
       this._listeningDoc.removeEventListener("pointerdown", this._onDocPointerDown, true);
       this._listeningDoc.removeEventListener("keydown", this._onKeyDown, true);
@@ -629,6 +660,10 @@ export class MeltemTooltip extends LitElement {
 
   private _openTip(): void {
     if (!this._hasContent) return;
+    if (_activeTooltip && _activeTooltip !== this) {
+      _activeTooltip.close();
+    }
+    _activeTooltip = this;
     this._open = true;
     this._addGlobalListeners();
   }
@@ -638,6 +673,9 @@ export class MeltemTooltip extends LitElement {
   }
 
   private _close(): void {
+    if (_activeTooltip === this) {
+      _activeTooltip = null;
+    }
     this._pinned = false;
     this._hovered = false;
     this._focused = false;

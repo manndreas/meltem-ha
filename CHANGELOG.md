@@ -451,6 +451,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   updates, restored multi-unit Card Picker previews for single-room cards, and
   fixed mid-letter text clipping and unnecessary room-name truncation in
   climate and settings cards.
+- **Overlays, mobile dialogs, touch sliders & custom themes:** Promoted room
+  and house mode menus to the browser top layer with viewport-aware flipping
+  and scrolling so menus never clip off-screen, gave all modal dialogs a sticky
+  header/footer layout so action buttons remain reachable on landscape phones,
+  fixed touch track taps and minimum-value fill bars on airflow sliders,
+  stopped tooltip `Escape` presses from closing parent dialogs, guaranteed
+  opaque floating menus and improved contrast on custom and translucent themes,
+  and isolated unit strings properly in right-to-left layouts.
+- **Gateway pacing, large-installation scaling & dashboard efficiency:**
+  Switched Modbus request pacing to start-to-start timing while preserving the
+  inter-frame quiet floor, scaled read-staleness and warmup thresholds for
+  large 8–16 unit installations, serialized persistent store flushes, and
+  introduced shared topic-scoped WebSocket push streams with automatic
+  reconnect recovery.
 
 ## [6.0.2] - 2026-12-18
 

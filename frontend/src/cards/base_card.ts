@@ -9,6 +9,7 @@
 import { LitElement, type PropertyDeclarations } from "lit";
 
 import { WidgetDataController } from "../controllers/widget_data.ts";
+import { RUNTIME_CORE_MODULES } from "../shared/runtime_core.ts";
 import type { HomeAssistant } from "../types.ts";
 import {
   type CardConfigForm,
@@ -56,6 +57,7 @@ export abstract class MeltemWidgetCard<
   TConfig extends WidgetCardBaseConfig,
   TPayload extends WidgetPayloadWithLanguage,
 > extends LitElement {
+  protected static readonly _runtimeCore = RUNTIME_CORE_MODULES;
   protected static _meta: WidgetCardMeta;
 
   static override properties: PropertyDeclarations = {

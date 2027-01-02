@@ -51,7 +51,7 @@ describe("OutsidePointerController", () => {
 
     ctrl.sync(true, onOutside, (path) => path.includes(insideEl));
     expect(ctrl.active).toBe(true);
-    expect(addSpy).toHaveBeenCalledWith("pointerdown", expect.any(Function));
+    expect(addSpy).toHaveBeenCalledWith("pointerdown", expect.any(Function), { capture: true });
 
     // Re-syncing while already attached to the same document is a no-op for listener registration.
     const countBefore = addSpy.mock.calls.length;
@@ -60,35 +60,37 @@ describe("OutsidePointerController", () => {
 
     // Events whose composedPath includes the anchor are ignored.
     const insideEv = new Event("pointerdown", { bubbles: true, composed: true });
-    Object.defineProperty(insideEv, "composedPath", { value: () => [insideEl, document.body] });
-    document.dispatchEvent(insideEv);
+    Object.defineProperty(insideEv, "composedPath", {
+      value: () => [insideEl, document.body, document],
+    });
+    document.body.dispatchEvent(insideEv);
     expect(onOutside).not.toHaveBeenCalled();
 
     // Events outside invoke onOutside.
     const outsideEv = new Event("pointerdown", { bubbles: true, composed: true });
-    Object.defineProperty(outsideEv, "composedPath", { value: () => [document.body] });
-    document.dispatchEvent(outsideEv);
+    Object.defineProperty(outsideEv, "composedPath", { value: () => [document.body, document] });
+    document.body.dispatchEvent(outsideEv);
     expect(onOutside).toHaveBeenCalledTimes(1);
 
     // Disconnecting immediately detaches listener; subsequent sync while disconnected does not re-attach.
     host.disconnect();
     expect(ctrl.active).toBe(false);
-    expect(removeSpy).toHaveBeenCalledWith("pointerdown", expect.any(Function));
+    expect(removeSpy).toHaveBeenCalledWith("pointerdown", expect.any(Function), { capture: true });
 
     ctrl.sync(true, onOutside);
     expect(ctrl.active).toBe(false);
-    document.dispatchEvent(outsideEv);
+    document.body.dispatchEvent(outsideEv);
     expect(onOutside).toHaveBeenCalledTimes(1);
 
     // Reconnecting attaches again, and stop() detaches cleanly.
     host.connect();
     expect(ctrl.active).toBe(true);
-    document.dispatchEvent(outsideEv);
+    document.body.dispatchEvent(outsideEv);
     expect(onOutside).toHaveBeenCalledTimes(2);
 
     ctrl.stop();
     expect(ctrl.active).toBe(false);
-    document.dispatchEvent(outsideEv);
+    document.body.dispatchEvent(outsideEv);
     expect(onOutside).toHaveBeenCalledTimes(2);
 
     addSpy.mockRestore();
@@ -169,6 +171,34 @@ describe("OutsidePointerController", () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+
+  it("captures outside pointerdown even when a Shadow DOM target stops propagation", () => {
+    const host = new StubHost();
+    const ctrl = new OutsidePointerController(host, { includeClick: true });
+    const onOutside = vi.fn();
+    const anchor = document.createElement("div");
+
+    const otherHost = document.createElement("div");
+    const otherShadow = otherHost.attachShadow({ mode: "open" });
+    const blocker = document.createElement("button");
+    blocker.addEventListener("pointerdown", (ev) => {
+      ev.stopPropagation();
+    });
+    otherShadow.appendChild(blocker);
+    document.body.append(anchor, otherHost);
+
+    ctrl.sync(true, onOutside, (path) => path.includes(anchor));
+    blocker.dispatchEvent(new Event("pointerdown", { bubbles: true, composed: true }));
+    expect(onOutside).toHaveBeenCalledTimes(1);
+
+    // Optional includeClick catches synthetic outside clicks as well.
+    document.body.click();
+    expect(onOutside).toHaveBeenCalledTimes(2);
+
+    ctrl.stop();
+    anchor.remove();
+    otherHost.remove();
   });
 });
 

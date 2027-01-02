@@ -36,14 +36,6 @@ export interface RunBuildOptions {
 export declare const ESBUILD_TARGET: readonly string[];
 
 /**
- * Conservatively minify Lit `css`, `html`, and `svg` tagged template literals — plus multi-line
- * untagged SVG/HTML markup templates — without modifying JS comments, string/regex literals,
- * non-Lit tagged templates, CSS `calc()` spacing, CSS strings or custom-property space toggles,
- * or `<pre>`/`<code>`/`<textarea>`/`<script>`/`<style>`/`<text>`/`<tspan>` content.
- */
-export declare function minifyLitTemplates(source: string): string;
-
-/**
  * Compare two output directories by exact relative file set and byte-for-byte contents.
  * Missing or non-directory paths are treated as empty rather than throwing.
  */

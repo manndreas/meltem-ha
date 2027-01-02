@@ -431,4 +431,85 @@ describe("PopoutPositionController", () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it("promotes topLayer menus via popover API, flips above when below space is tight, clamps max-height, and listens to ancestor ShadowRoot scroll", () => {
+    cleanups.push(setViewportSize(360, 800));
+    cleanups.push(setVisualViewport(undefined));
+
+    const outerHost = document.createElement("div");
+    const outerShadow = outerHost.attachShadow({ mode: "open" });
+    const cardHost = document.createElement("div");
+    const cardShadow = cardHost.attachShadow({ mode: "open" });
+    const anchor = document.createElement("button");
+    const panel = document.createElement("div");
+    panel.className = "mv-menu-panel is-align-start";
+    cardShadow.append(anchor, panel);
+    outerShadow.appendChild(cardHost);
+    document.body.appendChild(outerHost);
+
+    let popoverOpen = false;
+    const showPopover = vi.fn(() => {
+      popoverOpen = true;
+    });
+    const hidePopover = vi.fn(() => {
+      popoverOpen = false;
+    });
+    Object.defineProperty(panel, "showPopover", { value: showPopover, configurable: true });
+    Object.defineProperty(panel, "hidePopover", { value: hidePopover, configurable: true });
+    const nativeMatches = panel.matches.bind(panel);
+    vi.spyOn(panel, "matches").mockImplementation((sel: string) =>
+      sel === ":popover-open" ? popoverOpen : nativeMatches(sel),
+    );
+
+    vi.spyOn(anchor, "getBoundingClientRect").mockReturnValue(new DOMRect(20, 720, 180, 36));
+    vi.spyOn(panel, "getBoundingClientRect").mockReturnValue(new DOMRect(20, 0, 260, 560));
+    Object.defineProperty(panel, "scrollHeight", { value: 560, configurable: true });
+    Object.defineProperty(panel, "offsetHeight", { value: 560, configurable: true });
+
+    const shadowAddSpy = vi.spyOn(outerShadow, "addEventListener");
+    const shadowRemoveSpy = vi.spyOn(outerShadow, "removeEventListener");
+
+    const host = Object.assign(cardHost, {
+      addController() {},
+      removeController() {},
+      requestUpdate() {},
+      updateComplete: Promise.resolve(true),
+    }) as unknown as PopoutPositionHost;
+
+    const ctrl = new PopoutPositionController(host);
+    ctrl.sync(true, () => [
+      {
+        panel,
+        anchor,
+        preferredPlacement: "below",
+        topLayer: true,
+        align: "start",
+        minWidth: 248,
+        maxHeight: 420,
+      },
+    ]);
+
+    expect(showPopover).toHaveBeenCalledTimes(1);
+    expect(panel.getAttribute("popover")).toBe("manual");
+    expect(panel.dataset.popoutPlacement).toBe("above");
+    expect(panel.style.position).toBe("fixed");
+    const topPx = Number.parseFloat(panel.style.top);
+    const maxHeightPx = Number.parseFloat(panel.style.maxHeight);
+    const leftPx = Number.parseFloat(panel.style.left);
+    expect(topPx).toBeGreaterThanOrEqual(12);
+    expect(maxHeightPx).toBeLessThanOrEqual(420);
+    expect(topPx + maxHeightPx).toBeLessThanOrEqual(800);
+    expect(leftPx).toBeGreaterThanOrEqual(8);
+    expect(shadowAddSpy).toHaveBeenCalledWith("scroll", expect.any(Function), {
+      passive: true,
+      capture: true,
+    });
+
+    ctrl.stop();
+    expect(hidePopover).toHaveBeenCalledTimes(1);
+    expect(shadowRemoveSpy).toHaveBeenCalledWith("scroll", expect.any(Function), {
+      capture: true,
+    });
+    outerHost.remove();
+  });
 });

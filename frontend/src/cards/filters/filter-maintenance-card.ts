@@ -26,6 +26,7 @@ import type {
   FilterReferenceItemPayload,
   UnitSeriesKind,
 } from "../../generated/ws_types.ts";
+import { bindDialogLightDismiss, MV_DIALOG_SHELL_STYLES } from "../../shared/dialog_helper.ts";
 import {
   cleanEntityId,
   formatInteger,
@@ -167,6 +168,7 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
     MV_BUTTON_STYLES,
     MV_SEGMENTED_STYLES,
     MV_DIALOG_STYLES,
+    MV_DIALOG_SHELL_STYLES,
     FILTER_MAINTENANCE_CARD_STYLES,
   ];
 
@@ -179,6 +181,8 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
   declare private _statusAnnouncement: string;
 
   private readonly _instanceId = ++_cardInstanceSeq;
+  private _boundGuideDialog: HTMLDialogElement | null = null;
+  private _unbindGuideLightDismiss: (() => void) | null = null;
 
   constructor() {
     super({
@@ -197,11 +201,32 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
 
   public override disconnectedCallback(): void {
     super.disconnectedCallback();
+    this._detachGuideLightDismiss();
     this._closeGuideDialog(false);
   }
 
+  private _detachGuideLightDismiss(): void {
+    this._unbindGuideLightDismiss?.();
+    this._unbindGuideLightDismiss = null;
+    this._boundGuideDialog = null;
+  }
+
+  private _syncGuideLightDismiss(dialog: HTMLDialogElement | null): void {
+    if (dialog === this._boundGuideDialog) return;
+    this._detachGuideLightDismiss();
+    if (!dialog) return;
+    this._boundGuideDialog = dialog;
+    this._unbindGuideLightDismiss = bindDialogLightDismiss(
+      dialog,
+      () => this._closeGuideDialog(true),
+      { manageAttribute: false },
+    );
+  }
+
   protected override updated(): void {
-    const dialog = this.shadowRoot?.querySelector<HTMLDialogElement>("dialog.fm-guide-dialog");
+    const dialog =
+      this.shadowRoot?.querySelector<HTMLDialogElement>("dialog.fm-guide-dialog") ?? null;
+    this._syncGuideLightDismiss(dialog);
     if (dialog) {
       if (this._guideOpen && !dialog.open && dialog.isConnected) {
         dialog.showModal();
@@ -1108,19 +1133,15 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
     return html`
       <dialog
         class="mv-dialog fm-guide-dialog"
+        closedby="any"
         aria-labelledby=${this._guideOpen ? titleId : nothing}
         @close=${() => this._onGuideDialogClose()}
-        @click=${(ev: MouseEvent) => {
-          if (ev.target === ev.currentTarget) {
-            this._closeGuideDialog(true);
-          }
-        }}
       >
         ${
           this._guideOpen
             ? html`
                 <div class="mv-dialog-surface fm-guide-dialog-surface">
-                  <div class="fm-guide-dialog-head">
+                  <div class="mv-dialog-header fm-guide-dialog-head">
                     <span class="fm-guide-dialog-title-row">
                       <ha-icon
                         class="fm-guide-icon"
@@ -1142,7 +1163,7 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
                     </button>
                   </div>
 
-                  <div class="fm-guide-body">
+                  <div class="mv-dialog-body fm-guide-body">
                     <div class="fm-guide-topbar">
                       ${
                         hasMultiple
@@ -1255,6 +1276,16 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
                         </ul>
                       </div>
                     </div>
+                  </div>
+
+                  <div class="mv-dialog-footer">
+                    <button
+                      type="button"
+                      class="mv-btn-secondary"
+                      @click=${() => this._closeGuideDialog(true)}
+                    >
+                      ${this._common("close")}
+                    </button>
                   </div>
                 </div>
               `

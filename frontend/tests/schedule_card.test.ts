@@ -1280,7 +1280,7 @@ describe("MeltemScheduleCard rendering, permissions & interactions", () => {
     // Disconnecting clears open popout state and leaves no leaked pointerdown listener.
     const removeSpy = vi.spyOn(document, "removeEventListener");
     el.remove();
-    expect(removeSpy).toHaveBeenCalledWith("pointerdown", expect.any(Function));
+    expect(removeSpy).toHaveBeenCalledWith("pointerdown", expect.any(Function), { capture: true });
     document.body.appendChild(el);
     await el.updateComplete;
     expect(el.shadowRoot?.querySelector("form.sc-form-panel")).toBeNull();
