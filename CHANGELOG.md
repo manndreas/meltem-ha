@@ -63,13 +63,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     top-level `Settings` tab):** Dedicated split-pane Settings workspace
     combining **Integration & dashboard** settings (Dashboard & room sorting,
     DIN 1946-6 & building physics + external outdoor temperature sensor, Filter
-    maintenance, and Advanced Modbus request throttling + direct **Gateway
-    device** link) with **Devices & schedules** (**Device overview** comparison
-    table plus an auto-collapsing per-room tree giving every device category —
-    **Keypad & intensive**, **App programs**, **Cross-ventilation**, **Standby
-    & LEDs**, **Sensor curves**, **External 230 V input**, and **Weekly
-    schedule** — its own page with direct **Device page** and **Open room**
-    shortcuts). Also available standalone via the Card Picker.
+    maintenance, and **Advanced & gateway** with admin **Gateway management &
+    unit pairing** — 4-step Pairing Wizard, timezone sync, confirmed soft-reboot,
+    and collapsible **Paired ventilation units** unbind list — alongside live
+    Modbus request throttling, direct **Gateway device** / Home Assistant
+    integration links, and optional project support footer) with **Devices &
+    schedules** (**Device overview** comparison table plus an auto-collapsing
+    per-room tree giving every device category — **Keypad & intensive**, **App
+    programs**, **Cross-ventilation**, **Standby & LEDs**, **Sensor curves**,
+    **External 230 V input**, and **Weekly schedule** — its own page with direct
+    **Device page**, **Open room**, and admin **Unbind from gateway…**
+    actions). Also available standalone via the Card Picker.
   - **Unit settings (`custom:meltem-unit-settings-card`):** Available on all
     unit profiles (both flat single-section mode inside the Settings workspace
     and 6-section collapsible mode standalone/on room subviews), covering
@@ -92,9 +96,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `custom:meltem-system-health-card`):** Filter wear bars and remaining-day
     countdowns sorted by urgency (with clean empty-gateway onboarding), gateway
     hardware identity and clock/NTP status badge, gateway connection metrics,
-    per-unit communication health, collapsible admin **Gateway management &
-    unit pairing** controls (4-step Pairing Wizard, timezone sync, confirmed
-    unbind & soft-reboot), and admin shortcuts.
+    per-unit communication health, admin unit self-test, cumulative diagnostic
+    counters, and diagnostic shortcuts (including **Report a problem**).
   - **Dashboard export (`meltem_ventilation.export_dashboard_config`):** Export
     the generated dashboard or any individual view (`overview`,
     `cross-ventilation`, `climate`, `maintenance`, `settings`, `device-config`,
@@ -104,25 +107,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     Set up a brand-new or empty `M-WRG-GW` gateway directly (via USB
     auto-discovery or manual setup) with a `20 s` liveness heartbeat, pair new
     ventilation units 100% locally without the Meltem app or cloud via either
-    **System → Gateway management & unit pairing → + Pair unit** (4-step
-    Pairing Wizard) or **Settings → Devices & services → Meltem Modbus → Add
-    unit → Pair new ventilation unit** (supporting DataMatrix / R-code P2P and
-    Broadcast modes, automatic `M-WRG-II` → `M-WRG-S` detection, multi-tab
-    rehydration, and Step 4 Undo), and unbind units atomically (**Unbind from
-    gateway…**) with automatic Home Assistant subentry and metadata cleanup.
+    **Settings → Advanced & gateway → Pair unit** (4-step Pairing Wizard,
+    opened automatically on empty gateways) or **Settings → Devices & services →
+    Meltem Modbus → Add unit → Pair new ventilation unit** (supporting
+    DataMatrix / R-code P2P and Broadcast modes, automatic `M-WRG-II` →
+    `M-WRG-S` detection, multi-tab rehydration, and Step 4 Undo), and unbind
+    units atomically (**Unbind from gateway…** in **Settings → Advanced &
+    gateway → Paired ventilation units** or each room's `⋮` menu) with
+    automatic Home Assistant subentry and metadata cleanup.
   - **Gateway timezone/DST sync, NTP clock diagnostics & hardware identity:**
     Sync Home Assistant's timezone and EU daylight-saving rules locally to the
-    gateway (**Sync timezone** in System Health or admin-only
-    `meltem_ventilation.sync_gateway_time_settings`, using winter-standard
-    offsets for EU DST zones to prevent summer double-offsets), display live
-    clock/NTP status (`Clock synced`, `No NTP`, `Timezone mismatch`,
-    `Clock drift`) and cached gateway hardware/firmware build dates, and
-    include cached `gateway_identity`, `gateway_clock`, per-unit
+    gateway (**Sync timezone** under **Settings → Advanced & gateway** or
+    admin-only `meltem_ventilation.sync_gateway_time_settings`, using
+    winter-standard offsets for EU DST zones to prevent summer double-offsets),
+    display live clock/NTP status (`Clock synced`, `No NTP`, `Timezone
+    mismatch`, `Clock drift`) and cached gateway hardware/firmware build dates,
+    and include cached `gateway_identity`, `gateway_clock`, per-unit
     `software_build_date`, and read-only `available_internal_sensors` in
     diagnostics downloads without extra Modbus traffic.
   - **Admin-only gateway soft-reboot:** Perform a non-destructive ~3 s
-    soft-reboot of `M-WRG-GW` via System Health (**Reboot gateway…**),
-    disabled-by-default `button.<gateway>_soft_reboot`, or
+    soft-reboot of `M-WRG-GW` via **Settings → Advanced & gateway** (**Reboot
+    gateway…**), disabled-by-default `button.<gateway>_soft_reboot`, or
     `meltem_ventilation.reboot_gateway` — preserving all RF pairings,
     schedules, and settings while permanently blocking destructive factory
     resets and gateway cloud credentials.

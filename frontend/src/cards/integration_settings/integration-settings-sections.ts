@@ -18,6 +18,10 @@ import type {
 } from "../../types.ts";
 import { canNavigateRoom, handleSpaLinkClick } from "../shared.ts";
 import {
+  type GatewayManagementRenderContext,
+  renderGatewayManagementBlock,
+} from "./integration-settings-gateway.ts";
+import {
   FILTER_CHECK_MODES,
   type IntegrationSettingsDraft,
   type IntegrationSettingsSectionId,
@@ -37,6 +41,7 @@ export interface IntegrationSettingsSectionContext {
   readonly saving: boolean;
   readonly sensors: readonly TemperatureSensorOption[];
   readonly errors: readonly IntegrationSettingsValidationError[];
+  readonly gatewayMgmt?: GatewayManagementRenderContext;
   readonly t: (
     key: IntegrationSettingsCardI18nKey,
     vars?: Readonly<Record<string, string | number>>,
@@ -691,9 +696,12 @@ function _renderAdvancedSection(ctx: IntegrationSettingsSectionContext): Templat
   const { uid, draft, payload, lang, canManage, saving, t } = ctx;
   const disabled = !canManage || saving;
   const rateErr = _fieldError(ctx, "max_requests_per_second");
+  const gwBlock = ctx.gatewayMgmt ? renderGatewayManagementBlock(ctx.gatewayMgmt) : nothing;
 
   return html`
-    <div class="ig-field ig-field-row">
+    ${gwBlock}
+
+    <div class="ig-field ig-field-row ${gwBlock !== nothing ? "ig-advanced-rate-row" : ""}">
       <div class="ig-field-copy">
         <label class="ig-label" for="${uid}-request-rate">${t("request_rate_label")}</label>
         <p class="ig-hint" id="${uid}-rate-hint">

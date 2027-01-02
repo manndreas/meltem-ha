@@ -119,8 +119,8 @@ export const HOUSE_CARD_I18N = {
     "din_ach_band_nominal": "Target range (0.40–0.80 h⁻¹)",
     "din_ach_band_high": "Elevated (> 0.80 h⁻¹)",
     "empty_gateway_title": "Gateway ready — no units paired yet",
-    "empty_gateway_body": "Pair your first ventilation unit locally in the System tab under Gateway management & unit pairing, or add an already paired unit in Settings.",
-    "empty_gateway_open_system": "Open System tab"
+    "empty_gateway_body": "Pair your first ventilation unit locally in the Settings tab under Advanced & gateway, or add an already paired unit under Settings → Devices & services.",
+    "empty_gateway_open_settings": "Open Settings tab"
   },
   "de": {
     "title": "Gesamtlüftung",
@@ -236,8 +236,8 @@ export const HOUSE_CARD_I18N = {
     "din_ach_band_nominal": "Zielbereich (0,40–0,80 h⁻¹)",
     "din_ach_band_high": "Erhöht (> 0,80 h⁻¹)",
     "empty_gateway_title": "Gateway bereit – noch keine Geräte gekoppelt",
-    "empty_gateway_body": "Erstes Lüftungsgerät lokal im Tab Wartung unter Gateway-Verwaltung & Geräte koppeln einrichten oder ein bereits gekoppeltes Gerät in den Einstellungen hinzufügen.",
-    "empty_gateway_open_system": "Tab Wartung öffnen"
+    "empty_gateway_body": "Erstes Lüftungsgerät lokal im Tab Einstellungen unter Erweitert & Gateway koppeln oder ein bereits gekoppeltes Gerät unter Einstellungen → Geräte & Dienste hinzufügen.",
+    "empty_gateway_open_settings": "Tab Einstellungen öffnen"
   }
 } as const;
 export type HouseCardI18nKey = keyof typeof HOUSE_CARD_I18N.en;

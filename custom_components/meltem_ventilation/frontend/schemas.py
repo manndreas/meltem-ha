@@ -42,6 +42,7 @@ __all__ = [
     "HeatRecoveryStatusKind",
     "HouseOverviewPayload",
     "HouseUnitSummaryPayload",
+    "IntegrationSettingsGatewayPayload",
     "IntegrationSettingsPayload",
     "IntegrationSettingsRoomPayload",
     "LevelSourceKind",
@@ -648,12 +649,27 @@ class IntegrationSettingsRoomPayload(TypedDict):
 
     key: str
     name: str
+    profile_label: str
     slave: int
     floor_name: str | None
     has_humidity_sensor: bool
     volume_m3: float | None
     surface_temperature_entity: str | None
     device_url: str | None
+
+
+class IntegrationSettingsGatewayPayload(TypedDict):
+    """In-memory gateway hardware, clock, slot availability, and self-test state for Settings."""
+
+    connected: bool | None
+    model_id: str | None
+    sw_version: str | None
+    sw_build_date: str | None
+    clock_status: GatewayClockStateKind
+    free_slot_count: int
+    free_slaves: list[int]
+    max_units: int
+    self_test_running: bool
 
 
 class IntegrationSettingsPayload(TypedDict):
@@ -684,6 +700,8 @@ class IntegrationSettingsPayload(TypedDict):
     min_requests_per_second: float
     max_requests_per_second_limit: float
     rooms: list[IntegrationSettingsRoomPayload]
+    gateway: IntegrationSettingsGatewayPayload | None
+    pairing: GatewayPairingPayload | None
 
 
 class SetIntegrationSettingsResponsePayload(TypedDict):

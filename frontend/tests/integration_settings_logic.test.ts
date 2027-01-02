@@ -46,6 +46,7 @@ function makePayload(
       {
         key: "living",
         name: "Wohnzimmer",
+        profile_label: "M-WRG-II (-FC)",
         slave: 2,
         floor_name: "Erdgeschoss",
         has_humidity_sensor: true,
@@ -56,6 +57,7 @@ function makePayload(
       {
         key: "bath",
         name: "Badezimmer",
+        profile_label: "M-WRG-II (-F)",
         slave: 5,
         floor_name: "Obergeschoss",
         has_humidity_sensor: true,
@@ -66,6 +68,7 @@ function makePayload(
       {
         key: "office",
         name: "Büro",
+        profile_label: "M-WRG-S",
         slave: 3,
         floor_name: null,
         has_humidity_sensor: false,
@@ -74,6 +77,18 @@ function makePayload(
         device_url: "/config/devices/device/dev_office",
       },
     ],
+    gateway: {
+      connected: true,
+      model_id: "BRDG-02EM23",
+      sw_version: "65332",
+      sw_build_date: "2023-10-18",
+      clock_status: "synced",
+      free_slot_count: 12,
+      free_slaves: [4, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16],
+      max_units: 15,
+      self_test_running: false,
+    },
+    pairing: null,
     ...overrides,
   };
 }
@@ -127,6 +142,7 @@ describe("integration-settings-logic", () => {
         {
           key: "z_none",
           name: "Zimmer",
+          profile_label: "M-WRG-II",
           slave: 6,
           floor_name: null,
           has_humidity_sensor: false,
@@ -137,6 +153,7 @@ describe("integration-settings-logic", () => {
         {
           key: "a_none",
           name: "Abstellraum",
+          profile_label: "M-WRG-II",
           slave: 4,
           floor_name: null,
           has_humidity_sensor: false,
@@ -147,6 +164,7 @@ describe("integration-settings-logic", () => {
         {
           key: "og_bath",
           name: "Bad",
+          profile_label: "M-WRG-II (-F)",
           slave: 5,
           floor_name: "Obergeschoss",
           has_humidity_sensor: true,
@@ -157,6 +175,7 @@ describe("integration-settings-logic", () => {
         {
           key: "eg_living_2",
           name: "Wohnzimmer",
+          profile_label: "M-WRG-II (-FC)",
           slave: 3,
           floor_name: "Erdgeschoss",
           has_humidity_sensor: true,
@@ -167,6 +186,7 @@ describe("integration-settings-logic", () => {
         {
           key: "eg_living_1",
           name: "Wohnzimmer",
+          profile_label: "M-WRG-II (-FC)",
           slave: 2,
           floor_name: "Erdgeschoss",
           has_humidity_sensor: true,
@@ -177,6 +197,7 @@ describe("integration-settings-logic", () => {
         {
           key: "eg_kitchen",
           name: "Küche",
+          profile_label: "M-WRG-II (-F)",
           slave: 2,
           floor_name: "Erdgeschoss",
           has_humidity_sensor: true,

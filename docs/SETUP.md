@@ -45,9 +45,9 @@ factory-reset `M-WRG-GW` gateway:
 - Completing setup creates the gateway hub device and opens the built-in
   **Meltem** dashboard with an empty-gateway onboarding prompt while a
   lightweight `20 s` liveness heartbeat keeps **Modbus connection** online.
-- Pair your first unit right away from the dashboard (**System → Gateway
-  management & unit pairing → Pair first unit**) or from **Settings → Devices
-  & services → Meltem Modbus → Add unit → Pair new ventilation unit**.
+- Pair your first unit right away from the dashboard (**Settings → Advanced &
+  gateway → Pair first unit**) or from **Settings → Devices & services → Meltem
+  Modbus → Add unit → Pair new ventilation unit**.
 
 ## Local unit pairing and unbinding (100% cloud-free)
 
@@ -60,10 +60,10 @@ Meltem app or cloud account.
 Start pairing from either of two equivalent entry points (Home Assistant
 administrator rights required):
 
-1. **Meltem Dashboard:** open **Meltem → System → Gateway management & unit
-   pairing → Pair unit** (or **Pair first unit** on an empty gateway) to
-   launch the 4-step Pairing Wizard (*1. Identify → 2. Power cycle →
-   3. Pairing → 4. Save unit*).
+1. **Meltem Dashboard:** open **Meltem → Settings → Advanced & gateway → Pair
+   unit** (or **Pair first unit** on an empty gateway, which opens directly to
+   **Advanced & gateway**) to launch the 4-step Pairing Wizard (*1. Identify →
+   2. Power cycle → 3. Pairing → 4. Save unit*).
 2. **Home Assistant Settings:** open **Settings → Devices & services → Meltem
    Modbus → Add unit → Pair new ventilation unit** (use **Add already paired
    unit** if the unit is already bound to the gateway).
@@ -95,8 +95,8 @@ Both paths support:
 > **Air-gapped LANs and local NTP for weekly schedules:** On `M-WRG-GW`,
 > the gateway's UTC clock is read-only over USB Modbus and is populated via
 > Ethernet NTP, whereas timezone offset and EU daylight-saving rules are synced
-> locally from Home Assistant via **System → Gateway management & unit pairing →
-> Sync timezone** or `meltem_ventilation.sync_gateway_time_settings`. If your
+> locally from Home Assistant via **Settings → Advanced & gateway → Sync
+> timezone** or `meltem_ventilation.sync_gateway_time_settings`. If your
 > gateway runs on a completely air-gapped LAN without internet access and you
 > use on-device weekly schedules, provide a local NTP server on that LAN (for
 > example via router DHCP Option 42) so the gateway clock stays synced.
@@ -104,8 +104,9 @@ Both paths support:
 ### Unbinding a unit
 
 To remove a unit from both the gateway's radio binding table and Home
-Assistant, open **Meltem → System**, expand the unit under **System Health**,
-and choose **Unbind from gateway…** (admin-only, confirmation dialog). Unbinding
+Assistant, open **Meltem → Settings** and either expand **Paired ventilation
+units** under **Advanced & gateway** or open a room's `⋮` menu and choose
+**Unbind from gateway…** (admin-only, confirmation dialog). Unbinding
 frees the gateway slot, removes the Home Assistant unit subentry, prunes its
 local filter-maintenance and building-physics options, and clears cached Home
 Assistant device names if that gateway slot is reused later.

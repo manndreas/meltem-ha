@@ -14,9 +14,9 @@ import {
   pairingProfileOptions,
   pairingStatusLabelKey,
   pairingStatusTone,
-} from "../cards/system_health/system-health-logic.ts";
+} from "../cards/integration_settings/gateway-pairing-logic.ts";
 import type { CommonUiI18nKey } from "../generated/i18n/common.ts";
-import type { SystemHealthCardI18nKey } from "../generated/i18n/system_health.ts";
+import type { IntegrationSettingsCardI18nKey } from "../generated/i18n/integration_settings.ts";
 import type {
   GatewayPairingPayload,
   PairingModeKind,
@@ -26,7 +26,7 @@ import { formatInteger } from "../shared/format.ts";
 
 export type WizardStep = 1 | 2 | 3 | 4;
 
-const _STEP_KEYS: readonly SystemHealthCardI18nKey[] = [
+const _STEP_KEYS: readonly IntegrationSettingsCardI18nKey[] = [
   "pairing_step_1",
   "pairing_step_2",
   "pairing_step_3",
@@ -35,7 +35,7 @@ const _STEP_KEYS: readonly SystemHealthCardI18nKey[] = [
 
 export interface PairingTextHelper {
   readonly lang: string;
-  t(key: SystemHealthCardI18nKey, vars?: Record<string, string | number>): string;
+  t(key: IntegrationSettingsCardI18nKey, vars?: Record<string, string | number>): string;
   common(key: CommonUiI18nKey, vars?: Record<string, string | number>): string;
 }
 
@@ -332,7 +332,7 @@ export function renderPairingStep1(opts: PairingStep1Options): TemplateResult {
                           ?selected=${targetSlave === String(slave)}
                         >
                           ${text.t("pairing_slave_option", {
-                            address: text.t("unit_address", {
+                            address: text.common("unit_address", {
                               slave: formatInteger(slave, text.lang),
                             }),
                           })}
@@ -550,7 +550,7 @@ export function renderPairingStep4(opts: PairingStep4Options): TemplateResult {
   const { pairing: p, unitName, nameTouched, unitProfile, submitting, text } = opts;
   const slaveAddress =
     typeof p?.slave === "number"
-      ? text.t("unit_address", { slave: formatInteger(p.slave, text.lang) })
+      ? text.common("unit_address", { slave: formatInteger(p.slave, text.lang) })
       : "";
   const detectedSeriesLabel =
     p?.detected_series === "m_wrg_ii"

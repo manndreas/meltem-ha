@@ -20,6 +20,7 @@ import type {
   IntegrationSettingsRoomPayload,
 } from "../../types.ts";
 import {
+  chipToneClass,
   type MenuItemOption,
   renderActionErrorBox,
   renderAlertRow,
@@ -28,6 +29,11 @@ import {
   renderPostLoadErrorBanner,
 } from "../chrome.ts";
 import { canNavigateRoom, handleSpaLinkClick, navigateToLovelacePath } from "../shared.ts";
+import {
+  type GatewayPairingBadge,
+  renderReloadBanner,
+  renderSupportFooter,
+} from "./integration-settings-gateway.ts";
 import {
   INTEGRATION_SETTINGS_SECTIONS,
   type IntegrationSettingsSectionId,
@@ -58,6 +64,7 @@ export interface SettingsWorkspaceRenderContext extends IntegrationSettingsSecti
   readonly host: HTMLElement & { readonly updateComplete: Promise<unknown> };
   readonly hass: HomeAssistant | null;
   readonly showHeader: boolean;
+  readonly showSupportLinks: boolean;
   readonly entryId: string | null;
   readonly roomNavigationEnabled: boolean;
   readonly hubPayload: DeviceConfigHubPayload | null;
@@ -68,14 +75,19 @@ export interface SettingsWorkspaceRenderContext extends IntegrationSettingsSecti
   readonly dirtySections: ReadonlySet<IntegrationSettingsSectionId>;
   readonly dirtyCount: number;
   readonly reloadRecommended: boolean;
+  readonly holdingOver: boolean;
+  readonly pairingBadge: GatewayPairingBadge | null;
+  readonly unbindDisabled: boolean;
   readonly widgetError: string | null;
   readonly actionError: string | null;
+  readonly dialogs?: TemplateResult | typeof nothing;
   readonly onSelectNode: (node: WorkspaceNodeId) => void;
   readonly onSelectRoomSubpage: (page: WorkspaceRoomSubpage) => void;
   readonly onToggleRoomMenu?: () => void;
   readonly onCloseRoomMenu?: () => void;
   readonly onRefreshUnit?: () => void;
   readonly onCopyUnit?: () => void;
+  readonly onOpenUnbindModal: (unit: { readonly name: string; readonly slave: number }) => void;
   readonly onToggleDevicesBranch: () => void;
   readonly onRetryWidget: () => void;
   readonly onReloadPage: () => void;
@@ -285,13 +297,18 @@ function _renderMobileNav(
           }}
         >
           <optgroup label=${t("workspace_group_integration")}>
-            ${INTEGRATION_SETTINGS_SECTIONS.map(
-              (sectionId) => html`
+            ${INTEGRATION_SETTINGS_SECTIONS.map((sectionId) => {
+              const baseLabel = t(sectionTitleKey(sectionId));
+              const label =
+                sectionId === "advanced" && ctx.canManage && ctx.pairingBadge
+                  ? `${baseLabel} (${ctx.pairingBadge.label})`
+                  : baseLabel;
+              return html`
                 <option value=${sectionId} ?selected=${activeNode === sectionId}>
-                  ${t(sectionTitleKey(sectionId))}
+                  ${label}
                 </option>
-              `,
-            )}
+              `;
+            })}
           </optgroup>
           ${
             rooms.length > 0
@@ -390,7 +407,19 @@ function _renderTreeSidebar(
                         ? html`<span class="ig-dirty-dot" aria-hidden="true"></span>`
                         : nothing
                   }
-                  <span class="ig-ws-nav-meta">${_navMetaForSection(sectionId, ctx)}</span>
+                  ${
+                    sectionId === "advanced" && ctx.canManage && ctx.pairingBadge
+                      ? html`
+                          <span
+                            class="mv-chip is-compact${chipToneClass(
+                              ctx.pairingBadge.tone === "muted" ? undefined : ctx.pairingBadge.tone,
+                            )} ig-ws-pairing-chip"
+                          >
+                            ${ctx.pairingBadge.label}
+                          </span>
+                        `
+                      : html`<span class="ig-ws-nav-meta">${_navMetaForSection(sectionId, ctx)}</span>`
+                  }
                 </span>
               </button>
             `;
@@ -658,7 +687,8 @@ function _renderRoomDetailPane(
   const pageTitle = t(_SUBPAGE_LABEL_KEYS[resolvedSubpage]);
 
   const metaParts: string[] = [];
-  if (hubUnit?.profile_label) metaParts.push(hubUnit.profile_label);
+  const profileLabel = hubUnit?.profile_label || room.profile_label;
+  if (profileLabel) metaParts.push(profileLabel);
   if (room.floor_name) metaParts.push(room.floor_name);
   metaParts.push(`#${room.slave}`);
 
@@ -742,6 +772,21 @@ function _renderRoomDetailPane(
     ...(unitActionItems.length > 0 && navActionItems.length > 0 ? (["divider"] as const) : []),
     ...navActionItems,
   ];
+  if (ctx.canManage && ctx.payload.gateway) {
+    if (menuItems.length > 0) {
+      menuItems.push("divider");
+    }
+    menuItems.push({
+      label: t("unit_unbind_btn"),
+      icon: "mdi:link-variant-off",
+      extraClass: "is-danger",
+      disabled: ctx.unbindDisabled,
+      onSelect: () => {
+        closeMenu();
+        ctx.onOpenUnbindModal({ name: room.name, slave: room.slave });
+      },
+    });
+  }
   const roomMenuOpen = Boolean(ctx.roomMenuOpen && menuItems.length > 0);
   const triggerEl = host.shadowRoot?.querySelector<HTMLElement>(".ig-ws-room-menu-btn") ?? null;
 
@@ -837,12 +882,15 @@ export function renderSettingsWorkspace(ctx: SettingsWorkspaceRenderContext): Te
   return html`
     <ha-card class="ig-ws-card">
       ${_renderWorkspaceHeader(ctx, orderedRooms.length)}
+      ${renderReloadBanner(ctx.holdingOver, ctx.t, true)}
       ${renderPostLoadErrorBanner(ctx.widgetError, ctx.tc("retry"), () => ctx.onRetryWidget())}
       ${_renderMobileNav(ctx, orderedRooms, activeRoom)}
       <div class="ig-ws-split">
         ${_renderTreeSidebar(ctx, orderedRooms, hubByKey)}
         <div class="ig-ws-main">${detailContent}</div>
       </div>
+      ${renderSupportFooter(ctx.showSupportLinks, ctx.t, ctx.tc, true)}
+      ${ctx.dialogs ?? nothing}
     </ha-card>
   `;
 }

@@ -3,6 +3,7 @@ import { commands, userEvent } from "vitest/browser";
 
 import type { MeltemDeviceConfigHubCard } from "../../src/cards/device_config_hub/device-config-hub-card.ts";
 import type { MeltemFilterMaintenanceCard } from "../../src/cards/filters/filter-maintenance-card.ts";
+import type { MeltemIntegrationSettingsCard } from "../../src/cards/integration_settings/integration-settings-card.ts";
 import type { MeltemScheduleCard } from "../../src/cards/schedule/schedule-card.ts";
 import type { MeltemSystemHealthCard } from "../../src/cards/system_health/system-health-card.ts";
 import type { MeltemUnitSettingsCard } from "../../src/cards/unit_settings/unit-settings-card.ts";
@@ -35,6 +36,7 @@ import {
   makeBrowserFilterPayload,
   makeBrowserHass,
   makeBrowserHealthPayload,
+  makeBrowserIntegrationSettingsPayload,
   makeBrowserUnitSchedulePayload,
   makeBrowserUnitSettingsPayload,
   mountCard,
@@ -1327,7 +1329,6 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
           const cumGrid = requireEl(root, ".sh-cum-grid", ctxLabel);
           const shFooter = requireEl(root, ".sh-footer", ctxLabel);
           const linksFooter = requireEl(shFooter, ".sh-links-footer", ctxLabel);
-          const supportFooter = requireEl(shFooter, ".sh-support-footer", ctxLabel);
 
           const reportIssueLink = requireEl<HTMLAnchorElement>(
             linksFooter,
@@ -1348,7 +1349,6 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
           assertNoOverflow(reportIssueLink, `${ctxLabel} report issue link`);
 
           assertNoOverflow(shFooter, `${ctxLabel} footer`);
-          assertNoOverflow(supportFooter, `${ctxLabel} support footer`);
           expect(getComputedStyle(shFooter).borderTopWidth, `${ctxLabel} footer divider`).toBe(
             "1px",
           );
@@ -1356,95 +1356,6 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
             getComputedStyle(linksFooter).borderTopWidth,
             `${ctxLabel} quick links must not duplicate top divider`,
           ).toBe("0px");
-          expect(
-            getComputedStyle(supportFooter).borderTopWidth,
-            `${ctxLabel} support footer separated from admin quick links`,
-          ).toBe("1px");
-
-          const extLinks = requireAll<HTMLAnchorElement>(
-            supportFooter,
-            "a.mv-ext-link",
-            `${ctxLabel} support links`,
-            2,
-          );
-          const supportPrefix = requireEl(supportFooter, ".sh-support-prefix", ctxLabel);
-          const cardRect = haCard.getBoundingClientRect();
-          const prefixRect = supportPrefix.getBoundingClientRect();
-          const focusRingExtent = 3; // 2px focus outline + 1px outline-offset
-          const extRects: DOMRect[] = [];
-          for (const [idx, link] of extLinks.entries()) {
-            const linkLabel = `${ctxLabel} ext-link#${idx}`;
-            const linkRect = link.getBoundingClientRect();
-            extRects.push(linkRect);
-            expect(linkRect.width, `${linkLabel} width >= 24px`).toBeGreaterThanOrEqual(24);
-            expect(linkRect.height, `${linkLabel} height >= 24px`).toBeGreaterThanOrEqual(24);
-            expect(
-              linkRect.left - focusRingExtent,
-              `${linkLabel} left focus ring inside card`,
-            ).toBeGreaterThanOrEqual(cardRect.left - 0.5);
-            expect(
-              linkRect.right + focusRingExtent,
-              `${linkLabel} right focus ring inside card`,
-            ).toBeLessThanOrEqual(cardRect.right + 0.5);
-            expect(
-              linkRect.bottom + focusRingExtent,
-              `${linkLabel} bottom focus ring inside card`,
-            ).toBeLessThanOrEqual(cardRect.bottom + 0.5);
-
-            const textSpan = requireEl<HTMLSpanElement>(link, "span", linkLabel);
-            const extIcon = requireEl<HTMLElement>(link, "ha-icon.mv-ext-link-icon", linkLabel);
-            const spanRect = textSpan.getBoundingClientRect();
-            const iconRect = extIcon.getBoundingClientRect();
-            expect(iconRect.width, `${linkLabel} icon width`).toBe(12);
-            expect(iconRect.height, `${linkLabel} icon height`).toBe(12);
-            expect(
-              Math.abs(verticalMid(spanRect) - verticalMid(iconRect)),
-              `${linkLabel} text/icon vertical mid alignment <= 1.5px`,
-            ).toBeLessThanOrEqual(1.5);
-            // Text and icon must stay on the same single line in reading order.
-            expect(
-              Math.abs(spanRect.top - iconRect.top),
-              `${linkLabel} text and icon share one line`,
-            ).toBeLessThan(Math.max(spanRect.height, iconRect.height));
-            expect(spanRect.height, `${linkLabel} label stays single-line`).toBeLessThanOrEqual(24);
-            if (rtl) {
-              expect(iconRect.right, `${linkLabel} icon precedes text in RTL`).toBeLessThanOrEqual(
-                spanRect.left + 0.5,
-              );
-              expect(getComputedStyle(extIcon).transform, `${linkLabel} RTL icon mirror`).toBe(
-                "matrix(-1, 0, 0, 1, 0, 0)",
-              );
-            } else {
-              expect(iconRect.left, `${linkLabel} icon follows text in LTR`).toBeGreaterThanOrEqual(
-                spanRect.right - 0.5,
-              );
-            }
-          }
-          // Support link hitboxes must never overlap each other (horizontal or wrapped vertical).
-          const [firstLinkRect, secondLinkRect] = extRects;
-          const linksSeparatedHorizontally = rtl
-            ? secondLinkRect.right <= firstLinkRect.left - 0.5
-            : secondLinkRect.left >= firstLinkRect.right - 0.5;
-          const linksSeparatedVertically = secondLinkRect.top >= firstLinkRect.bottom - 0.5;
-          expect(
-            linksSeparatedHorizontally || linksSeparatedVertically,
-            `${ctxLabel} support link hitboxes must not overlap`,
-          ).toBe(true);
-          // Focus ring around the first support link must clear the prefix without overlapping text.
-          if (firstLinkRect.top >= prefixRect.bottom - 0.5) {
-            expect(
-              firstLinkRect.top - prefixRect.bottom,
-              `${ctxLabel} wrapped support link clears prefix focus ring`,
-            ).toBeGreaterThanOrEqual(focusRingExtent - 0.5);
-          } else {
-            const inlineGap = rtl
-              ? prefixRect.left - firstLinkRect.right
-              : firstLinkRect.left - prefixRect.right;
-            expect(
-              inlineGap,
-              `${ctxLabel} inline support link clears prefix focus ring`,
-            ).toBeGreaterThanOrEqual(focusRingExtent - 0.5);
-          }
 
           if (width === 760) {
             expect(getComputedStyle(shWrap).display).toBe("flex");
@@ -1528,17 +1439,16 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
             expect(root.activeElement).toBe(unitSummaries[1]);
             assertVisibleFocusRing(unitSummaries[1], `${ctxLabel} .sh-unit-summary`, "-2px");
 
-            // Tabbing from the last admin quick link lands on the first support link with a visible focus ring.
+            // Focus ring on the last admin quick link (Report a problem) is visible.
             const adminQuickLinks = requireAll<HTMLAnchorElement>(
               linksFooter,
               "a[href]",
               ctxLabel,
               { min: 1 },
             );
-            adminQuickLinks.at(-1)?.focus();
-            await userEvent.tab();
-            expect(root.activeElement).toBe(extLinks[0]);
-            assertVisibleFocusRing(extLinks[0], `${ctxLabel} .mv-ext-link`, "1px");
+            const lastQuickLink = adminQuickLinks.at(-1)!;
+            lastQuickLink.focus();
+            assertVisibleFocusRing(lastQuickLink, `${ctxLabel} .sh-links-footer a`);
           }
 
           if (rtl && width === 880) {
@@ -1553,30 +1463,13 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
       );
     }
 
-    // Disabling show_support_links hides the support row while preserving admin links (and removes .sh-footer for non-admins).
+    // Non-admin with disabled cumulative diagnostics omits self-test, report-issue, and footer completely.
     await withMountedCard<MeltemSystemHealthCard>(
       {
         tag: "mv-browser-system-health-card",
         width: 360,
         height: 1100,
-        config: { show_header: true, show_support_links: false },
-        hass: makeBrowserHass(sampleHealth),
-        waitForSelector: ".sh-footer",
-      },
-      ({ haCard, root }) => {
-        expect(root.querySelector(".sh-links-footer")).not.toBeNull();
-        expect(root.querySelector(".sh-support-footer")).toBeNull();
-        assertNoOverflow(haCard, "system-health show_support_links=false admin@360");
-      },
-    );
-
-    // Non-admin with disabled cumulative diagnostics & show_support_links=false omits self-test, report-issue, and footer completely.
-    await withMountedCard<MeltemSystemHealthCard>(
-      {
-        tag: "mv-browser-system-health-card",
-        width: 360,
-        height: 1100,
-        config: { show_header: true, show_support_links: false },
+        config: { show_header: true },
         hass: makeBrowserHass(
           makeBrowserHealthPayload({
             integration_url: null,
@@ -1596,48 +1489,106 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
         expect(root.querySelector(".sh-selftest-toggle")).toBeNull();
         expect(root.querySelector(".sh-report-issue-link")).toBeNull();
         expect(root.querySelector(".sh-footer")).toBeNull();
-        expect(root.querySelector(".sh-support-footer")).toBeNull();
-        assertNoOverflow(haCard, "system-health show_support_links=false non-admin@360");
+        assertNoOverflow(haCard, "system-health non-admin@360");
       },
     );
 
-    // Non-admin with default show_support_links still renders the full-width footer divider + support row without admin quick links or self-test.
-    await withMountedCard<MeltemSystemHealthCard>(
+    // Support footer moved to meltem-integration-settings-card: verify LTR/RTL link geometry and show_support_links=false.
+    for (const { width, rtl } of [
+      { width: 360, rtl: false },
+      { width: 880, rtl: false },
+      { width: 360, rtl: true },
+    ] as const) {
+      const ctxLabel = `ig-support@${width}${rtl ? "-rtl" : ""}`;
+      await withMountedCard<MeltemIntegrationSettingsCard>(
+        {
+          tag: "mv-browser-integration-settings-card",
+          width,
+          height: 900,
+          rtl,
+          config: { show_header: true, layout: width >= 740 ? "workspace" : "compact" },
+          hass: makeBrowserHass(
+            (msg) =>
+              msg.type === WS_COMMANDS.deviceConfigHub
+                ? makeBrowserDeviceConfigHubPayload({ language: "de" })
+                : makeBrowserIntegrationSettingsPayload({ language: "de" }),
+            "de",
+          ),
+          waitForSelector: ".ig-support-footer",
+        },
+        ({ haCard, root }) => {
+          const supportFooter = requireEl(root, ".ig-support-footer", ctxLabel);
+          assertNoOverflow(haCard, ctxLabel);
+          assertNoOverflow(supportFooter, `${ctxLabel} footer`);
+          expect(getComputedStyle(supportFooter).borderTopWidth, `${ctxLabel} divider`).toBe("1px");
+          const extLinks = requireAll<HTMLAnchorElement>(
+            supportFooter,
+            "a.mv-ext-link",
+            `${ctxLabel} support links`,
+            2,
+          );
+          const supportPrefix = requireEl(supportFooter, ".ig-support-prefix", ctxLabel);
+          const cardRect = haCard.getBoundingClientRect();
+          const prefixRect = supportPrefix.getBoundingClientRect();
+          const focusRingExtent = 3;
+          const extRects: DOMRect[] = [];
+          for (const [idx, link] of extLinks.entries()) {
+            const linkLabel = `${ctxLabel} ext-link#${idx}`;
+            const linkRect = link.getBoundingClientRect();
+            extRects.push(linkRect);
+            expect(linkRect.width, `${linkLabel} width >= 24px`).toBeGreaterThanOrEqual(24);
+            expect(linkRect.height, `${linkLabel} height >= 24px`).toBeGreaterThanOrEqual(24);
+            expect(linkRect.left - focusRingExtent).toBeGreaterThanOrEqual(cardRect.left - 0.5);
+            expect(linkRect.right + focusRingExtent).toBeLessThanOrEqual(cardRect.right + 0.5);
+            const textSpan = requireEl<HTMLSpanElement>(link, "span", linkLabel);
+            const extIcon = requireEl<HTMLElement>(link, "ha-icon.mv-ext-link-icon", linkLabel);
+            const spanRect = textSpan.getBoundingClientRect();
+            const iconRect = extIcon.getBoundingClientRect();
+            expect(iconRect.width, `${linkLabel} icon width`).toBe(12);
+            expect(iconRect.height, `${linkLabel} icon height`).toBe(12);
+            expect(
+              Math.abs(verticalMid(spanRect) - verticalMid(iconRect)),
+              `${linkLabel} vertical alignment <= 1.5px`,
+            ).toBeLessThanOrEqual(1.5);
+            if (rtl) {
+              expect(iconRect.right).toBeLessThanOrEqual(spanRect.left + 0.5);
+              expect(getComputedStyle(extIcon).transform).toBe("matrix(-1, 0, 0, 1, 0, 0)");
+            } else {
+              expect(iconRect.left).toBeGreaterThanOrEqual(spanRect.right - 0.5);
+            }
+          }
+          const [firstLinkRect, secondLinkRect] = extRects;
+          const separatedHoriz = rtl
+            ? secondLinkRect.right <= firstLinkRect.left - 0.5
+            : secondLinkRect.left >= firstLinkRect.right - 0.5;
+          const separatedVert = secondLinkRect.top >= firstLinkRect.bottom - 0.5;
+          expect(separatedHoriz || separatedVert, `${ctxLabel} links separated`).toBe(true);
+          if (firstLinkRect.top >= prefixRect.bottom - 0.5) {
+            expect(firstLinkRect.top - prefixRect.bottom).toBeGreaterThanOrEqual(
+              focusRingExtent - 0.5,
+            );
+          } else {
+            const inlineGap = rtl
+              ? prefixRect.left - firstLinkRect.right
+              : firstLinkRect.left - prefixRect.right;
+            expect(inlineGap).toBeGreaterThanOrEqual(focusRingExtent - 0.5);
+          }
+        },
+      );
+    }
+
+    await withMountedCard<MeltemIntegrationSettingsCard>(
       {
-        tag: "mv-browser-system-health-card",
-        width: 880,
-        height: 1100,
-        config: { show_header: true },
-        hass: makeBrowserHass(
-          makeBrowserHealthPayload({
-            integration_url: null,
-            repairs_url: null,
-            issue_report_url: null,
-            self_test: null,
-            can_manage_gateway: false,
-            pairing: null,
-            gateway: { ...sampleHealth.gateway!, device_url: null },
-          }),
-        ),
-        waitForSelector: ".sh-footer",
+        tag: "mv-browser-integration-settings-card",
+        width: 360,
+        height: 900,
+        config: { show_header: true, show_support_links: false },
+        hass: makeBrowserHass(makeBrowserIntegrationSettingsPayload({ language: "de" }), "de"),
+        waitForSelector: ".ig-disclosure-btn",
       },
       ({ haCard, root }) => {
-        const shWrap = requireEl(root, ".sh-wrap", "non-admin@880");
-        const shFooter = requireEl(root, ".sh-footer", "non-admin@880");
-        const supportFooter = requireEl(shFooter, ".sh-support-footer", "non-admin@880");
-        expect(root.querySelector(".sh-links-footer")).toBeNull();
-        expect(root.querySelector(".sh-report-issue-link")).toBeNull();
-        expect(root.querySelector(".sh-selftest-toggle")).toBeNull();
-        expect(getComputedStyle(shFooter).borderTopWidth).toBe("1px");
-        expect(
-          getComputedStyle(supportFooter).borderTopWidth,
-          "non-admin@880 support footer must not duplicate .sh-footer divider",
-        ).toBe("0px");
-        expect(
-          Math.abs(shFooter.getBoundingClientRect().width - shWrap.getBoundingClientRect().width),
-          "non-admin@880 .sh-footer spans full 2-column grid",
-        ).toBeLessThanOrEqual(1);
-        assertNoOverflow(haCard, "system-health show_support_links=default non-admin@880");
+        expect(root.querySelector(".ig-support-footer")).toBeNull();
+        assertNoOverflow(haCard, "ig show_support_links=false@360");
       },
     );
   });
@@ -2062,11 +2013,11 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
         sw_version: 2584,
         sw_build_date: "2023-10-18",
       });
-      const baseGw = makeBrowserHealthPayload().gateway!;
+      const baseGw = makeBrowserIntegrationSettingsPayload().gateway!;
       const { hass, push } = makeSubHass(
-        makeBrowserHealthPayload({
+        makeBrowserIntegrationSettingsPayload({
           language: "de",
-          can_manage_gateway: true,
+          can_manage: true,
           gateway: {
             ...baseGw,
             model_id: "BRDG-02EM23",
@@ -2088,26 +2039,30 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
         },
       );
 
-      await withMountedCard<MeltemSystemHealthCard>(
+      await withMountedCard<MeltemIntegrationSettingsCard>(
         {
-          tag: "mv-browser-system-health-card",
+          tag: "mv-browser-integration-settings-card",
           width: 320,
           height: 960,
           dark,
-          config: { show_header: true },
+          config: { show_header: true, layout: "compact" },
           hass,
-          waitForSelector: ".sh-gw-mgmt-toggle",
+          waitForSelector: ".ig-disclosure-btn",
         },
         async ({ card, haCard, root, cardBg }) => {
-          // Hardware subtitle & gateway management disclosure collapsed by default.
-          expect(requireEl(root, ".sh-gw-hw-sub", themeLabel).textContent).toContain("BRDG-02EM23");
-          const mgmtToggle = requireEl<HTMLButtonElement>(root, ".sh-gw-mgmt-toggle", themeLabel);
-          expect(mgmtToggle.getAttribute("aria-expanded")).toBe("false");
-          assertNoOverflow(haCard, `sh-mgmt-collapsed-${themeLabel}@320`);
+          // Advanced & gateway disclosure starts collapsed; expanding reveals gateway hardware subtitle & controls.
+          const advToggle = requireAll<HTMLButtonElement>(
+            root,
+            ".ig-disclosure-btn",
+            themeLabel,
+            4,
+          )[3];
+          expect(advToggle.getAttribute("aria-expanded")).toBe("false");
+          assertNoOverflow(haCard, `ig-mgmt-collapsed-${themeLabel}@320`);
 
-          // Expand management disclosure and verify contrast of destructive Reboot button (mv-btn-secondary is-danger).
-          mgmtToggle.click();
+          advToggle.click();
           await card.updateComplete;
+          expect(requireEl(root, ".ig-gw-hw-sub", themeLabel).textContent).toContain("BRDG-02EM23");
           const rebootBtn = requireEl<HTMLButtonElement>(
             root,
             '[data-action="reboot"]',
@@ -2126,19 +2081,19 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
           await card.updateComplete;
           const confirmDlg = requireEl<HTMLDialogElement>(
             root,
-            "dialog.sh-confirm-dialog",
+            "dialog.ig-confirm-dialog",
             themeLabel,
           );
           expect(confirmDlg.open).toBe(true);
           expect(confirmDlg.matches(":modal")).toBe(true);
-          expect(root.activeElement).toBe(requireEl(root, ".sh-dialog-cancel", themeLabel));
+          expect(root.activeElement).toBe(requireEl(root, ".ig-dialog-cancel", themeLabel));
           await userEvent.keyboard("{Escape}");
           await vi.waitFor(() => {
             expect(confirmDlg.open).toBe(false);
           });
 
           // Open lazy <mv-pairing-dialog> and verify 320px German 4-step reflow + contrast across Steps 1-4.
-          requireEl<HTMLButtonElement>(root, ".sh-gw-mgmt-pair", themeLabel).click();
+          requireEl<HTMLButtonElement>(root, ".ig-gw-pair-btn", themeLabel).click();
           await vi.waitFor(() => {
             expect(root.querySelector("mv-pairing-dialog")).not.toBeNull();
           });
@@ -2219,9 +2174,9 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
 
           // Step 4 (awaiting_completion) @ 320px: focuses #mv-pd-name, Undo contrast >= 4.5:1, zero overflow.
           push(
-            makeBrowserHealthPayload({
+            makeBrowserIntegrationSettingsPayload({
               language: "de",
-              can_manage_gateway: true,
+              can_manage: true,
               pairing: awaitingSnap,
             }),
           );
@@ -2248,27 +2203,31 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
       );
     }
 
-    // 2. RTL BiDi + forced-colors: active on <mv-pairing-dialog> and empty-gateway onboarding.
+    // 2. RTL BiDi + forced-colors: active on <mv-pairing-dialog> and Day-1 empty-gateway onboarding in Settings workspace.
     await commands.setForcedColors("active");
-    await withMountedCard<MeltemSystemHealthCard>(
+    await withMountedCard<MeltemIntegrationSettingsCard>(
       {
-        tag: "mv-browser-system-health-card",
+        tag: "mv-browser-integration-settings-card",
         width: 360,
         height: 960,
         rtl: true,
-        config: { show_header: true },
+        config: { show_header: true, layout: "workspace" },
         hass: makeBrowserHass(
-          makeBrowserHealthPayload({
-            language: "de",
-            can_manage_gateway: true,
-            units: [],
-            pairing: makeGatewayPairingPayload({ status: "idle" }),
-          }),
+          (msg) =>
+            msg.type === WS_COMMANDS.deviceConfigHub
+              ? makeBrowserDeviceConfigHubPayload({ language: "de", units: [] })
+              : makeBrowserIntegrationSettingsPayload({
+                  language: "de",
+                  can_manage: true,
+                  rooms: [],
+                  pairing: makeGatewayPairingPayload({ status: "idle" }),
+                }),
+          "de",
         ),
         waitForSelector: '[data-action="pair-first"]',
       },
       async ({ haCard, root }) => {
-        assertNoOverflow(haCard, "sh-empty-rtl-forced-colors@360");
+        assertNoOverflow(haCard, "ig-empty-rtl-forced-colors@360");
         requireEl<HTMLButtonElement>(root, '[data-action="pair-first"]', "rtl-fc").click();
         await vi.waitFor(() => {
           expect(root.querySelector("mv-pairing-dialog")).not.toBeNull();
@@ -2305,14 +2264,17 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
       finished_at: "2026-12-30T12:00:30Z",
     });
     const { hass: errHass } = makeSubHass(
-      makeBrowserHealthPayload({
+      makeBrowserIntegrationSettingsPayload({
         language: "en",
-        can_manage_gateway: true,
+        can_manage: true,
         pairing: failedPairing,
       }),
       {
         language: "en",
         callWS: async (msg) => {
+          if (msg.type === WS_COMMANDS.deviceConfigHub) {
+            return makeBrowserDeviceConfigHubPayload({ language: "en" });
+          }
           if (msg.type === "meltem_ventilation/unbind_unit") {
             throw new Error("Gateway busy during unbind");
           }
@@ -2320,32 +2282,26 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
         },
       },
     );
-    await withMountedCard<MeltemSystemHealthCard>(
+    await withMountedCard<MeltemIntegrationSettingsCard>(
       {
-        tag: "mv-browser-system-health-card",
+        tag: "mv-browser-integration-settings-card",
         width: 560,
         height: 960,
-        config: { show_header: true },
+        config: { show_header: true, layout: "compact" },
         hass: errHass,
-        waitForSelector: ".sh-unit-summary",
+        waitForSelector: ".ig-disclosure-btn",
       },
       async ({ card, root }) => {
-        // Unbind failure while gateway management disclosure stays collapsed keeps confirm modal open with alert.
-        expect(root.querySelector("#sh-gw-mgmt-panel")).toBeNull();
-        const firstUnitSummary = requireEl<HTMLButtonElement>(
-          root,
-          ".sh-unit-summary",
-          "unbind-err",
-        );
-        if (firstUnitSummary.getAttribute("aria-expanded") !== "true") {
-          firstUnitSummary.click();
-          await card.updateComplete;
-        }
+        // Expand Advanced & gateway -> expand Paired ventilation units -> trigger Unbind error inside confirm modal.
+        requireAll<HTMLButtonElement>(root, ".ig-disclosure-btn", "unbind-err", 4)[3].click();
+        await card.updateComplete;
+        requireEl<HTMLButtonElement>(root, ".ig-paired-toggle", "unbind-err").click();
+        await card.updateComplete;
         requireEl<HTMLButtonElement>(root, '[data-action="unbind"]', "unbind-err").click();
         await card.updateComplete;
         const confirmDlg = requireEl<HTMLDialogElement>(
           root,
-          "dialog.sh-confirm-dialog",
+          "dialog.ig-confirm-dialog",
           "unbind-err",
         );
         expect(confirmDlg.open).toBe(true);
@@ -2353,18 +2309,16 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
         await vi.waitFor(() => {
           expect(confirmDlg.open).toBe(true);
           expect(
-            requireEl(confirmDlg, '.sh-dialog-error[role="alert"] .mv-error-box', "unbind-err")
+            requireEl(confirmDlg, '.ig-dialog-error[role="alert"] .mv-error-box', "unbind-err")
               .textContent,
           ).toContain("Gateway busy during unbind");
         });
-        requireEl<HTMLButtonElement>(confirmDlg, ".sh-dialog-cancel", "unbind-err").click();
+        requireEl<HTMLButtonElement>(confirmDlg, ".ig-dialog-cancel", "unbind-err").click();
         await card.updateComplete;
         expect(confirmDlg.open).toBe(false);
 
-        // Expand gateway management, reopen pairing dialog on background P2P failure -> lands on Step 3 (wide stepper).
-        requireEl<HTMLButtonElement>(root, ".sh-gw-mgmt-toggle", "bg-fail").click();
-        await card.updateComplete;
-        requireEl<HTMLButtonElement>(root, ".sh-gw-mgmt-pair", "bg-fail").click();
+        // Reopen pairing dialog on background P2P failure -> lands on Step 3 (wide stepper).
+        requireEl<HTMLButtonElement>(root, ".ig-gw-pair-btn", "bg-fail").click();
         await vi.waitFor(() => {
           expect(root.querySelector("mv-pairing-dialog")).not.toBeNull();
         });

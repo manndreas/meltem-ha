@@ -5,7 +5,7 @@ from __future__ import annotations
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from operator import itemgetter
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Final
@@ -22,8 +22,6 @@ from ..const import (
     DEVICE_SETTING_WRITE_PREFIX,
     DOMAIN,
     MAX_GATEWAY_UNITS,
-    MAX_UNIT_SLAVE,
-    MIN_UNIT_SLAVE,
     READ_GROUP_ENTITY_KEYS,
     profile_label,
 )
@@ -35,19 +33,13 @@ from ..filter_maintenance import (
     FilterMaintenanceStore,
     is_filter_check_recommended,
 )
-from ..gateway_pairing import (
-    PAIRING_PASS_TIMEOUT_SECONDS,
-    GatewayPairingRunner,
-    PairingSnapshot,
-    evaluate_gateway_clock,
-)
+from ..gateway_pairing import GatewayPairingRunner
 from ..issue_report import anonymized_unit_labels, build_issue_report_url
 from ..modbus_helpers import classify_transport_error
 from ..models import (
     EMPTY_READ_HEALTH,
     EMPTY_ROOM_STATE,
     GatewayClockStatus,
-    GatewayIdentityInfo,
     GatewayRfStatistics,
     RoomConfig,
     RoomReadError,
@@ -69,15 +61,19 @@ from ._widget_common import (
     CO2_CONTROL_FIELDS,
     EXTERNAL_INPUT_FIELDS,
     HUMIDITY_CONTROL_FIELDS,
+    build_gateway_clock_summary,
     coordinator_ordered_rooms,
     device_url,
     entry_secret,
+    gateway_free_slaves,
+    gateway_identity_fields,
     has_actionable_stale_group,
     optional_room_value,
     resolve_entry_entity_index,
     resolve_language,
     resolve_loaded_coordinator,
     room_view_path,
+    serialize_pairing_snapshot,
     write_status_detail,
     write_status_wire,
 )
@@ -88,7 +84,6 @@ from .schemas import (
     FilterMaintenancePayload,
     FilterReferenceGuidePayload,
     FilterReferenceItemPayload,
-    GatewayClockStateKind,
     GatewayPairingPayload,
     SettingUnitKind,
     SystemHealthCumulativeCountersPayload,
@@ -178,15 +173,6 @@ class _GatewayOptionalTelemetry:
     uptime_days: float | None
     rf_load_current_hour: float | None
     rf_messages_current_hour: int | None
-
-
-@dataclass(frozen=True, slots=True)
-class _GatewayIdentityFields:
-    """Cached gateway product identity metadata."""
-
-    model_id: str | None
-    sw_version: str | None
-    sw_build_date: str | None
 
 
 def _redacted_error_or_none(
@@ -598,79 +584,6 @@ def _build_cumulative_payload(
     }
 
 
-def _pairing_expires_at_utc(snapshot: PairingSnapshot) -> str | None:
-    if snapshot.status != "running":
-        return None
-    anchor = snapshot.pass_started_at or snapshot.started_at
-    if anchor is None:
-        return None
-    try:
-        anchor_dt = datetime.fromisoformat(anchor)
-    except ValueError:
-        return None
-    if anchor_dt.tzinfo is None:
-        anchor_dt = anchor_dt.replace(tzinfo=UTC)
-    return (anchor_dt + timedelta(seconds=PAIRING_PASS_TIMEOUT_SECONDS)).astimezone(UTC).isoformat()
-
-
-def serialize_pairing_snapshot(snapshot: PairingSnapshot) -> GatewayPairingPayload:
-    """Serialize a secret-free gateway pairing snapshot for admin WS consumers."""
-
-    return {
-        "status": snapshot.status,
-        "mode": snapshot.mode,
-        "series_choice": snapshot.series_choice,
-        "current_pass": snapshot.current_pass,
-        "total_passes": snapshot.total_passes,
-        "slave": snapshot.slave,
-        "detected_series": snapshot.detected_series,
-        "sw_version": snapshot.sw_version,
-        "sw_build_date": snapshot.sw_build_date,
-        "error_code": snapshot.error_code,
-        "started_at": snapshot.started_at,
-        "finished_at": snapshot.finished_at,
-        "expires_at_utc": _pairing_expires_at_utc(snapshot),
-    }
-
-
-def build_gateway_clock_summary(
-    hass: HomeAssistant,
-    clock_status: GatewayClockStatus | None,
-    *,
-    now_utc: datetime,
-    sampled_at_utc: datetime | None = None,
-) -> tuple[GatewayClockStateKind, int | None, int | None, bool | None, int | None]:
-    """Evaluate cached gateway clock registers against Home Assistant's timezone and UTC clock."""
-
-    if clock_status is None:
-        return ("unknown", None, None, None, None)
-
-    tz_name = opt_str(getattr(hass.config, "time_zone", None)) or "UTC"
-    try:
-        evaluation = evaluate_gateway_clock(
-            clock_status,
-            tz_name=tz_name,
-            now_utc=now_utc,
-            sampled_at_utc=sampled_at_utc,
-        )
-    except ValueError:
-        return (
-            "unknown",
-            clock_status.dst_type,
-            clock_status.tz_offset_minutes,
-            False,
-            None,
-        )
-
-    return (
-        evaluation.state,
-        clock_status.dst_type,
-        clock_status.tz_offset_minutes,
-        evaluation.dst_rule_supported,
-        evaluation.drift_seconds,
-    )
-
-
 def _gateway_optional_telemetry(
     coordinator: MeltemDataUpdateCoordinator,
     gw_entities: Mapping[str, str],
@@ -714,43 +627,6 @@ def _gateway_optional_telemetry(
     )
 
 
-def _gateway_identity_fields(
-    coordinator: MeltemDataUpdateCoordinator,
-) -> _GatewayIdentityFields:
-    """Extract cached gateway model, firmware version, and build date metadata."""
-
-    raw_identity = getattr(coordinator, "gateway_identity", None)
-    identity = raw_identity if isinstance(raw_identity, GatewayIdentityInfo) else None
-    if identity is None:
-        return _GatewayIdentityFields(model_id=None, sw_version=None, sw_build_date=None)
-    return _GatewayIdentityFields(
-        model_id=opt_str(identity.product_name),
-        sw_version=(
-            str(identity.software_version) if identity.software_version is not None else None
-        ),
-        sw_build_date=opt_str(identity.software_build_date),
-    )
-
-
-def _gateway_free_slaves(coordinator: MeltemDataUpdateCoordinator) -> list[int]:
-    """Return available Modbus slave addresses excluding configured, discovered, and pairing slots."""
-
-    occupied_slaves: set[int] = {room.slave for room in coordinator.rooms}
-    new_unit_issue = getattr(coordinator, "new_unit_issue", None)
-    new_units = getattr(new_unit_issue, "new_units", ())
-    if isinstance(new_units, (tuple, list, set, frozenset)):
-        occupied_slaves.update(slave for slave in new_units if isinstance(slave, int))
-    raw_pairing = getattr(coordinator, "pairing", None)
-    if (
-        isinstance(raw_pairing, GatewayPairingRunner)
-        and (reserved_slave := raw_pairing.active_or_pending_slave) is not None
-    ):
-        occupied_slaves.add(reserved_slave)
-    return [
-        slave for slave in range(MIN_UNIT_SLAVE, MAX_UNIT_SLAVE + 1) if slave not in occupied_slaves
-    ]
-
-
 def _resolved_gateway_job_error(coordinator: MeltemDataUpdateCoordinator) -> Exception | None:
     """Suppress transient startup-warmup room errors on the gateway health summary."""
 
@@ -791,7 +667,7 @@ def _build_system_health_gateway(
     is_admin: bool,
 ) -> SystemHealthGatewayPayload:
     telemetry = _gateway_optional_telemetry(coordinator, gw_entities)
-    identity = _gateway_identity_fields(coordinator)
+    identity = gateway_identity_fields(coordinator)
     raw_clock = getattr(coordinator, "gateway_clock_status", None)
     cached_clock = raw_clock if isinstance(raw_clock, GatewayClockStatus) else None
     raw_clock_sampled = getattr(coordinator, "gateway_clock_read_at_utc", None)
@@ -802,7 +678,7 @@ def _build_system_health_gateway(
         now_utc=now_utc,
         sampled_at_utc=cached_clock_sampled,
     )
-    free_slaves = _gateway_free_slaves(coordinator)
+    free_slaves = gateway_free_slaves(coordinator)
     last_job_err = _resolved_gateway_job_error(coordinator)
     return {
         "connected": gw_connected,

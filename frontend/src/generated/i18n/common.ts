@@ -104,7 +104,14 @@ export const COMMON_UI_I18N = {
     "field_external_input_level": "Trigger level",
     "field_external_input_on_delay": "On delay",
     "field_external_input_run_on": "Run-on time",
-    "opens_in_new_tab": "opens in a new tab"
+    "opens_in_new_tab": "opens in a new tab",
+    "gateway_hw_fw": "FW {version}",
+    "gateway_hw_fw_dated": "FW {version} ({date})",
+    "clock_synced": "Clock synced",
+    "clock_no_ntp": "No NTP",
+    "clock_tz_mismatch": "Timezone mismatch",
+    "clock_drift": "Clock drift",
+    "unit_address": "#{slave}"
   },
   "de": {
     "retry": "Erneut versuchen",
@@ -197,7 +204,14 @@ export const COMMON_UI_I18N = {
     "field_external_input_level": "Schaltstufe",
     "field_external_input_on_delay": "Einschaltverzögerung",
     "field_external_input_run_on": "Nachlaufzeit",
-    "opens_in_new_tab": "öffnet in neuem Tab"
+    "opens_in_new_tab": "öffnet in neuem Tab",
+    "gateway_hw_fw": "FW {version}",
+    "gateway_hw_fw_dated": "FW {version} ({date})",
+    "clock_synced": "Uhr synchron",
+    "clock_no_ntp": "Kein NTP",
+    "clock_tz_mismatch": "Zeitzone weicht ab",
+    "clock_drift": "Uhrabweichung",
+    "unit_address": "Nr. {slave}"
   }
 } as const;
 export type CommonUiI18nKey = keyof typeof COMMON_UI_I18N.en;

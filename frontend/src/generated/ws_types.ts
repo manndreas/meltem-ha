@@ -496,12 +496,25 @@ export interface DeviceConfigHubPayload {
 export interface IntegrationSettingsRoomPayload {
   key: string;
   name: string;
+  profile_label: string;
   slave: number;
   floor_name: string | null;
   has_humidity_sensor: boolean;
   volume_m3: number | null;
   surface_temperature_entity: string | null;
   device_url: string | null;
+}
+
+export interface IntegrationSettingsGatewayPayload {
+  connected: boolean | null;
+  model_id: string | null;
+  sw_version: string | null;
+  sw_build_date: string | null;
+  clock_status: GatewayClockStateKind;
+  free_slot_count: number;
+  free_slaves: number[];
+  max_units: number;
+  self_test_running: boolean;
 }
 
 export interface IntegrationSettingsPayload {
@@ -530,6 +543,8 @@ export interface IntegrationSettingsPayload {
   min_requests_per_second: number;
   max_requests_per_second_limit: number;
   rooms: IntegrationSettingsRoomPayload[];
+  gateway: IntegrationSettingsGatewayPayload | null;
+  pairing: GatewayPairingPayload | null;
 }
 
 export interface SetIntegrationSettingsResponsePayload {

@@ -57,6 +57,7 @@ import {
 
 export const HOUSE_COLLAPSED_ALERT_LIMIT = 2;
 const _MAINTENANCE_VIEW_PATH = "maintenance";
+const _SETTINGS_VIEW_PATH = "settings";
 
 export function renderHouseEmptyGateway(opts: {
   readonly host: HTMLElement;
@@ -69,7 +70,7 @@ export function renderHouseEmptyGateway(opts: {
   readonly onRetryLoad: () => void;
 }): TemplateResult {
   const { host, data, showHeader, allowRoomNav, error, house, common, onRetryLoad } = opts;
-  const canNavMaintenance = canNavigateRoom(_MAINTENANCE_VIEW_PATH, allowRoomNav);
+  const canNavSettings = canNavigateRoom(_SETTINGS_VIEW_PATH, allowRoomNav);
   return html`
     <ha-card>
       ${
@@ -94,15 +95,15 @@ export function renderHouseEmptyGateway(opts: {
           </div>
           <p class="mv-house-empty-body">${house.empty_gateway_body}</p>
           ${
-            canNavMaintenance
+            canNavSettings
               ? html`
                   <button
                     type="button"
                     class="mv-btn-primary"
-                    @click=${() => navigateToLovelacePath(_MAINTENANCE_VIEW_PATH, { host })}
+                    @click=${() => navigateToLovelacePath(_SETTINGS_VIEW_PATH, { host })}
                   >
-                    <ha-icon icon="mdi:wrench-cog" aria-hidden="true"></ha-icon>
-                    <span>${house.empty_gateway_open_system}</span>
+                    <ha-icon icon="mdi:cog-outline" aria-hidden="true"></ha-icon>
+                    <span>${house.empty_gateway_open_settings}</span>
                   </button>
                 `
               : nothing

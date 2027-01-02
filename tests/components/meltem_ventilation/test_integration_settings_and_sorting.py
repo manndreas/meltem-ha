@@ -26,18 +26,30 @@ from custom_components.meltem_ventilation.filter_maintenance import (
     CONF_FILTER_CHECK_MODE,
     CONF_FILTER_HEATING_SEASON_HINT,
 )
-from custom_components.meltem_ventilation.frontend import build_integration_settings_response
+from custom_components.meltem_ventilation.frontend import (
+    async_notify_frontend_update,
+    build_integration_settings_response,
+)
+from custom_components.meltem_ventilation.frontend import subscriptions as ws_subscriptions
 from custom_components.meltem_ventilation.frontend.const import (
     WS_TYPE_INTEGRATION_SETTINGS,
     WS_TYPE_SET_INTEGRATION_SETTINGS,
+    WS_TYPE_SUBSCRIBE_INTEGRATION_SETTINGS,
 )
+from custom_components.meltem_ventilation.frontend.subscriptions import FRONTEND_TOPIC_DIAGNOSTICS
 from custom_components.meltem_ventilation.frontend.ws_api import register_ws_commands
+from custom_components.meltem_ventilation.gateway_pairing import PairingSnapshot
 from custom_components.meltem_ventilation.identifiers import room_identifier
 from custom_components.meltem_ventilation.integration_settings import (
     apply_integration_settings_patch,
     validate_sensor_entity_id,
 )
-from custom_components.meltem_ventilation.models import RoomConfig
+from custom_components.meltem_ventilation.models import (
+    GatewayClockStatus,
+    GatewayIdentityInfo,
+    RoomConfig,
+)
+from custom_components.meltem_ventilation.self_test import SelfTestRunner
 from custom_components.meltem_ventilation.units import (
     device_floor_info,
     parse_room_order,
@@ -56,7 +68,7 @@ from custom_components.meltem_ventilation.ventilation_concept import (
     CONF_SURFACE_TEMPERATURE_ENTITIES,
 )
 
-from ._frontend_helpers import FakeWsConnection, attach_loaded_entry, ws_call
+from ._frontend_helpers import FakeWsConnection, attach_loaded_entry, ws_call, ws_subscribe
 
 
 def _sample_rooms() -> list[RoomConfig]:
@@ -489,3 +501,92 @@ class TestIntegrationSettingsWidgetAndWs:
             "slave_4",
             "slave_5",
         ]
+
+    async def test_integration_settings_gateway_pairing_and_diagnostics_push(
+        self, hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import asyncio
+
+        monkeypatch.setattr(ws_subscriptions, "_COALESCE_DELAY_SECONDS", 0.0)
+        unloaded = build_integration_settings_response(hass, is_admin=True)
+        assert unloaded["gateway"] is None
+        assert unloaded["pairing"] is None
+
+        rooms = _sample_rooms()
+        entry, coord = attach_loaded_entry(
+            hass,
+            rooms=rooms,
+            states={},
+            transport_diag={"seconds_since_any_answer": 1.0},
+        )
+        coord._gateway_identity = GatewayIdentityInfo(
+            product_name="BRDG-02EM23",
+            software_version=65332,
+            software_build_date="2023-10-18",
+        )
+        coord._gateway_clock_status = GatewayClockStatus(
+            utc_timestamp=None,
+            local_timestamp=None,
+            uptime_seconds=120,
+            dst_type=1,
+            tz_offset_minutes=60,
+        )
+        pairing = coord.pairing
+        assert coord.self_test is not None
+
+        admin_payload = build_integration_settings_response(
+            hass, entry_id=entry.entry_id, is_admin=True
+        )
+        assert admin_payload["rooms"][0]["profile_label"] != ""
+        gw = admin_payload["gateway"]
+        assert gw is not None
+        assert gw["connected"] is True
+        assert gw["model_id"] == "BRDG-02EM23"
+        assert gw["sw_version"] == "65332"
+        assert gw["sw_build_date"] == "2023-10-18"
+        assert gw["clock_status"] == "no_ntp"
+        assert gw["max_units"] == 15
+        assert gw["free_slot_count"] == 11
+        assert 2 not in gw["free_slaves"]
+        assert 6 in gw["free_slaves"]
+        assert gw["self_test_running"] is False
+        assert admin_payload["pairing"] is not None
+        assert admin_payload["pairing"]["status"] == "idle"
+
+        non_admin_payload = build_integration_settings_response(
+            hass, entry_id=entry.entry_id, is_admin=False
+        )
+        assert non_admin_payload["gateway"] is not None
+        assert non_admin_payload["pairing"] is None
+
+        # Subscribe and verify FRONTEND_TOPIC_DIAGNOSTICS pushes changed pairing/self-test state
+        # while suppressing unrelated diagnostic ticks via semantic digest deduplication.
+        register_ws_commands(hass)
+        sub_conn = FakeWsConnection(is_admin=True)
+        _, unsub = ws_subscribe(
+            hass, WS_TYPE_SUBSCRIBE_INTEGRATION_SETTINGS, conn=sub_conn, msg_id=21
+        )
+        assert len(sub_conn.events) == 1
+
+        # Unrelated diagnostics tick with identical semantic payload produces no extra push.
+        async_notify_frontend_update(
+            hass, entry_id=entry.entry_id, topic=FRONTEND_TOPIC_DIAGNOSTICS
+        )
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        assert len(sub_conn.events) == 1
+
+        # Pairing snapshot transition pushes immediately on FRONTEND_TOPIC_DIAGNOSTICS.
+        pairing._snapshot = PairingSnapshot(status="running", mode="p2p", slave=6)
+        with patch.object(SelfTestRunner, "is_running", True):
+            async_notify_frontend_update(
+                hass, entry_id=entry.entry_id, topic=FRONTEND_TOPIC_DIAGNOSTICS
+            )
+            await asyncio.sleep(0)
+            await asyncio.sleep(0)
+            assert len(sub_conn.events) == 2
+            pushed = sub_conn.events[-1][1]
+            assert pushed["pairing"]["status"] == "running"
+            assert pushed["gateway"]["self_test_running"] is True
+
+        unsub()

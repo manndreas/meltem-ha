@@ -1337,6 +1337,7 @@ export function makeBrowserIntegrationSettingsPayload(
       {
         key: "slave_2",
         name: "Wohnzimmer",
+        profile_label: "M-WRG-II (-FC)",
         slave: 2,
         floor_name: "EG",
         has_humidity_sensor: true,
@@ -1347,6 +1348,7 @@ export function makeBrowserIntegrationSettingsPayload(
       {
         key: "slave_3",
         name: "Schlafzimmer",
+        profile_label: "M-WRG-II (-F)",
         slave: 3,
         floor_name: "OG",
         has_humidity_sensor: true,
@@ -1357,6 +1359,7 @@ export function makeBrowserIntegrationSettingsPayload(
       {
         key: "slave_4",
         name: "Badezimmer",
+        profile_label: "M-WRG-S",
         slave: 4,
         floor_name: "OG",
         has_humidity_sensor: false,
@@ -1365,6 +1368,18 @@ export function makeBrowserIntegrationSettingsPayload(
         device_url: "/config/devices/device/dev_4",
       },
     ],
+    gateway: {
+      connected: true,
+      model_id: "BRDG-02EM23",
+      sw_version: "65332",
+      sw_build_date: "2023-10-18",
+      clock_status: "synced",
+      free_slot_count: 12,
+      free_slaves: [5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16],
+      max_units: 15,
+      self_test_running: false,
+    },
+    pairing: null,
     ...overrides,
   };
 }

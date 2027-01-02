@@ -19,6 +19,7 @@ import {
   renderDismissibleErrorBox,
   renderLiveRegion,
 } from "../chrome.ts";
+import { isPairingActive } from "../gateway_status.ts";
 import {
   badgeChipTone,
   cleanText,
@@ -29,7 +30,6 @@ import {
 import {
   formatShortDate,
   formatSignedDeviation,
-  isPairingActive,
   normalizeSafeGitHubIssueUrl,
   selfTestHasIssues,
   selfTestOverallTone,
@@ -112,7 +112,7 @@ function _renderSelfTestUnitCard(
   const verdictTone = selfTestVerdictTone(unit.verdict);
   const verdictLabel = text.t(selfTestVerdictLabelKey(unit.verdict));
   const slaveLabel = isNonNegativeFinite(unit.slave)
-    ? text.t("unit_address", { slave: formatInteger(unit.slave, lang) })
+    ? text.common("unit_address", { slave: formatInteger(unit.slave, lang) })
     : "";
   const rawReason = cleanText(unit.skip_reason) ?? cleanText(unit.abort_reason);
   const reasonKey = selfTestReasonLabelKey(rawReason);
@@ -308,7 +308,7 @@ export function renderSelfTestSection(
                       </option>
                       ${unitsBySlave.map((unit) => {
                         const slaveTag = isNonNegativeFinite(unit.slave)
-                          ? ` (${text.t("unit_address", { slave: formatInteger(unit.slave, lang) })})`
+                          ? ` (${text.common("unit_address", { slave: formatInteger(unit.slave, lang) })})`
                           : "";
                         return html`
                           <option value=${unit.key} ?selected=${target === unit.key}>

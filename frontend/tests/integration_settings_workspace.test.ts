@@ -38,6 +38,7 @@ function makeRoom(
   return {
     key: "living",
     name: "Wohnzimmer",
+    profile_label: "M-WRG-II (-FC)",
     slave: 2,
     floor_name: "Erdgeschoss",
     has_humidity_sensor: true,
@@ -81,6 +82,7 @@ function makePayload(
       makeRoom({
         key: "office",
         name: "Büro",
+        profile_label: "M-WRG-S",
         slave: 3,
         floor_name: null,
         has_humidity_sensor: false,
@@ -88,6 +90,18 @@ function makePayload(
         surface_temperature_entity: null,
       }),
     ],
+    gateway: {
+      connected: true,
+      model_id: "BRDG-02EM23",
+      sw_version: "65332",
+      sw_build_date: "2023-10-18",
+      clock_status: "synced",
+      free_slot_count: 13,
+      free_slaves: [4, 5, 6],
+      max_units: 15,
+      self_test_running: false,
+    },
+    pairing: null,
     ...overrides,
   };
 }
@@ -131,6 +145,7 @@ function makeWorkspaceCtx(
     host,
     hass: makeMockHass({ callWS: async () => ({ found: false }) }),
     showHeader: true,
+    showSupportLinks: true,
     entryId: "entry_1",
     roomNavigationEnabled: true,
     hubPayload: makeDeviceConfigHubPayload({
@@ -161,10 +176,14 @@ function makeWorkspaceCtx(
     dirtySections: new Set(),
     dirtyCount: 0,
     reloadRecommended: false,
+    holdingOver: false,
+    pairingBadge: null,
+    unbindDisabled: false,
     widgetError: null,
     actionError: null,
     onSelectNode: vi.fn(),
     onSelectRoomSubpage: vi.fn(),
+    onOpenUnbindModal: vi.fn(),
     onToggleDevicesBranch: vi.fn(),
     onRetryWidget: vi.fn(),
     onReloadPage: vi.fn(),
@@ -768,19 +787,30 @@ describe("integration-settings-workspace", () => {
     const onCloseRoomMenu = vi.fn();
     const onRefreshUnit = vi.fn();
     const onCopyUnit = vi.fn();
+    const onOpenUnbindModal = vi.fn();
     const ctxRoom = makeWorkspaceCtx({
       activeNode: "room:living",
       roomSubpage: "keypad",
       roomMenuOpen: true,
       roomNavigationEnabled: true,
+      pairingBadge: { label: "Kopplung läuft", tone: "info" },
       onSelectNode,
       onSelectRoomSubpage,
       onToggleRoomMenu,
       onCloseRoomMenu,
       onRefreshUnit,
       onCopyUnit,
+      onOpenUnbindModal,
     });
     render(renderSettingsWorkspace(ctxRoom), container);
+
+    // Sidebar and mobile select reflect active pairing badge on Advanced & gateway.
+    expect(container.querySelector(".ig-ws-pairing-chip")?.textContent?.trim()).toBe(
+      "Kopplung läuft",
+    );
+    expect(
+      container.querySelector('#t1-ws-mobile-sel option[value="advanced"]')?.textContent,
+    ).toContain("Kopplung läuft");
 
     // Mobile section select & subpage select
     const mobileSel = container.querySelector<HTMLSelectElement>("#t1-ws-mobile-sel")!;
@@ -793,14 +823,14 @@ describe("integration-settings-workspace", () => {
     mobileSub.dispatchEvent(new Event("change"));
     expect(onSelectRoomSubpage).toHaveBeenCalledWith("schedule");
 
-    // Click overflow menu trigger and all 4 menu actions (refresh, copy, device page, open room)
+    // Click overflow menu trigger and all 5 menu actions (refresh, copy, device page, open room, unbind)
     container.querySelector<HTMLButtonElement>(".ig-ws-room-menu-btn")!.click();
     expect(onToggleRoomMenu).toHaveBeenCalledTimes(1);
 
     const menuItems = Array.from(
       container.querySelectorAll<HTMLElement>(".ig-ws-room-menu .mv-menu-item"),
     );
-    expect(menuItems).toHaveLength(4);
+    expect(menuItems).toHaveLength(5);
     menuItems[0].click();
     expect(onRefreshUnit).toHaveBeenCalledTimes(1);
 
@@ -814,18 +844,24 @@ describe("integration-settings-workspace", () => {
     expect(window.location.pathname).toBe("/config/devices/device/dev_living");
     menuItems[3].click();
     expect(navEvents.events.length).toBeGreaterThanOrEqual(2);
-    expect(onCloseRoomMenu).toHaveBeenCalledTimes(4);
+    expect(menuItems[4].classList.contains("is-danger")).toBe(true);
+    menuItems[4].click();
+    expect(onOpenUnbindModal).toHaveBeenCalledWith({ name: "Wohnzimmer", slave: 2 });
+    expect(onCloseRoomMenu).toHaveBeenCalledTimes(5);
 
-    // Render room detail pane for schedule subpage with entryId = null and room without floor/profile/device_url
+    // Render room detail pane for schedule subpage with entryId = null, no gateway/device_url/floor/profile,
+    // and muted pairingBadge tone.
     render(
       renderSettingsWorkspace(
         makeWorkspaceCtx({
           payload: makePayload({
+            gateway: null,
             rooms: [
               makeRoom(),
               makeRoom({
                 key: "office",
                 name: "Büro",
+                profile_label: "",
                 slave: 3,
                 floor_name: null,
                 has_humidity_sensor: false,
@@ -839,11 +875,46 @@ describe("integration-settings-workspace", () => {
           roomSubpage: "schedule",
           entryId: null,
           roomNavigationEnabled: false,
+          pairingBadge: { label: "Bereit", tone: "muted" },
+          holdingOver: true,
+          showSupportLinks: false,
         }),
       ),
       container,
     );
     expect(container.querySelector(".ig-ws-room-menu-btn")).toBeNull();
     expect(container.querySelector("mv-embedded-card-host")).not.toBeNull();
+    expect(container.querySelector(".ig-reload-banner.is-workspace")).not.toBeNull();
+    expect(container.querySelector(".ig-support-footer")).toBeNull();
+
+    // Schedule subpage for admin WITH gateway still shows overflow menu containing only Unbind (no leading divider).
+    render(
+      renderSettingsWorkspace(
+        makeWorkspaceCtx({
+          payload: makePayload({
+            rooms: [
+              makeRoom({
+                key: "office",
+                name: "Büro",
+                profile_label: "M-WRG-S",
+                slave: 3,
+                floor_name: null,
+                has_humidity_sensor: false,
+                volume_m3: null,
+                surface_temperature_entity: null,
+                device_url: null,
+              }),
+            ],
+          }),
+          activeNode: "room:office",
+          roomSubpage: "schedule",
+          roomMenuOpen: true,
+          roomNavigationEnabled: false,
+        }),
+      ),
+      container,
+    );
+    expect(container.querySelectorAll(".ig-ws-room-menu .mv-menu-item")).toHaveLength(1);
+    expect(container.querySelector(".ig-ws-room-menu .mv-menu-divider")).toBeNull();
   });
 });

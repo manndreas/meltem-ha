@@ -8,7 +8,6 @@
 
 import { css, html, LitElement, nothing, type TemplateResult } from "lit";
 import { renderDismissibleErrorBox, renderLiveRegion } from "../cards/chrome.ts";
-import { tCard } from "../cards/shared.ts";
 import {
   isPairingActive,
   type ParsedPairingCodeResult,
@@ -16,14 +15,15 @@ import {
   pairingProfileOptions,
   parsePairingCode,
   sanitizePairingCodeInput,
-} from "../cards/system_health/system-health-logic.ts";
+} from "../cards/integration_settings/gateway-pairing-logic.ts";
+import { tCard } from "../cards/shared.ts";
 import { IntervalController } from "../controllers/interval.ts";
 import { extractHaErrorMessage } from "../errors.ts";
 import { COMMON_UI_I18N, type CommonUiI18nKey } from "../generated/i18n/common.ts";
 import {
-  SYSTEM_HEALTH_CARD_I18N,
-  type SystemHealthCardI18nKey,
-} from "../generated/i18n/system_health.ts";
+  INTEGRATION_SETTINGS_CARD_I18N,
+  type IntegrationSettingsCardI18nKey,
+} from "../generated/i18n/integration_settings.ts";
 import type {
   GatewayPairingPayload,
   PairingModeKind,
@@ -583,8 +583,8 @@ export class MeltemPairingDialog extends LitElement {
     return this.shadowRoot?.querySelector<HTMLDialogElement>("dialog.mv-pd-dialog") ?? null;
   }
 
-  private _t(key: SystemHealthCardI18nKey, vars?: Record<string, string | number>): string {
-    return tCard(SYSTEM_HEALTH_CARD_I18N, this.lang, key, vars);
+  private _t(key: IntegrationSettingsCardI18nKey, vars?: Record<string, string | number>): string {
+    return tCard(INTEGRATION_SETTINGS_CARD_I18N, this.lang, key, vars);
   }
 
   private _common(key: CommonUiI18nKey, vars?: Record<string, string | number>): string {

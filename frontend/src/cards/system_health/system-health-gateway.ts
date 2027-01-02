@@ -1,6 +1,6 @@
 /**
- * Pure gateway KPI, management controls, confirm dialog, and shared section
- * templates for `custom:meltem-system-health-card`.
+ * Pure gateway KPI and shared section templates for
+ * `custom:meltem-system-health-card`.
  */
 
 import { html, nothing, type TemplateResult } from "lit";
@@ -8,9 +8,7 @@ import { html, nothing, type TemplateResult } from "lit";
 import type { CommonUiI18nKey } from "../../generated/i18n/common.ts";
 import type { SystemHealthCardI18nKey } from "../../generated/i18n/system_health.ts";
 import type {
-  GatewayPairingPayload,
   SystemHealthGatewayPayload,
-  SystemHealthPayload,
   SystemHealthUnitPayload,
   TransportErrorKind,
 } from "../../generated/ws_types.ts";
@@ -22,13 +20,12 @@ import {
   isFiniteNumber,
   safeDomId,
 } from "../../shared/format.ts";
+import { renderAlertRow, renderEntityChip } from "../chrome.ts";
 import {
-  chipToneClass,
-  renderAlertRow,
-  renderDismissibleErrorBox,
-  renderEntityChip,
-  renderLiveRegion,
-} from "../chrome.ts";
+  type BadgeTone,
+  formatGatewayHardwareSubtitle,
+  gatewayClockChipSpec,
+} from "../gateway_status.ts";
 import {
   type ChipTone,
   canNavigateRoom,
@@ -37,15 +34,7 @@ import {
   resolveRoomHref,
 } from "../shared.ts";
 import {
-  type BadgeTone,
-  formatGatewayHardwareSubtitle,
   formatRelativeAge,
-  gatewayClockChipSpec,
-  isPairingActive,
-  isPairingResumable,
-  pairingFailureKey,
-  pairingStatusLabelKey,
-  pairingStatusTone,
   successRateTone,
   transportErrorLabelKey,
   transportLabelKey,
@@ -55,11 +44,6 @@ import {
 export type LabelSpec =
   | { readonly commonKey: CommonUiI18nKey; readonly cardKey?: never }
   | { readonly cardKey: SystemHealthCardI18nKey; readonly commonKey?: never };
-
-export type GatewayConfirmModalState =
-  { readonly kind: "reboot" } | { readonly kind: "unbind"; readonly unit: SystemHealthUnitPayload };
-
-export type GatewayActionKind = "sync_tz" | "reboot" | "unbind";
 
 export interface SystemHealthTextHelper {
   readonly lang: string;
@@ -388,7 +372,7 @@ export function renderGatewaySection(opts: GatewaySectionOptions): TemplateResul
             clockSpec
               ? renderEntityChip(host, {
                   icon: clockSpec.icon,
-                  label: text.t(clockSpec.labelKey),
+                  label: text.common(clockSpec.labelKey),
                   tone: clockSpec.tone === "ok" && overallHealthy ? "subtle" : clockSpec.tone,
                 })
               : nothing
@@ -455,282 +439,5 @@ export function renderGatewaySection(opts: GatewaySectionOptions): TemplateResul
         onToggleErrorDetail: opts.onToggleErrorDetail,
       })}
     </section>
-  `;
-}
-
-export interface GatewayManagementOptions {
-  readonly data: SystemHealthPayload;
-  readonly gw: SystemHealthGatewayPayload;
-  readonly holdingOver: boolean;
-  readonly expanded: boolean;
-  readonly actionBusy: boolean;
-  readonly actionKind: GatewayActionKind | null;
-  readonly actionError: string | null;
-  readonly hasConfirmModal: boolean;
-  readonly acknowledgedPairingFailureKey: string | null;
-  readonly text: SystemHealthTextHelper;
-  readonly onToggle: () => void;
-  readonly onOpenPairing: () => void;
-  readonly onSyncGatewayTime: (entryId: string | null) => void;
-  readonly onOpenRebootConfirm: () => void;
-  readonly onDismissActionError: () => void;
-}
-
-export function renderGatewayManagementSection(
-  opts: GatewayManagementOptions,
-): TemplateResult | typeof nothing {
-  const {
-    data,
-    gw,
-    holdingOver,
-    expanded,
-    actionBusy,
-    actionKind,
-    actionError,
-    hasConfirmModal,
-    acknowledgedPairingFailureKey,
-    text,
-  } = opts;
-  if (!data.can_manage_gateway) return nothing;
-  const { lang } = text;
-  const pairing: GatewayPairingPayload | null = data.pairing;
-  const resumable = isPairingResumable(pairing);
-  const failureKey = pairingFailureKey(pairing);
-  const hasUnackedFailure = failureKey !== null && failureKey !== acknowledgedPairingFailureKey;
-  const showPairingStatus = (resumable || hasUnackedFailure) && pairing !== null;
-  const pairingActive = isPairingActive(pairing);
-  const selfTestRunning = data.self_test?.status === "running";
-  const gatewayOffline = gw.connected === false;
-  const freeSlots = isNonNegativeFinite(gw.free_slot_count) ? gw.free_slot_count : 0;
-  const maxUnits = isPositiveFinite(gw.max_units) ? gw.max_units : 15;
-  const pairingBadgeTone = showPairingStatus ? pairingStatusTone(pairing.status) : undefined;
-  const pairingBadgeText = showPairingStatus ? text.t(pairingStatusLabelKey(pairing.status)) : null;
-  const pairDisabled =
-    holdingOver ||
-    actionBusy ||
-    selfTestRunning ||
-    gatewayOffline ||
-    (!showPairingStatus && freeSlots === 0);
-  const otherActionsDisabled =
-    holdingOver || actionBusy || selfTestRunning || gatewayOffline || pairingActive;
-
-  return html`
-    <div class="mv-disclosure sh-disclosure">
-      <button
-        type="button"
-        class="mv-disclosure-btn sh-gw-mgmt-toggle"
-        aria-expanded=${expanded ? "true" : "false"}
-        aria-controls=${expanded ? "sh-gw-mgmt-panel" : nothing}
-        @click=${opts.onToggle}
-      >
-        <span class="mv-disclosure-left">
-          <ha-icon icon="mdi:router-wireless-settings" aria-hidden="true"></ha-icon>
-          <span>${text.t("gateway_mgmt_title")}</span>
-        </span>
-        <span class="mv-disclosure-right">
-          ${
-            pairingBadgeText
-              ? html`
-                  <span class="mv-chip is-compact${chipToneClass(badgeChipTone(pairingBadgeTone))}">
-                    ${pairingBadgeText}
-                  </span>
-                `
-              : html`
-                  <span class="mv-chip is-compact is-muted">
-                    ${text.t("gateway_mgmt_slots", {
-                      free: formatInteger(freeSlots, lang),
-                      max: formatInteger(maxUnits, lang),
-                    })}
-                  </span>
-                `
-          }
-          <ha-icon
-            class="sh-chevron ${expanded ? "open" : ""}"
-            icon="mdi:chevron-down"
-            aria-hidden="true"
-          ></ha-icon>
-        </span>
-      </button>
-
-      ${
-        expanded
-          ? html`
-              <div id="sh-gw-mgmt-panel" class="mv-disclosure-body">
-                <p class="sh-hint">${text.t("gateway_mgmt_hint")}</p>
-                ${
-                  selfTestRunning
-                    ? html`<p class="sh-hint">${text.t("gateway_mgmt_selftest_blocked")}</p>`
-                    : nothing
-                }
-                <div class="sh-gw-mgmt-actions">
-                  <button
-                    type="button"
-                    class="mv-btn-primary sh-gw-mgmt-pair"
-                    ?disabled=${pairDisabled}
-                    @click=${opts.onOpenPairing}
-                  >
-                    <ha-icon
-                      icon=${showPairingStatus ? "mdi:radio-tower" : "mdi:plus-circle-outline"}
-                      aria-hidden="true"
-                    ></ha-icon>
-                    <span>
-                      ${
-                        showPairingStatus && pairingBadgeText
-                          ? text.t("gateway_mgmt_resume_pairing", {
-                              status: pairingBadgeText,
-                            })
-                          : text.t("gateway_mgmt_pair_btn")
-                      }
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    class="mv-btn-secondary"
-                    data-action="sync-tz"
-                    ?disabled=${otherActionsDisabled}
-                    aria-busy=${actionKind === "sync_tz" ? "true" : nothing}
-                    @click=${() => opts.onSyncGatewayTime(data.entry_id)}
-                  >
-                    <ha-icon icon="mdi:update" aria-hidden="true"></ha-icon>
-                    <span>
-                      ${text.t(
-                        actionKind === "sync_tz"
-                          ? "gateway_mgmt_syncing_tz"
-                          : "gateway_mgmt_sync_tz_btn",
-                      )}
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    class="mv-btn-secondary is-danger"
-                    data-action="reboot"
-                    ?disabled=${otherActionsDisabled}
-                    aria-busy=${actionKind === "reboot" ? "true" : nothing}
-                    @click=${opts.onOpenRebootConfirm}
-                  >
-                    <ha-icon icon="mdi:restart" aria-hidden="true"></ha-icon>
-                    <span>
-                      ${text.t(
-                        actionKind === "reboot"
-                          ? "gateway_mgmt_rebooting"
-                          : "gateway_mgmt_reboot_btn",
-                      )}
-                    </span>
-                  </button>
-                </div>
-                ${renderLiveRegion({
-                  content:
-                    actionError && !hasConfirmModal
-                      ? renderDismissibleErrorBox(
-                          actionError,
-                          text.common("close"),
-                          opts.onDismissActionError,
-                          null,
-                        )
-                      : nothing,
-                  role: "alert",
-                  politeness: "assertive",
-                  extraClass: "sh-gw-mgmt-error",
-                })}
-              </div>
-            `
-          : nothing
-      }
-    </div>
-  `;
-}
-
-export interface GatewayConfirmModalOptions {
-  readonly entryId: string | null;
-  readonly modal: GatewayConfirmModalState | null;
-  readonly actionBusy: boolean;
-  readonly actionKind: GatewayActionKind | null;
-  readonly actionError: string | null;
-  readonly text: SystemHealthTextHelper;
-  readonly onCancelDialog: (ev: Event) => void;
-  readonly onCloseDialog: () => void;
-  readonly onCloseModal: () => void;
-  readonly onConfirmModal: (entryId: string | null) => void;
-  readonly onDismissModalError: () => void;
-}
-
-export function renderGatewayConfirmModal(opts: GatewayConfirmModalOptions): TemplateResult {
-  const { entryId, modal, actionBusy, actionKind, actionError, text } = opts;
-  const { lang } = text;
-  const title =
-    modal?.kind === "reboot"
-      ? text.t("gateway_mgmt_reboot_title")
-      : modal?.kind === "unbind"
-        ? text.t("unit_unbind_title", { unit: modal.unit.name })
-        : "";
-  const body =
-    modal?.kind === "reboot"
-      ? text.t("gateway_mgmt_reboot_body")
-      : modal?.kind === "unbind"
-        ? text.t("unit_unbind_body", {
-            unit: modal.unit.name,
-            address: text.t("unit_address", { slave: formatInteger(modal.unit.slave, lang) }),
-          })
-        : "";
-  const confirmLabel =
-    modal?.kind === "reboot"
-      ? text.t(actionKind === "reboot" ? "gateway_mgmt_rebooting" : "gateway_mgmt_reboot_confirm")
-      : modal?.kind === "unbind"
-        ? text.t(actionKind === "unbind" ? "unit_unbind_busy" : "unit_unbind_confirm")
-        : "";
-
-  return html`
-    <dialog
-      class="mv-dialog sh-confirm-dialog"
-      aria-labelledby=${modal ? "sh-confirm-dialog-title" : nothing}
-      aria-describedby=${modal ? "sh-confirm-dialog-body" : nothing}
-      @cancel=${opts.onCancelDialog}
-      @close=${opts.onCloseDialog}
-    >
-      ${
-        modal
-          ? html`
-              <div class="mv-dialog-surface">
-                <h1 id="sh-confirm-dialog-title" class="mv-dialog-title">${title}</h1>
-                <p id="sh-confirm-dialog-body" class="mv-dialog-body">${body}</p>
-                ${renderLiveRegion({
-                  content: actionError
-                    ? renderDismissibleErrorBox(
-                        actionError,
-                        text.common("close"),
-                        opts.onDismissModalError,
-                        null,
-                      )
-                    : nothing,
-                  role: "alert",
-                  politeness: "assertive",
-                  extraClass: "sh-dialog-error",
-                })}
-                <div class="mv-dialog-actions">
-                  <button
-                    type="button"
-                    class="mv-btn-secondary sh-dialog-cancel"
-                    ?autofocus=${true}
-                    ?disabled=${actionBusy}
-                    @click=${opts.onCloseModal}
-                  >
-                    ${text.common("cancel")}
-                  </button>
-                  <button
-                    type="button"
-                    class="mv-btn-secondary is-danger"
-                    data-action="confirm-modal"
-                    ?disabled=${actionBusy}
-                    aria-busy=${actionBusy ? "true" : nothing}
-                    @click=${() => opts.onConfirmModal(entryId)}
-                  >
-                    ${confirmLabel}
-                  </button>
-                </div>
-              </div>
-            `
-          : nothing
-      }
-    </dialog>
   `;
 }

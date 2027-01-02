@@ -88,6 +88,7 @@ from custom_components.meltem_ventilation.frontend.const import (
     WS_TYPE_DEVICE_CONFIG_HUB,
     WS_TYPE_FILTER_MAINTENANCE,
     WS_TYPE_HOUSE_OVERVIEW,
+    WS_TYPE_INTEGRATION_SETTINGS,
     WS_TYPE_REBOOT_GATEWAY,
     WS_TYPE_REFRESH_SCHEDULE,
     WS_TYPE_ROOM_OVERVIEW,
@@ -98,6 +99,7 @@ from custom_components.meltem_ventilation.frontend.const import (
     WS_TYPE_SUBSCRIBE_DEVICE_CONFIG_HUB,
     WS_TYPE_SUBSCRIBE_FILTER_MAINTENANCE,
     WS_TYPE_SUBSCRIBE_HOUSE_OVERVIEW,
+    WS_TYPE_SUBSCRIBE_INTEGRATION_SETTINGS,
     WS_TYPE_SUBSCRIBE_ROOM_OVERVIEW,
     WS_TYPE_SUBSCRIBE_SYSTEM_HEALTH,
     WS_TYPE_SUBSCRIBE_UNIT_SCHEDULE,
@@ -716,7 +718,8 @@ class TestWebSocketSecuritySurface:
         assert all(g["last_error"] is None for g in unit_health["read_groups"])
         assert all(w["last_error"] is None for w in unit_health["recent_writes"])
 
-        # Verify unit_schedule and device_config_hub also fail closed when admin is revoked.
+        # Verify unit_schedule, device_config_hub, and integration_settings also fail closed
+        # when admin is revoked.
         sched_conn = FakeWsConnection(is_admin=True)
         _, unsub_sched = ws_subscribe(
             hass, WS_TYPE_SUBSCRIBE_UNIT_SCHEDULE, conn=sched_conn, msg_id=12, unit="slave_2"
@@ -725,15 +728,32 @@ class TestWebSocketSecuritySurface:
         _, unsub_hub = ws_subscribe(
             hass, WS_TYPE_SUBSCRIBE_DEVICE_CONFIG_HUB, conn=hub_conn, msg_id=13
         )
+        settings_conn = FakeWsConnection(is_admin=True)
+        _, unsub_settings = ws_subscribe(
+            hass, WS_TYPE_SUBSCRIBE_INTEGRATION_SETTINGS, conn=settings_conn, msg_id=14
+        )
         assert sched_conn.events[-1][1]["can_manage"] is True
         assert hub_conn.events[-1][1]["can_manage"] is True
+        assert settings_conn.events[-1][1]["can_manage"] is True
+        assert settings_conn.events[-1][1]["pairing"] is not None
+        assert settings_conn.events[-1][1]["integration_url"] is not None
+        assert settings_conn.events[-1][1]["gateway_device_url"] is not None
+        assert settings_conn.events[-1][1]["rooms"][0]["device_url"] is not None
         sched_conn.user.is_admin = False
         hub_conn.user.is_admin = False
+        settings_conn.user.is_admin = False
         async_notify_frontend_update(hass, entry_id=entry.entry_id, room_key="slave_2")
         await _flush_coalesced()
         assert sched_conn.events[-1][1]["can_manage"] is False
         assert hub_conn.events[-1][1]["can_manage"] is False
+        revoked_settings = settings_conn.events[-1][1]
+        assert revoked_settings["can_manage"] is False
+        assert revoked_settings["pairing"] is None
+        assert revoked_settings["integration_url"] is None
+        assert revoked_settings["gateway_device_url"] is None
+        assert revoked_settings["rooms"][0]["device_url"] is None
 
+        unsub_settings()
         unsub_sched()
         unsub_hub()
         unsub_room()
@@ -994,14 +1014,17 @@ class TestWebSocketSecuritySurface:
         assert secret_code not in caplog.text
         assert gateway_qr not in caplog.text
 
-        # Admin SystemHealthPayload also never exposes forbidden secret keys or raw gateway MAC.
+        # Admin SystemHealthPayload and IntegrationSettingsPayload never expose forbidden secret
+        # keys or raw gateway MAC.
         health_admin = ws_call(hass, WS_TYPE_SYSTEM_HEALTH, is_admin=True)
-        pairing = health_admin["pairing"]
-        assert pairing is not None
-        for forbidden in ("app_setup_code", "r_code", "qr_code", "binding_serial"):
-            assert forbidden not in pairing
-        assert "gateway_mac" not in health_admin["gateway"]
-        assert "mac" not in health_admin["gateway"]
+        settings_admin = ws_call(hass, WS_TYPE_INTEGRATION_SETTINGS, is_admin=True)
+        for payload in (health_admin, settings_admin):
+            pairing = payload["pairing"]
+            assert pairing is not None
+            for forbidden in ("app_setup_code", "r_code", "qr_code", "binding_serial"):
+                assert forbidden not in pairing
+            assert "gateway_mac" not in payload["gateway"]
+            assert "mac" not in payload["gateway"]
 
     async def test_filter_maintenance_ws_commands_require_admin_and_fail_closed(
         self, hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch

@@ -1358,9 +1358,6 @@ describe("Meltem card WCAG 2.1 AA contrast in Light and Dark Home Assistant them
             );
           }
 
-          const supportPrefix = queryRequired(root, ".sh-support-prefix", `${mode} system_health`);
-          assertTextContrast(supportPrefix, sh.cardBg, `${mode} .sh-support-prefix`, sh.haCard);
-
           // Report a problem button link text & icons meet WCAG AA contrast
           const reportLink = queryRequired<HTMLAnchorElement>(
             root,
@@ -1425,54 +1422,6 @@ describe("Meltem card WCAG 2.1 AA contrast in Light and Dark Home Assistant them
           ] as const) {
             const el = queryRequired(root, selector, `${mode} system_health selftest`);
             assertTextContrast(el, sh.cardBg, `${mode} system_health ${selector}`, sh.haCard);
-          }
-
-          const extLink = queryRequired<HTMLAnchorElement>(
-            root,
-            ".sh-support-footer a.mv-ext-link",
-            `${mode} system_health`,
-          );
-          const extIcon = queryRequired<HTMLElement>(
-            extLink,
-            ".mv-ext-link-icon",
-            `${mode} system_health`,
-          );
-          assertTextContrast(extLink, sh.cardBg, `${mode} .mv-ext-link rest`, sh.haCard);
-          assertVisibleBox(extIcon, getComputedStyle(extIcon), `${mode} .mv-ext-link-icon rest`);
-          const restIconFg = renderedForeground(extIcon, sh.cardBg, sh.haCard);
-          const restIconBg = renderedBackground(extIcon, sh.cardBg, sh.haCard);
-          expect(
-            contrastRatio(restIconFg, restIconBg),
-            `${mode} .mv-ext-link-icon rest`,
-          ).toBeGreaterThanOrEqual(WCAG_NON_TEXT_RATIO);
-
-          const restLinkFg = renderedForeground(extLink, sh.cardBg, sh.haCard);
-          await userEvent.hover(extLink);
-          try {
-            await expect
-              .poll(() => {
-                flushCssTransitions(extLink);
-                return renderedForeground(extLink, sh.cardBg, sh.haCard);
-              })
-              .not.toEqual(restLinkFg);
-            flushCssTransitions(extLink);
-            flushCssTransitions(extIcon);
-            assertTextContrast(extLink, sh.cardBg, `${mode} .mv-ext-link hover`, sh.haCard);
-            const hoverIconFg = renderedForeground(extIcon, sh.cardBg, sh.haCard);
-            const hoverIconBg = renderedBackground(extIcon, sh.cardBg, sh.haCard);
-            expect(hoverIconFg, `${mode} .mv-ext-link-icon hover changes appearance`).not.toEqual(
-              restIconFg,
-            );
-            expect(
-              getComputedStyle(extIcon).opacity,
-              `${mode} .mv-ext-link-icon hover opacity`,
-            ).toBe("1");
-            expect(
-              contrastRatio(hoverIconFg, hoverIconBg),
-              `${mode} .mv-ext-link-icon hover`,
-            ).toBeGreaterThanOrEqual(WCAG_NON_TEXT_RATIO);
-          } finally {
-            await userEvent.unhover(extLink);
           }
         },
       );
@@ -1828,6 +1777,123 @@ describe("Meltem card WCAG 2.1 AA contrast in Light and Dark Home Assistant them
               `${mode} integration_settings_workspace ${sel}`,
               ws.haCard,
             );
+          }
+
+          // Open room overflow menu and verify danger Unbind menu item contrast (rest & hover)
+          queryRequired<HTMLButtonElement>(
+            root,
+            ".ig-ws-room-menu-btn",
+            `${mode} integration_settings_workspace room menu btn`,
+          ).click();
+          await ws.card.updateComplete;
+          const menuPanel = queryRequired<HTMLElement>(
+            root,
+            ".ig-ws-room-menu",
+            `${mode} integration_settings_workspace room menu`,
+          );
+          for (const anim of menuPanel.getAnimations()) {
+            anim.finish();
+          }
+          const dangerMenuItem = queryRequired<HTMLButtonElement>(
+            root,
+            ".ig-ws-room-menu .mv-menu-item.is-danger",
+            `${mode} integration_settings_workspace danger menu item`,
+          );
+          assertTextContrast(
+            dangerMenuItem,
+            ws.cardBg,
+            `${mode} .mv-menu-item.is-danger rest`,
+            ws.haCard,
+          );
+          await userEvent.hover(dangerMenuItem);
+          try {
+            flushCssTransitions(dangerMenuItem);
+            assertTextContrast(
+              dangerMenuItem,
+              ws.cardBg,
+              `${mode} .mv-menu-item.is-danger hover`,
+              ws.haCard,
+            );
+          } finally {
+            await userEvent.unhover(dangerMenuItem);
+          }
+
+          // Open Advanced & gateway node and verify danger Reboot & Unbind buttons + support footer external link contrast
+          const navBtns = Array.from(root.querySelectorAll<HTMLButtonElement>(".ig-ws-nav-btn"));
+          navBtns[3].click();
+          await ws.card.updateComplete;
+          assertTextContrast(
+            queryRequired(root, '[data-action="reboot"]', `${mode} ig reboot btn`),
+            ws.cardBg,
+            `${mode} ig [data-action="reboot"]`,
+            ws.haCard,
+          );
+          queryRequired<HTMLButtonElement>(
+            root,
+            ".ig-paired-toggle",
+            `${mode} ig paired toggle`,
+          ).click();
+          await ws.card.updateComplete;
+          assertTextContrast(
+            queryRequired(root, ".ig-paired-unbind-btn", `${mode} ig unbind btn`),
+            ws.cardBg,
+            `${mode} ig .ig-paired-unbind-btn`,
+            ws.haCard,
+          );
+
+          const supportPrefix = queryRequired(
+            root,
+            ".ig-support-prefix",
+            `${mode} integration_settings_workspace`,
+          );
+          assertTextContrast(supportPrefix, ws.cardBg, `${mode} .ig-support-prefix`, ws.haCard);
+
+          const extLink = queryRequired<HTMLAnchorElement>(
+            root,
+            ".ig-support-footer a.mv-ext-link",
+            `${mode} integration_settings_workspace`,
+          );
+          const extIcon = queryRequired<HTMLElement>(
+            extLink,
+            ".mv-ext-link-icon",
+            `${mode} integration_settings_workspace`,
+          );
+          assertTextContrast(extLink, ws.cardBg, `${mode} .mv-ext-link rest`, ws.haCard);
+          assertVisibleBox(extIcon, getComputedStyle(extIcon), `${mode} .mv-ext-link-icon rest`);
+          const restIconFg = renderedForeground(extIcon, ws.cardBg, ws.haCard);
+          const restIconBg = renderedBackground(extIcon, ws.cardBg, ws.haCard);
+          expect(
+            contrastRatio(restIconFg, restIconBg),
+            `${mode} .mv-ext-link-icon rest`,
+          ).toBeGreaterThanOrEqual(WCAG_NON_TEXT_RATIO);
+
+          const restLinkFg = renderedForeground(extLink, ws.cardBg, ws.haCard);
+          await userEvent.hover(extLink);
+          try {
+            await expect
+              .poll(() => {
+                flushCssTransitions(extLink);
+                return renderedForeground(extLink, ws.cardBg, ws.haCard);
+              })
+              .not.toEqual(restLinkFg);
+            flushCssTransitions(extLink);
+            flushCssTransitions(extIcon);
+            assertTextContrast(extLink, ws.cardBg, `${mode} .mv-ext-link hover`, ws.haCard);
+            const hoverIconFg = renderedForeground(extIcon, ws.cardBg, ws.haCard);
+            const hoverIconBg = renderedBackground(extIcon, ws.cardBg, ws.haCard);
+            expect(hoverIconFg, `${mode} .mv-ext-link-icon hover changes appearance`).not.toEqual(
+              restIconFg,
+            );
+            expect(
+              getComputedStyle(extIcon).opacity,
+              `${mode} .mv-ext-link-icon hover opacity`,
+            ).toBe("1");
+            expect(
+              contrastRatio(hoverIconFg, hoverIconBg),
+              `${mode} .mv-ext-link-icon hover`,
+            ).toBeGreaterThanOrEqual(WCAG_NON_TEXT_RATIO);
+          } finally {
+            await userEvent.unhover(extLink);
           }
         },
       );

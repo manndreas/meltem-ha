@@ -219,7 +219,7 @@
 
 | Feature | Usefulness | Usability Today | Potential | Action | Segment | Maturity | Maint. Cost | Risk | Notes |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Split-pane Settings workspace (`layout: "workspace"`) & standalone compact disclosures (`layout: "compact"`) | S | S | S | Keep | All / Admin | Verified | Med | Low | Unifies shared-validator Integration & Dashboard options (room sorting, DIN 1946-6 & external outdoor sensor, filter reminders, request throttling) with Device overview and auto-collapsing per-room flat subpages (`Keypad & intensive`, `App programs`, `Cross-ventilation`, `Standby & LEDs`, `Sensor curves`, `External 230 V input`, `Weekly schedule`). |
+| Split-pane Settings workspace (`layout: "workspace"`) & standalone compact disclosures (`layout: "compact"`) | S | S | S | Keep | All / Admin | Verified | Med | Low | Unifies shared-validator Integration & Dashboard options (room sorting, DIN 1946-6 & external outdoor sensor, filter reminders, admin **Gateway management & unit pairing** with `+ Pair unit` / `+ Pair first unit` Day-1 onboarding, `Sync timezone`, confirmed `Reboot gateway…`, collapsible **Paired ventilation units** unbind list, reload holdover, request throttling, and project support footer) with Device overview and auto-collapsing per-room subpages (`Keypad & intensive`, `App programs`, `Cross-ventilation`, `Standby & LEDs`, `Sensor curves`, `External 230 V input`, `Weekly schedule`, plus room `⋮` menu confirmed **Unbind from gateway…**). |
 
 #### `custom:meltem-device-config-hub-card`
 
@@ -237,7 +237,7 @@
 
 | Feature | Usefulness | Usability Today | Potential | Action | Segment | Maturity | Maint. Cost | Risk | Notes |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Gateway link telemetry, hardware/clock chips, admin **Gateway management & unit pairing**, auto-expanded per-unit health matrix, Unit self-test, Reset & **Report a problem** | S | S | S | Keep | Admin | Verified | Med | Low | System Health Option 1A: gateway HW subtitle + Clock/NTP chip, collapsed-by-default admin gateway disclosure (`+ Pair unit` / `+ Pair first unit` empty onboarding, `Sync timezone`, confirmed `Reboot gateway…`), per-unit confirmed `Unbind from gateway…`, reload holdover, Unit self-test, Reset counters, redacted GitHub **Report a problem** shortcut (`ADR-12`). |
+| Gateway link telemetry, hardware/clock chips, auto-expanded per-unit health matrix, Unit self-test, Reset & **Report a problem** | S | S | S | Keep | Admin | Verified | Med | Low | Read-only diagnostics cockpit: gateway HW subtitle + Clock/NTP chip, urgency-sorted auto-expanded per-unit read/write health, empty-gateway link to Settings, Unit self-test, Reset counters, and redacted GitHub **Report a problem** shortcut (`ADR-12`). |
 
 ### 2.4 Shared UI Primitives, Components & Controllers
 
