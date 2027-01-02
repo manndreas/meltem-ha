@@ -142,9 +142,8 @@ Source: `GW` 6.
   some reads may be served from a refreshed gateway snapshot
   ([../MELTEM.md](../MELTEM.md#rf-age-and-potentially-cached-room-responses-on-2026-10-21)).
   That radio hop is consistent with the slow, sequential gateway behaviour and
-  with the write-settle timing examined in
-  [../HARDWARE_BACKLOG.md](../HARDWARE_BACKLOG.md#hw-2--writes-block-the-whole-gateway-for-several-seconds)
-  (HW-2).
+  with the write-settle timing recorded in
+  [../MELTEM.md](../MELTEM.md#target-readback-and-measured-airflow).
 - Up to 15 units per gateway is the documented upper bound for the unit count
   read from `43901`.
 - Without DHCP the gateway falls back to `192.168.0.207`. This helps when

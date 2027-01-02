@@ -46,10 +46,14 @@ security issues.
   day-to-day ventilation. Static asset registration exposes only the compiled
   frontend bundle (`bundle/meltem-ventilation-strategy.js` and `bundle/chunks/`)
   and never overwrites foreign Lovelace dashboards or panels.
-- All 41 `meltem_ventilation/*` WebSocket commands (`frontend/ws_api.py`)
+- All 43 `meltem_ventilation/*` WebSocket commands (`frontend/ws_api.py`)
   comprise **21** non-admin-accessible strictly read-only commands (1 dashboard
   configuration command, 10 one-shot card queries, and 10 push subscriptions)
-  that perform zero Modbus I/O, plus **20** admin-only commands (**2**
+  that perform zero Modbus I/O, **2** public active-user cross-ventilation
+  favorite commands (`meltem_ventilation/save_cross_vent_favorite` and
+  `meltem_ventilation/delete_cross_vent_favorite`, requiring an active
+  authenticated Home Assistant user, storing up to 5 validated favorites per
+  config entry with zero Modbus I/O), plus **20** admin-only commands (**2**
   zero-Modbus-I/O integration-settings read/subscription commands and **18**
   control, configuration, commissioning, and maintenance mutations):
   - Integration & dashboard settings:
@@ -137,7 +141,9 @@ security issues.
   - `meltem_ventilation.set_airflow`,
     `meltem_ventilation.set_cross_ventilation`, and read-only cached
     `meltem_ventilation.get_schedule` (`refresh: false`, default)
-    (`services.py`)
+    (`services.py`), plus saving and deleting cross-ventilation favorites
+    (`meltem_ventilation/save_cross_vent_favorite` and
+    `meltem_ventilation/delete_cross_vent_favorite` in `frontend/ws_api.py`)
 - **Admin-only entities (`Unauthorized` for non-admin interactive users):**
   - Writing unit configuration settings (`MeltemControlSettingNumber`,
     `MeltemExternalInputNumber`, and `MeltemDeviceSettingNumber` in
@@ -150,7 +156,8 @@ security issues.
     `_MeltemAdminGatewayButton` to block both the gateway action and pre-auth
     `ButtonEntity` press-timestamp mutation until admin verification succeeds
 - **Admin-only service actions & WebSocket commands (`Unauthorized` for
-  non-admin interactive users):**
+  non-admin interactive users; 12 of the 15 service actions plus 20 admin-only
+  WebSocket commands):**
   - Reading, subscribing to, or updating integration and dashboard settings
     (`meltem_ventilation/integration_settings`,
     `meltem_ventilation/subscribe_integration_settings`, and
@@ -158,7 +165,8 @@ security issues.
   - Exporting Lovelace dashboard YAML/JSON configuration
     (`meltem_ventilation.export_dashboard_config` in `services.py`)
   - Running or cancelling per-unit self-tests
-    (`meltem_ventilation.run_self_test` in `services.py`, and
+    (`meltem_ventilation.run_self_test` and
+    `meltem_ventilation.cancel_self_test` in `services.py`, and
     `meltem_ventilation/start_self_test` / `meltem_ventilation/cancel_self_test`
     in `frontend/ws_api.py`)
   - Acknowledging intermediate filter check reminders
@@ -255,28 +263,17 @@ security issues.
 
 ### Developer Deploy Tooling (`tools/deploy_ha.py`)
 
-- The repository-only CLI (`tools/deploy_ha.py`, backed by `tools/_ha_deploy/`,
-  not packaged in releases) installs or updates the local integration (and
-  optionally syncs `blueprints/automation/meltem_ventilation/` via
-  `--blueprints`) or restores official GitHub Releases over SSH or a local
-  mounted Home Assistant config directory.
+- The streamlined repository-only CLI (`tools/deploy_ha.py`, not packaged in
+  releases) installs or updates the local integration (and optionally syncs
+  `blueprints/automation/meltem_ventilation/` via `--blueprints`) or restores
+  official GitHub Releases over SSH or a local mounted Home Assistant config
+  directory. It runs in dry-run mode by default unless `--apply` is passed.
 - It reads SSH and optional Home Assistant REST API credentials from a local
   gitignored `.env` file (see [`.env.example`](./.env.example); use
-  `chmod 600 .env`). `.env` loading rejects symbolic links (`O_NOFOLLOW`),
-  non-regular files, world-writable files, control characters, and files larger
-  than `1 MiB`.
-- SSH transport enforces host-key verification (`yes` or `accept-new`;
-  disabling verification is disallowed) and disables TTY/agent/X11/port
-  forwarding. Authenticated Home Assistant API calls block all HTTP redirects
-  (`NoRedirectHandler`) to prevent token leakage, enforce TLS `>= 1.2` with
-  certificate verification enabled by default, warn explicitly on non-loopback
-  cleartext `http://` URLs or `HA_VERIFY_TLS=false`, and redact tokens,
-  passwords, and ANSI/VT terminal escapes from error and log output.
-- Archive packaging and extraction reject path traversal, symlinks, special
-  files, excessive file counts/sizes, and compression bombs
-  (`MAX_COMPRESSION_RATIO = 100.0`), and apply updates via same-filesystem
-  atomic directory swaps with pre-deploy backups. Archive traversal, argument
-  injection, or credential leakage in repository tooling is in scope.
+  `chmod 600 .env`), enforces SSH host-key verification, uses TLS verification
+  by default on Home Assistant REST API requests, and redacts credentials from
+  error output. Argument injection, path traversal, or credential leakage in
+  repository tooling is in scope.
 
 ## Out of Scope
 

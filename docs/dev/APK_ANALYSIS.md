@@ -76,7 +76,6 @@ setup module are unchanged from 1.17:
 
 See also [APP_CATALOG.md](APP_CATALOG.md) for the existing product and sensor
 analysis, [MELTEM.md](MELTEM.md) for actual gateway measurements,
-[SETTING_RE_BACKLOG.md](SETTING_RE_BACKLOG.md) for local setting experiments,
 and [reference/app.md](reference/app.md) for the manufacturer's app manual.
 Manufacturer facts and static app findings must not be conflated.
 
@@ -127,10 +126,9 @@ inventory.
    [Gateway discovery and setup](#gateway-discovery-and-setup-on-the-local-network)
    and **JS 813**.
 8. Opening the app's Settings page selects up to 20 tags one after another
-   through `40911` and reads each through `40901`. This is a plausible,
-   unconfirmed explanation for the changing local `40901` readings in
-   [SETTING_RE_BACKLOG.md](SETTING_RE_BACKLOG.md). See
-   [Settings and parameter tags](#settings-and-parameter-tags).
+   through `40911` and reads each through `40901` (later confirmed locally in
+   [MELTEM.md](MELTEM.md#local-parameter-tag-protocol-40911409014094940954-on-2026-12-29)).
+   See [Settings and parameter tags](#settings-and-parameter-tags).
 9. The app labels `41000` as extract air (`Abluft`) and `41004` as exhaust air
    (`Fortluft`), pairs `41000` with extract humidity `41006`, and classifies
    sub-modes `16/80/48` (automatic), `144/208/176` (CO2) and `112` (humidity).
@@ -870,8 +868,8 @@ With equal sides in mode `4`, for example `[4, 205, 205]`, no button lights
 up. Night (`3/226`), interval (`3/231`) and temperature (`2/224`) light no
 button; the overview shows them as a text banner, evaluated from
 `41100/41101` only. The BOOST fallback is consistent with the observed local
-`41100..41102 = [0, 0, 0]` during intensive ventilation; see
-[HW-1](HARDWARE_BACKLOG.md#hw-1--intensive-shadow-registers-survive-a-power-off-write).
+`41100..41102 = [0, 0, 0]` during intensive ventilation (resolved `HW-1`,
+recorded in [MELTEM.md](MELTEM.md#reverse-engineered-app-preset-behavior)).
 
 Gating and limits:
 
@@ -912,9 +910,9 @@ with `[4, 0, 0]` was not checked.
 This settles the app side of
 [TD-09](TECHNICAL_DEBT.md#td-09--shortcut-configuration-in-the-shadow-ranges-511xx--520xx):
 the app's own shortcut airflows live on the phone and are sent with each
-command. Whether the unit treats `200 + n` linearly over the whole range is
-still the open question in
-[HW-3](HARDWARE_BACKLOG.md#hw-3--ambiguous-encoding-above-200-in-the-unbalanced-target-registers).
+command. Live `W-11` testing later confirmed linear `200 + n` encoding across
+the range (resolved `HW-3`, recorded in
+[MELTEM.md](MELTEM.md#reverse-engineered-app-preset-behavior)).
 
 ### Legacy mode word `41113` / `41133`
 
@@ -957,9 +955,8 @@ Local values fit the app's layout as a correlation, not as established
 semantics: `425` (`0x01A9`) on units in LOW, MED or HIGH decodes to mode `1`
 with speed `0`, and `1449` (`0x05A9`) on slave `4` while it reported
 `[4, 0, 228]` decodes to mode `5` (`OM_CROSS_AIR_SMT_OUT`); see
-[MELTEM.md](MELTEM.md#app-derived-register-survey-on-2026-11-03) and
-[the slave 4 read](measurements/2026-10-09/pe-compare-slave4.txt). The
-follow-up is [HW-12](HARDWARE_BACKLOG.md#hw-12--legacy-mode-word-41113).
+[MELTEM.md](MELTEM.md#app-derived-register-survey-on-2026-11-03) (resolved
+`HW-12`, raw slave 4 capture preserved in git history).
 
 ### Time-program switch
 
@@ -1063,8 +1060,9 @@ UI sends `round(displayValue / stepTag)`; on read it multiplies the raw value
 by that scale, with signed-16-bit interpretation where the minimum is
 negative, and rounds the result to the step's decimals. Concurrency can race
 the shared tag selector, and no local availability of these addresses
-follows from the cloud protocol. The previously attempted local checks are
-described in [SETTING_RE_BACKLOG.md](SETTING_RE_BACKLOG.md).
+follows from the cloud protocol alone. Local verification of `40911`/`40901`/
+`40949`/`40954` is recorded in
+[MELTEM.md](MELTEM.md#local-parameter-tag-protocol-40911409014094940954-on-2026-12-29).
 
 ### What the app settings screen does
 
@@ -1140,10 +1138,11 @@ that page one after another, each with its own `40911` selector write and
 The Settings page reads `42001..42005, 42000` in parallel. Merely opening the
 page therefore causes 20 selector writes on an M-WRG-II unit. The page ends
 with tags `9` (default 20), `10` (default 1) and `76` (default 1), and a save
-does not cancel a tag read already in progress. This could explain the local
-`40901` values `1` and `20` that did not match the setting just changed in
-[SETTING_RE_BACKLOG.md](SETTING_RE_BACKLOG.md#2026-10-16--local-keypad-readback-on-slave-4);
-the link is a static hypothesis that needs a capture.
+does not cancel a tag read already in progress. This explains the local
+`40901` values `1` and `20` observed during the 2026-10-16 keypad readback
+session (historical RE log preserved in git history; local `40911` selector
+protocol later verified in
+[MELTEM.md](MELTEM.md#local-parameter-tag-protocol-40911409014094940954-on-2026-12-29)).
 
 A multi-unit selection reads nothing. It always uses the M-WRG-II catalog and
 shows catalog defaults: `60/10/60/600/10/60` for the six registers and
@@ -1809,15 +1808,11 @@ error fields. This has no visible effect once the first error check has run.
 - The integration already decodes the app's sensor sub-modes `16/48/80`,
   `112` and `144/176/208` and uses the same absolute-humidity formula; the
   re-analysis requires no code change.
-- Read-only hardware follow-ups: the `41113` mode word
-  ([HW-12](HARDWARE_BACKLOG.md#hw-12--legacy-mode-word-41113)), the
-  temporary override registers `41103..41105` for intensive detection
-  ([HW-13](HARDWARE_BACKLOG.md#hw-13--temporary-override-status-4110341105)),
-  `40101` for detecting a silent unit
-  ([HW-14](HARDWARE_BACKLOG.md#hw-14--detecting-a-silent-unit-through-40101)),
-  the app program codes and `41106`
-  (implemented in `mode_codec.py`, see
-  [HW-13](HARDWARE_BACKLOG.md#hw-13--temporary-override-status-4110341105)),
+- Read-only hardware follow-ups (subsequently verified on `M-WRG-II` and
+  recorded in [MELTEM.md](MELTEM.md)): the `41113` mode word (resolved `HW-12`),
+  the temporary override registers `41103..41105` for intensive detection
+  (resolved `HW-13`), `40101` for detecting a silent unit (resolved `HW-14`),
+  the app program codes and `41106` (implemented in `mode_codec.py`),
   and the settings-page selector hypothesis for `40901`
   ([H-12](LIVE_GATEWAY_TESTS.md#h-12--app-settings-page-and-40901)).
 - Changes already made from this analysis: the tools in `tools/` refuse reads

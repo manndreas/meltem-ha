@@ -12,8 +12,7 @@ are kept separate:
 - [../MELTEM.md](../MELTEM.md): observed register behaviour and traced writes
 - [../DEVELOPER.md](../DEVELOPER.md): implementation notes and the decisions
   behind them
-- [../HARDWARE_BACKLOG.md](../HARDWARE_BACKLOG.md),
-  [../SETTING_RE_BACKLOG.md](../SETTING_RE_BACKLOG.md): open measurements
+- [../HARDWARE_BACKLOG.md](../HARDWARE_BACKLOG.md): open measurements
 - [../LIVE_GATEWAY_TESTS.md](../LIVE_GATEWAY_TESTS.md): how to measure them
 
 ## Contents
@@ -168,18 +167,13 @@ installation manuals `2400253` (`M-WRG-II`) and `2400269` (`M-WRG-S`),
 
 These are cross-references only; current item status and hardware decisions live
 in [../HARDWARE_BACKLOG.md](../HARDWARE_BACKLOG.md),
-[../TECHNICAL_DEBT.md](../TECHNICAL_DEBT.md), [../IDEAS.md](../IDEAS.md),
-and [../SETTING_RE_BACKLOG.md](../SETTING_RE_BACKLOG.md).
+[../TECHNICAL_DEBT.md](../TECHNICAL_DEBT.md), and [../IDEAS.md](../IDEAS.md).
 
 | Item | What the documents say | Details |
 | --- | --- | --- |
-| HW-1 intensive registers after power-off | Intensive ventilation ends on its own after a configurable duration (ID 12, 0-240 min, default 15) and resumes the previous program. Register behaviour is not documented. | [functions.md](functions.md#ventilation-programs-and-default-airflows), [device-parameters.md](device-parameters.md) |
-| HW-2 write settle time | Gateway and units communicate over 868.3 MHz radio. No timing guidance beyond the RTU frame rules. Observed: [MELTEM.md](../MELTEM.md#target-readback-and-measured-airflow). | [gateway.md](gateway.md), [modbus.md](modbus.md#frame-requirements) |
-| HW-3 encoding above 200 | Supply-only and extract-only airflows are stored device parameters (IDs 42-47; `M-WRG-II` defaults 50 / 0). No raw encoding is documented. | [device-parameters.md](device-parameters.md) |
-| HW-4 five-register mode block | Reading `41120..41124` is not documented at all. | [modbus.md](modbus.md#not-documented) |
-| TD-09 shortcut configuration | The app stores airflows for "Abluftbetrieb" / "Zuluftbetrieb"; InControl uses IDs 42-47. | [app.md](app.md), [device-parameters.md](device-parameters.md) |
+| HW-4 five-register mode block | Reading `41120..41124` is not documented at all (`M-WRG-S` / sensor-mode status capture still open). | [modbus.md](modbus.md#not-documented) |
+| TD-09 shortcut configuration | The app stores airflows for "Abluftbetrieb" / "Zuluftbetrieb"; InControl uses IDs 42-47 (device parameters `42..47` now ship via `40911`/`40949`). | [app.md](app.md), [device-parameters.md](device-parameters.md) |
 | TD-10 `PRODUCT_ID` decoding | `116852` / `VMD-22RPS44` match no article number or text in any document. | [models.md](models.md#article-numbers) |
-| Setting RE: intensive and keypad families | Documented as persistent device parameters 11-15 and 44-45, without a Modbus mapping. | [device-parameters.md](device-parameters.md#relevance-for-this-integration) |
 
 ## Discrepancies between documents and the integration
 

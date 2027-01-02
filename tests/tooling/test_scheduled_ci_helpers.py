@@ -789,13 +789,9 @@ class TestCLISubcommands:
                     "--marker-key",
                     "beta-2027.1.0b0",
                     "--pytest-result",
-                    "failure",
+                    "success",
                     "--hassfest-result",
                     "success",
-                    "--frontend-browser-result",
-                    "success",
-                    "--log-file",
-                    str(log_path),
                     "--repo",
                     "manndreas/meltem-ha",
                     "--summary-file",
@@ -805,7 +801,9 @@ class TestCLISubcommands:
             )
             == 0
         )
-        assert summary_path.is_file()
+        summary_text = summary_path.read_text(encoding="utf-8")
+        assert "Passed" in summary_text
+        assert "frontend_browser" not in summary_text
 
         lychee_file = tmp_path / "lychee-report.json"
         lychee_file.write_text(
@@ -947,6 +945,20 @@ class TestWorkflowAndLycheeConfig:
         for pattern in excludes:
             assert isinstance(pattern, str)
             re.compile(pattern)
+
+    def test_ha_compat_workflow_drops_frontend_browser_and_enables_uv_cache(self) -> None:
+        ha_compat = yaml.safe_load(
+            (_REPO_ROOT / ".github" / "workflows" / "ha-compat.yml").read_text(encoding="utf-8")
+        )
+        assert "frontend-browser" not in ha_compat["jobs"]
+        for job_key in ("pytest-beta", "pytest-dev"):
+            uv_steps = [
+                s
+                for s in ha_compat["jobs"][job_key]["steps"]
+                if str(s.get("uses", "")).startswith("astral-sh/setup-uv@")
+            ]
+            assert len(uv_steps) == 1
+            assert uv_steps[0]["with"].get("enable-cache") is True
 
 
 class TestSecurityHardening:

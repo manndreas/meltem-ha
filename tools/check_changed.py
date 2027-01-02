@@ -12,7 +12,9 @@ import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import BinaryIO, Final, Literal, TextIO
+from typing import Final, TextIO
+
+from tools._gh_actions import append_text_nofollow, emit_github_outputs, resolve_env_path
 
 REPO_ROOT: Final = Path(__file__).resolve().parent.parent
 _EXIT_USAGE: Final = 2
@@ -33,13 +35,17 @@ _GLOBAL_RE: Final = re.compile(
     r"|package\.json"
     r"|package-lock\.json"
     r"|Makefile"
+    r"|tools/_gh_actions\.py"
     r"|tools/check_changed\.py"
     r"|tools/ci_helpers\.py"
     r")$"
 )
-_HA_META_RE: Final = re.compile(r"^(custom_components/|blueprints/|hacs\.json$|README\.md$)")
+_HA_META_RE: Final = re.compile(
+    r"^(custom_components/|blueprints/|hacs\.json$|README\.md$|LICENSE$)"
+)
 _PYTHON_RE: Final = re.compile(
-    r"^(blueprints/|custom_components/|tests/|tools/|\.github/.*\.ya?ml$|hacs\.json$|CHANGELOG\.md$)"
+    r"^(blueprints/|custom_components/|tests/|tools/|\.github/.*\.ya?ml$|"
+    r"hacs\.json$|CHANGELOG\.md$|\.lychee\.toml$|\.env\.example$|LICENSE$)"
 )
 _DOCS_ONLY_PY_RE: Final = re.compile(r"(?:\.md$|^docs/)")
 _DOCS_ONLY_PYTEST_TARGETS: Final[tuple[str, ...]] = ("tests/tooling/test_docs_links.py",)
@@ -49,7 +55,8 @@ _FRONTEND_RE: Final = re.compile(
     r"custom_components/meltem_ventilation/strings\.json$|"
     r"custom_components/meltem_ventilation/translations/|"
     r"custom_components/meltem_ventilation/locale/|"
-    r"tools/_codegen\.py$|tools/generate_ws_types\.py$|tools/sync_translations\.py$)|\.m?js$"
+    r"tools/_atomic_io\.py$|tools/_codegen\.py$|"
+    r"tools/generate_ws_types\.py$|tools/sync_translations\.py$)|\.m?js$"
 )
 _BROWSER_RE: Final = re.compile(
     r"^(frontend/src/|frontend/tests/(?:browser|helpers)/|"
@@ -157,22 +164,6 @@ def _open_nofollow_text(path: Path) -> TextIO:
         raise
 
 
-def _open_nofollow_binary(
-    path: Path,
-    flags: int,
-    mode: int,
-    file_mode: Literal["rb", "r+b"],
-) -> BinaryIO:
-    """Open ``path`` in binary mode without following symlinks."""
-    fd = os.open(path, flags | _O_NOFOLLOW | _O_BINARY, mode)
-    try:
-        return os.fdopen(fd, file_mode)
-    except BaseException:
-        with contextlib.suppress(OSError):
-            os.close(fd)
-        raise
-
-
 def _read_text_nofollow(path: Path) -> str:
     """Read UTF-8 text from ``path`` without following symlinks."""
     with _open_nofollow_text(path) as fh:
@@ -181,23 +172,15 @@ def _read_text_nofollow(path: Path) -> str:
 
 def _starts_with_shebang(path: Path) -> bool:
     """Read at most 2 bytes without following symlinks and report whether ``path`` starts with ``#!``."""
-    with _open_nofollow_binary(path, os.O_RDONLY, 0, "rb") as fh:
+    fd = os.open(path, os.O_RDONLY | _O_NOFOLLOW | _O_BINARY)
+    try:
+        fh = os.fdopen(fd, "rb")
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.close(fd)
+        raise
+    with fh:
         return fh.read(2) == b"#!"
-
-
-def _append_text_nofollow(path: Path, content: str) -> None:
-    """Append UTF-8 text to ``path`` without following symlinks, preserving line boundaries."""
-    if path.is_symlink():
-        raise OSError(f"Refusing to write through symlink: {path}")
-    flags = os.O_RDWR | os.O_CREAT | os.O_APPEND
-    payload = content.encode("utf-8", errors="replace")
-    with _open_nofollow_binary(path, flags, 0o600, "r+b") as handle:
-        handle.seek(0, os.SEEK_END)
-        if handle.tell() > 0:
-            handle.seek(-1, os.SEEK_END)
-            if handle.read(1) != b"\n":
-                payload = b"\n" + payload
-        handle.write(payload)
 
 
 def _validate_git_ref(ref: str, *, label: str) -> str:
@@ -476,12 +459,8 @@ def _resolve_ci_changed(options: _Options) -> list[str]:
 
 
 def _emit_github_outputs(scopes: Mapping[str, bool]) -> None:
-    lines = [f"{key}={'true' if scopes[key] else 'false'}" for key in _SCOPE_ORDER]
-    output_path = os.environ.get("GITHUB_OUTPUT", "").strip()
-    if output_path:
-        _append_text_nofollow(Path(output_path), "\n".join(lines) + "\n")
-    for line in lines:
-        print(line)
+    entries = {key: "true" if scopes[key] else "false" for key in _SCOPE_ORDER}
+    emit_github_outputs(entries, resolve_env_path(None))
 
 
 def _format_stale_screenshot_summary(ui_changed: Sequence[str]) -> str:
@@ -506,7 +485,7 @@ def _format_stale_screenshot_summary(ui_changed: Sequence[str]) -> str:
 
 def _emit_screenshot_staleness(changed: Sequence[str]) -> None:
     ui_changed = stale_screenshot_files(changed)
-    summary_path = os.environ.get("GITHUB_STEP_SUMMARY", "").strip()
+    summary_path = resolve_env_path(None, "GITHUB_STEP_SUMMARY")
     if ui_changed:
         print(
             "::notice title=Screenshots may be stale::UI, dashboard, or locale files changed "
@@ -516,8 +495,8 @@ def _emit_screenshot_staleness(changed: Sequence[str]) -> None:
     else:
         summary = "Screenshot staleness check: no unreflected UI/locale changes detected.\n"
 
-    if summary_path:
-        _append_text_nofollow(Path(summary_path), summary)
+    if summary_path is not None:
+        append_text_nofollow(summary_path, summary)
 
 
 def _run_make(targets: Sequence[str], *, quiet: bool) -> int:

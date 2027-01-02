@@ -23,6 +23,17 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import IO, Final, Literal, override
 
+from tools._gh_actions import (
+    SHA_RE as _SHA_RE,
+)
+from tools._gh_actions import (
+    emit_github_outputs as _emit_github_outputs,
+)
+from tools._gh_actions import (
+    resolve_env_path,
+    validate_repo,
+)
+
 REPO_ROOT: Final = Path(__file__).resolve().parent.parent
 DEFAULT_PYPROJECT_PATH: Final = REPO_ROOT / "pyproject.toml"
 
@@ -69,8 +80,6 @@ EXCLUDED_COMPAT_DEV_PACKAGES: Final[frozenset[str]] = frozenset(
     }
 )
 
-_REPO_RE: Final = re.compile(r"^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$")
-_SHA_RE: Final = re.compile(r"^[0-9a-f]{40}$")
 _MARKER_KEY_RE: Final = re.compile(r"^[A-Za-z0-9._+-]+$")
 _DOMAIN_RE: Final = re.compile(r"^[a-z0-9_]+$")
 _HA_PIN_RE: Final = re.compile(r"^homeassistant==([0-9A-Za-z._+-]+)$")
@@ -184,30 +193,12 @@ class IssueAction:
 
 
 def _resolve_optional_path(explicit: str | None, env_var: str) -> Path | None:
-    raw = os.environ.get(env_var, "") if explicit is None else explicit
-    cleaned = raw.strip()
-    return Path(cleaned) if cleaned else None
+    return resolve_env_path(explicit, env_var)
 
 
 def emit_github_outputs(entries: Mapping[str, str], github_output: Path | None) -> None:
     """Write ``key=value`` lines to ``GITHUB_OUTPUT`` when configured and echo to stdout."""
-    lines: list[str] = []
-    for key, value in entries.items():
-        if "\n" in key or "\r" in key or "\n" in value or "\r" in value:
-            raise ScheduledCIError(f"Invalid newline in GitHub output entry {key!r}.")
-        lines.append(f"{key}={value}")
-
-    if github_output is not None:
-        try:
-            with github_output.open("a", encoding="utf-8") as handle:
-                handle.write("\n".join(lines) + "\n")
-        except OSError as exc:
-            raise ScheduledCIError(
-                f"Failed to write GITHUB_OUTPUT ({github_output}): {exc}"
-            ) from exc
-
-    for line in lines:
-        print(line)
+    _emit_github_outputs(entries, github_output, error_type=ScheduledCIError)
 
 
 def write_step_summary(markdown: str, summary_path: Path | None) -> None:
@@ -224,10 +215,7 @@ def write_step_summary(markdown: str, summary_path: Path | None) -> None:
 
 
 def _validate_repo(repo: str) -> str:
-    cleaned = repo.strip()
-    if not _REPO_RE.fullmatch(cleaned) or ".." in cleaned:
-        raise ScheduledCIError(f"Invalid GitHub repository {repo!r}; expected 'owner/name'.")
-    return cleaned
+    return validate_repo(repo, error_type=ScheduledCIError)
 
 
 def _validate_marker_key(marker_key: str) -> str:
@@ -1723,8 +1711,12 @@ def _dispatch_ha_report(args: argparse.Namespace) -> int:
     job_results = {
         "pytest": _env_or_arg(args.pytest_result, "PYTEST_RESULT"),
         "hassfest": _env_or_arg(args.hassfest_result, "HASSFEST_RESULT"),
-        "frontend_browser": _env_or_arg(args.frontend_browser_result, "FRONTEND_BROWSER_RESULT"),
     }
+    frontend_browser_result = _env_or_arg(
+        args.frontend_browser_result, "FRONTEND_BROWSER_RESULT"
+    ).strip()
+    if frontend_browser_result:
+        job_results["frontend_browser"] = frontend_browser_result
     excerpt = ""
     if args.log_file is not None and args.log_file.is_file():
         excerpt = extract_log_excerpt(args.log_file.read_text(encoding="utf-8", errors="replace"))

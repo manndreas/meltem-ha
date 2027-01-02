@@ -89,7 +89,7 @@ Urgency-sorted filter countdowns, change history, Meltem filter guide, gateway l
 
 - Home Assistant `2026.12.3` or newer
 - Meltem `M-WRG-GW` gateway (with paired units or brand-new with `0` units)
-- Data-capable USB cable to the Home Assistant host, or a local TCP bridge (**RTU over TCP** port `5020`, or experimental **Modbus TCP / MBAP** port `502`)
+- Direct USB connection via a data-capable micro-USB-B cable to the gateway's built-in USB serial bridge (no external RS-485 converter needed; `19200 8E1` is configured automatically), or a local network bridge such as a Raspberry Pi running `ser2net` or an ESP32/ESPHome stream server (**RTU over TCP** port `5020`, or experimental **Modbus TCP / MBAP** port `502`)
 
 ### Install
 
@@ -124,7 +124,7 @@ Pick the profile matching your unit's series and sensor suffix (`-F`, `-FC`, or 
 
 ## Automations and Blueprints
 
-Meltem Modbus provides **14 service actions** (airflow, cross-ventilation, schedules, device settings, self-test, gateway time/reboot, dashboard export) plus native **Filter change due** and **Filter check recommended** triggers and conditions — documented in [Control Behavior & Service Actions](./docs/CONTROLS.md) and [Automation Examples](./docs/AUTOMATION_EXAMPLES.md).
+Meltem Modbus provides **15 service actions** (airflow, cross-ventilation, schedules, device settings, self-test start/cancel, gateway time/reboot, dashboard export) plus native **Filter change due** and **Filter check recommended** triggers and conditions — documented in [Control Behavior & Service Actions](./docs/CONTROLS.md) and [Automation Examples](./docs/AUTOMATION_EXAMPLES.md).
 
 Import ready-made blueprints tuned for the gateway's 868.3 MHz radio link:
 

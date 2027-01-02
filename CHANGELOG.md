@@ -492,6 +492,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   override/clock notices and 2-step switchpoint deletion, and upgraded the
   Climate Chart with 16-room band-and-focus view, touch scroll deadzone,
   server-timezone handling, and unified imperial/metric units.
+- **Documentation & setup guidance:** Added direct USB and RTU-over-TCP
+  gateway connection instructions to the setup guide, corrected the
+  filter-change condition empty-target documentation, and aligned dashboard,
+  controls, diagnostics, and security guides with the current cards and
+  services.
 
 ## [6.0.2] - 2026-12-18
 

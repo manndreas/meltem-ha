@@ -6,8 +6,7 @@ the Python tools also run on Linux/POSIX from the repository root with
 `.venv/bin/python` and a port such as `/dev/ttyACM0` or `/dev/serial/by-id/...`.
 Adapt only the shell-specific loops, paths, and process-control commands. The
 plan checks the hardware assumptions the integration relies on and works through
-the open items in [HARDWARE_BACKLOG.md](HARDWARE_BACKLOG.md) (HW-1 to HW-17),
-[SETTING_RE_BACKLOG.md](SETTING_RE_BACKLOG.md), and
+the open items in [HARDWARE_BACKLOG.md](HARDWARE_BACKLOG.md) and
 [TECHNICAL_DEBT.md](TECHNICAL_DEBT.md). HW-7
 is the [post-release validation checklist](#hw-7--post-release-tmodbus-validation)
 for the tmodbus transport introduced in `4.0.0`.
@@ -977,9 +976,9 @@ Notes on the tools:
 
 ### W-15 — Control settings
 
-- **Checks:** exact readback of `42000..42005` without side effects (control
-  experiment in [SETTING_RE_BACKLOG.md](SETTING_RE_BACKLOG.md)); CO2 starting
-  point range `500..1200` (Modbus) against `400..1400` (remote control).
+- **Checks:** exact readback of `42000..42005` without side effects; CO2
+  starting point range `500..1200` (Modbus) against `400..1400` (remote
+  control).
 - **Type:** W
 - **Run:**
   1. `42000`: original → original + 1 → original, with
@@ -1224,14 +1223,14 @@ repeats if needed.
 
 ### H-7 — Setting families
 
-- **Checks:** [SETTING_RE_BACKLOG.md](SETTING_RE_BACKLOG.md) (families
-  `intensive`, `keypad`, `cross_ventilation`, `humidity`, `co2`);
+- **Checks:** shadow-range behavior for setting families (`intensive`, `keypad`,
+  `cross_ventilation`, `humidity`, `co2`);
   [TD-09](TECHNICAL_DEBT.md#td-09--shortcut-configuration-in-the-shadow-ranges-511xx--520xx)
-  (shortcut configuration in `511xx` / `520xx`).
-- **Run:** follow the capture workflow and stop criteria in
-  SETTING_RE_BACKLOG.md: `capture_setting_family --family <f> --label baseline`;
-  the person changes one app setting; capture with `--compare-latest`; the
-  person reverts it; capture again. Subtract the noise from R-11.
+  (shortcut configuration in `511xx` / `520xx`). Note that persistent user
+  parameters now ship via `40911`/`40949` ([ADR-10](ADRS.md#adr-10-strict-persistent-device-settings-tag-allowlist-separate-config-store-and-two-tier-paced-sync)).
+- **Run:** capture a baseline over `511xx`/`520xx`, have the person change one
+  app setting, capture again, revert it, and capture a third time; subtract the
+  noise from R-11.
 - **Pass:** informational. A register that follows the setting value in both
   directions is a finding for MELTEM.md.
 
@@ -1339,17 +1338,19 @@ repeats if needed.
   The extract/supply buttons opened a two-airflow settings dialog at `60/60`;
   it was cancelled without saving. A subsequent passive read found `41113`
   answering on slaves `2` and `4`, with exception `0x05` on slaves `3`, `5`,
-  `6`, and `7`; `41100..41102` and `41020..41021` answered on all six. See
-  [HW-12](HARDWARE_BACKLOG.md#hw-12--legacy-mode-word-41113). For any follow-up,
-  cancel that dialog without saving unless a separate one-sided-flow test is
-  explicitly authorized.
+  `6`, and `7`; `41100..41102` and `41020..41021` answered on all six
+  (resolved `HW-12`, recorded in [MELTEM.md](MELTEM.md#reverse-engineered-app-preset-behavior)).
+  For any follow-up, cancel that dialog without saving unless a separate
+  one-sided-flow test is explicitly authorized.
 
 ### H-12 — App settings page and `40901`
 
-- **Checks:** [SETTING_RE_BACKLOG.md](SETTING_RE_BACKLOG.md): whether simply
-  opening the app's Settings page makes local `40901` step through the values
-  of the page's tags, as the app's selector sequence suggests
-  ([APK_ANALYSIS.md](APK_ANALYSIS.md#reads-triggered-by-opening-a-page)).
+- **Checks:** whether simply opening the app's Settings page makes local
+  `40901` step through the values of the page's tags, as the app's selector
+  sequence suggests
+  ([APK_ANALYSIS.md](APK_ANALYSIS.md#reads-triggered-by-opening-a-page); local
+  `40911`/`40901` tag protocol subsequently verified in
+  [MELTEM.md](MELTEM.md#local-parameter-tag-protocol-40911409014094940954-on-2026-12-29)).
 - **Type:** H, read-only; the person only opens and closes app pages and
   changes nothing. No Modbus write, and no read of `40911`, `40949` or
   `40954`.
@@ -1418,22 +1419,21 @@ repeats if needed.
 ### H-15 — Side-by-side app parity review and intensive-override diagnosis
 
 - **Checks:**
-  - Former `TD-16` (resolved, see
-    [HW-13](HARDWARE_BACKLOG.md#t-13-benchmark-keypad-h-6-and-td-16-root-cause-proof-on-2026-12-29)):
+  - Former `TD-16` / `HW-13` (resolved, recorded in
+    [MELTEM.md](MELTEM.md#reverse-engineered-app-preset-behavior)):
     intensive ventilation cannot be switched off and `Low` has no effect
     (regression check against `v6.0.2`).
   - [TD-17](TECHNICAL_DEBT.md#td-17--side-by-side-functional-review-against-the-official-meltem-app):
     systematic side-by-side functional parity check against the official
     Meltem app (app action ↔ registers ↔ HA entity state ↔ dashboard cards,
     plus HA → app).
-  - [HW-13](HARDWARE_BACKLOG.md#hw-13--temporary-override-status-4110341105):
-    override source decoding in `41103..41105` (app, HA, keypad, external
-    input).
+  - Resolved `HW-13`: override source decoding in `41103..41105` (app, HA,
+    keypad, external input).
   - Former `TD-11` (resolved):
     app program codes (`3/226`, `3/231`, `2/224`) and time-program state in
     `41106`.
-  - [HW-14](HARDWARE_BACKLOG.md#hw-14--detecting-a-silent-unit-through-40101):
-    `40101` / `40100` and app vs. HA offline display during link loss.
+  - Resolved `HW-14`: `40101` / `40100` and app vs. HA offline display during
+    link loss ([MELTEM.md](MELTEM.md#reads-while-a-unit-is-powered-off)).
 - **Type:** H; the person operates the official Meltem app, Home Assistant UI,
   keypad, and (where wired) external input. The agent prepares the checklist,
   watches registers and logs, evaluates findings, and records the outcome.
@@ -1600,12 +1600,10 @@ and HA → app) where applicable.
 
 #### Session 2 — App programs, persistent settings, link failure, and feature gaps
 
-Before changing any persistent setting, take a baseline capture with
-`capture_setting_family --family all_known --label before-H15-<setting>`,
-change one setting at a time, capture with `--compare-latest`, revert to the
-original value, and verify the post-restore diff (subtracting noise from
-[R-11](#r-11--shadow-ranges-and-their-noise); see
-[SETTING_RE_BACKLOG.md](SETTING_RE_BACKLOG.md)).
+Before changing any persistent setting, take a baseline capture, change one
+setting at a time, capture again, revert to the original value, and verify the
+post-restore diff (subtracting noise from
+[R-11](#r-11--shadow-ranges-and-their-noise)).
 
 | Case | App / HA Action | Registers to Watch | Expected HA Entity & Card State | Result | Notes |
 | --- | --- | --- | --- | --- | --- |
@@ -1627,15 +1625,11 @@ original value, and verify the post-restore diff (subtracting noise from
   baseline state and confirm `41016 = 0` and settled airflow before finishing.
 - **Recording:** keep raw captures, logs, and HA diagnostics downloads in
   `$out` and summarize them in `$out\SUMMARY.md` per
-  [Recording results](#recording-results). Copy essential reviewed captures
-  into `docs/dev/measurements/<date>/`. Write each finding up once in its
+  [Recording results](#recording-results). Write each finding up once in its
   canonical document:
-  - Override register evidence (`41103..41105`, `TD-16` field report) under
-    [HW-13](HARDWARE_BACKLOG.md#hw-13--temporary-override-status-4110341105)
-    in [HARDWARE_BACKLOG.md](HARDWARE_BACKLOG.md), and link-loss evidence
-    under [HW-14](HARDWARE_BACKLOG.md#hw-14--detecting-a-silent-unit-through-40101).
-  - Confirmed register, program, and app-parity observations in
-    [MELTEM.md](MELTEM.md).
+  - Confirmed register, program, override, link-loss, and app-parity
+    observations in [MELTEM.md](MELTEM.md) (and open measurements under the
+    matching item in [HARDWARE_BACKLOG.md](HARDWARE_BACKLOG.md)).
   - Diagnosis outcome, bisect commit (if regression), and updated status in
     [TECHNICAL_DEBT.md](TECHNICAL_DEBT.md) (`TD-16`, `TD-17`, `TD-11`,
     `TD-07`).

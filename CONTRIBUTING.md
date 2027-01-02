@@ -62,13 +62,13 @@ make test-browser
 After changing `frontend/src/`,
 `custom_components/meltem_ventilation/frontend/schemas.py`, or
 `custom_components/meltem_ventilation/{locale/*.json,strings.json}`, regenerate
-derived artifacts and auto-format with `make sync` (runs `ws-types`,
-`i18n-sync`, `format`, and `frontend-build`).
+derived artifacts and auto-format with `make sync` (runs `format` first, then
+`ws-types`, `i18n-sync`, and `frontend-build`).
 
 CI (`.github/workflows/ci.yml`) runs the tests as
 `uv run --no-sync pytest -n auto --dist worksteal --cov --cov-report=term`,
 which fails below the branch coverage threshold configured in `pyproject.toml`
-(`>= 99.5%`). CI also runs Ruff, repository hygiene, strict `mypy`
+(`>= 94%`). CI also runs Ruff, repository hygiene, strict `mypy`
 (`uv run --no-sync mypy` across `custom_components/meltem_ventilation`, `tests`,
 and `tools`), `Frontend JS` (`ws-types-check`, `i18n-check`, Biome, TypeScript,
 non-mutating `build:check`, `check:js-syntax`, Vitest per-file coverage from
@@ -115,26 +115,22 @@ environment:
 
 To test local changes directly on a Home Assistant instance — or switch back to
 the latest official GitHub Release — copy `.env.example` to `.env` (gitignored)
-and fill in your SSH and optional Home Assistant REST API credentials (or reuse
-a shared file via `--env-file /path/to/.env`):
+and fill in your SSH and optional Home Assistant REST API credentials:
 
 ```bash
-make deploy-check                                       # read-only preflight + file diff
-make deploy                                             # install/update local tree + HA restart
-make deploy DEPLOY_ARGS="--build --yes"                 # pass extra CLI flags via DEPLOY_ARGS
+make deploy-check                                       # read-only dry run + file diff
+make deploy                                             # deploy local files + HA restart
+make deploy DEPLOY_ARGS="--blueprints"                  # also sync automation blueprints
 make deploy-official                                    # restore latest official GitHub Release
 python -m tools.deploy_ha --release v6.0.2 --apply --restart
-python -m tools.deploy_ha --rollback tmp/ha-backups/<file>.tar.gz --apply --restart
 ```
 
 - **Dry run by default:** `python -m tools.deploy_ha` never writes without `--apply`.
-- **Safe transfer:** Uploads a clean `.tar.gz` (excluding `__pycache__`/`.DS_Store`),
-  verifies file count and `manifest.json` SHA-256 in a same-filesystem staging
-  directory outside `custom_components/`, backs up existing installs to
-  `tmp/ha-backups/`, and performs an atomic swap.
-- **Offline fallback:** Pass `--release --release-source git` to extract an official
-  `vX.Y.Z` tag via `git archive` without touching your working tree, or
-  `--transport local --config-dir /path/to/config` for mounted Samba/Docker dirs.
+- **Streamlined transfer:** Uploads a clean archive of
+  `custom_components/meltem_ventilation` (and optionally
+  `blueprints/automation/meltem_ventilation/` via `--blueprints`) over SSH or
+  to a local config directory, then restarts Home Assistant Core when
+  `--restart` is passed.
 
 ## Working with a real gateway
 
@@ -186,9 +182,8 @@ python -m tools.raw_requests --help
   strict `mypy`, pytest with coverage gate, Frontend JS & Markdownlint,
   Frontend Browser (Chromium), **Hassfest**, and **Marketplace Validation**)
   runs on every pull request (path-filtered by changed scope) and every push to
-  `main`. Optional helper: `python -m tools.ship_pr` (or `make ship`; pass
-  `--no-auto-merge` on forks or when auto-merge is not wanted) runs local
-  checks, pushes the branch, and opens or updates the PR via `gh`.
+  `main`. Push your branch (`git push -u origin <branch>`), open a PR with
+  `gh pr create`, and optionally arm auto-merge (`gh pr merge --auto --squash`).
 - **One topic per pull request**, based on the latest `main`.
 - **Conventional Commits** for commit messages, for example
   `feat(fan): add airflow preset` or `fix(coordinator): respect request cap`.
