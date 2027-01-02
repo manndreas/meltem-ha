@@ -13,6 +13,7 @@ import type {
 } from "../../generated/ws_types.ts";
 import {
   formatDecimal,
+  formatInteger,
   formatPercent,
   isFiniteNumber,
   isGermanLang,
@@ -225,6 +226,13 @@ export interface DinRoomAirChangeItem {
 export interface DinHouseAirChangeSummary {
   readonly label: string;
   readonly tooltip: string | null;
+}
+
+export interface DinLevelDisplay {
+  readonly tone: ChipTone;
+  readonly label: string;
+  readonly icon: string;
+  readonly muted: boolean;
 }
 
 const _DEFAULT_HOUSE_AIRFLOW_CAP = 100;
@@ -1324,6 +1332,53 @@ function _formatCompactDinNumber(value: number, lang: string): string {
   return formatDecimal(value, decimals, lang);
 }
 
+function _formatWholeDinAirflow(value: number, lang: string): string {
+  return formatInteger(Math.round(value), lang);
+}
+
+/**
+ * Return true when all configured units are intentionally turned off without a
+ * sustained under-ventilation warning so the DIN status badge stays calm and
+ * neutral ("Ventilation off") instead of showing an immediate amber alert.
+ */
+export function isDinIntentionalVentilationOff(data: Readonly<HouseOverviewPayload>): boolean {
+  const concept = data.ventilation_concept;
+  return (
+    concept !== null &&
+    concept.level_reached === "below_moisture_protection" &&
+    !concept.under_ventilation_hint &&
+    computeActiveHousePreset(data) === "off"
+  );
+}
+
+/**
+ * Resolve the DIN 1946-6 status presentation (tone, label, icon, muted flag)
+ * for both the compact trigger badge and the modal dialog status chip.
+ */
+export function resolveDinLevelDisplay(
+  data: Readonly<HouseOverviewPayload>,
+  labels: HouseLabels,
+  common: CommonLabels,
+): DinLevelDisplay | null {
+  const concept = data.ventilation_concept;
+  if (!concept) return null;
+  if (isDinIntentionalVentilationOff(data)) {
+    return {
+      tone: "neutral",
+      label: labels.din_level_ventilation_off,
+      icon: "mdi:fan-off",
+      muted: true,
+    };
+  }
+  const level = concept.level_reached;
+  return {
+    tone: dinLevelTone(level),
+    label: dinLevelLabel(level, labels, common),
+    icon: dinLevelIcon(level),
+    muted: level === null,
+  };
+}
+
 /** Map a DIN 1946-6 ventilation level to its semantic M3 chip/progress tone. */
 export function dinLevelTone(level: VentilationLevelReached | null): ChipTone {
   switch (level) {
@@ -1397,9 +1452,9 @@ export function formatDinTargetRatio(
   if (!isFiniteNumber(concept.current_airflow_m3h)) {
     return null;
   }
-  const current = `${Math.round(concept.current_airflow_m3h)}\u00a0${common.m3h_unit}`;
+  const current = `${_formatWholeDinAirflow(concept.current_airflow_m3h, lang)}\u00a0${common.m3h_unit}`;
   if (isFiniteNumber(concept.nominal_m3h) && concept.nominal_m3h >= 0) {
-    const target = `${_formatCompactDinNumber(concept.nominal_m3h, lang)}\u00a0${common.m3h_unit}`;
+    const target = `${_formatWholeDinAirflow(concept.nominal_m3h, lang)}\u00a0${common.m3h_unit}`;
     return interpolateTemplate(labels.din_target_ratio, { current, target });
   }
   return current;
@@ -1684,7 +1739,7 @@ export function buildDinTargetStages(
       label: spec.label,
       description: spec.description,
       airflowM3h: spec.value,
-      formattedAirflow: `${_formatCompactDinNumber(spec.value, lang)}\u00a0${common.m3h_unit}`,
+      formattedAirflow: `${_formatWholeDinAirflow(spec.value, lang)}\u00a0${common.m3h_unit}`,
       isCurrent,
       isReached,
     });

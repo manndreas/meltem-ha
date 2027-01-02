@@ -74,7 +74,7 @@ describe("<meltem-house-control-card> DIN 1946-6 ventilation concept", () => {
 
     // Body header shows current / nominal target ratio alongside the reached level badge, coverage, and Details button.
     expect(requireEl(card, ".hc-din-current-flow").textContent).toBe(
-      "105\u00a0m³/h / nominal target 120.2\u00a0m³/h",
+      "105\u00a0m³/h / nominal target 120\u00a0m³/h",
     );
     expect(requireEl(card, ".hc-din-progress-end .hc-din-summary-cov").textContent).toBe(
       "87% of nominal",
@@ -338,7 +338,7 @@ describe("<meltem-house-control-card> DIN 1946-6 ventilation concept", () => {
     // Whole-house ACH summary + tooltip renders alongside room ACH heading.
     expect(requireEl(card, ".hc-din-ach-heading").textContent).toBe("Room air change rates");
     expect(requireEl(card, ".hc-din-house-ach-text").textContent?.trim()).toBe(
-      "Total: 0.48 h⁻¹ (280 m³)",
+      "Total: 0.48 h⁻¹ (280 m³ room vol.)",
     );
     const houseAchTip = requireEl<HTMLElement & { text: string }>(
       card,
@@ -410,10 +410,10 @@ describe("<meltem-house-control-card> DIN 1946-6 ventilation concept", () => {
     );
     expect(requireEl(card, ".hc-din-summary-cov").textContent).toBe("87\u00a0% Nennlüftung");
     expect(requireEl(card, ".hc-din-current-flow").textContent).toBe(
-      "135\u00a0m³/h / Ziel Nennlüftung 120,2\u00a0m³/h",
+      "135\u00a0m³/h / Ziel Nennlüftung 120\u00a0m³/h",
     );
     expect(requireEl(card, '.hc-din-stage[data-stage="fl"] .hc-din-stage-val').textContent).toBe(
-      "36,1\u00a0m³/h",
+      "36\u00a0m³/h",
     );
     expect(requireEl(card, ".hc-din-source").textContent).toBe(
       "DIN-1946-6-Flächenformel (120\u00a0m²)",
@@ -424,7 +424,7 @@ describe("<meltem-house-control-card> DIN 1946-6 ventilation concept", () => {
     );
     expect(requireEl(card, ".hc-din-ach-heading").textContent).toBe("Luftwechselraten pro Raum");
     expect(requireEl(card, ".hc-din-house-ach-text").textContent?.trim()).toBe(
-      "Gesamt: 0,48\u00a0h⁻¹ (280\u00a0m³)",
+      "Gesamt: 0,48\u00a0h⁻¹ (280\u00a0m³ Raumvol.)",
     );
     expect(requireEl(card, ".hc-din-ach-chip").textContent).toContain("Wohnzimmer: 0,45\u00a0h⁻¹");
     expect(requireEl(card, ".hc-din-disclaimer").textContent).toContain("Nur zur Orientierung");
@@ -706,5 +706,150 @@ describe("<meltem-house-control-card> DIN 1946-6 ventilation concept", () => {
     push(makeHousePayload({ ventilation_concept: null }));
     await card.updateComplete;
     expect(queryEl(card, "dialog.hc-din-dialog")).toBeNull();
+  });
+
+  it("renders calm neutral Ventilation off badge on intentional All Off (< 6h) and amber warning for sustained off (>= 6h) or low active flow", async () => {
+    const offUnits = [
+      makeHouseUnit({
+        key: "slave_2",
+        name: "Living",
+        operation_mode: "off",
+        supply_air_flow: 0,
+        extract_air_flow: 0,
+      }),
+      makeHouseUnit({
+        key: "slave_3",
+        name: "Bath",
+        operation_mode: "off",
+        supply_air_flow: 0,
+        extract_air_flow: 0,
+      }),
+    ];
+    const lowFlowUnits = [
+      makeHouseUnit({
+        key: "slave_2",
+        name: "Living",
+        operation_mode: "manual",
+        supply_air_flow: 10,
+        extract_air_flow: 10,
+      }),
+      makeHouseUnit({
+        key: "slave_3",
+        name: "Bath",
+        operation_mode: "manual",
+        supply_air_flow: 10,
+        extract_air_flow: 10,
+      }),
+    ];
+
+    // 1. Intentional All Off (< 6h, under_ventilation_hint=false): neutral muted badge on both trigger and dialog.
+    const { hass, push } = makeSubHass(
+      makeHousePayload({
+        configured_unit_count: 2,
+        available_unit_count: 2,
+        total_supply_air_flow: 0,
+        total_extract_air_flow: 0,
+        total_airflow_balance: 0,
+        units: offUnits,
+        ventilation_concept: makeVentilationConcept({
+          level_reached: "below_moisture_protection",
+          current_airflow_m3h: 0,
+          nominal_coverage_pct: 0,
+          moisture_protection_coverage_pct: 0,
+          under_ventilation_hint: false,
+          below_moisture_protection_hours: 1.5,
+        }),
+      }),
+    );
+    const card = mountHouse({ show_header: true }, hass);
+    await vi.waitFor(() => {
+      expect(queryEl(card, "button.hc-din-trigger")).not.toBeNull();
+    });
+    await openDinDialog(card);
+
+    for (const sel of [
+      ".hc-din-trigger .hc-din-level-badge",
+      ".hc-din-dialog .hc-din-level-badge",
+    ]) {
+      const badge = requireEl(card, sel);
+      expect(badge.classList.contains("is-muted")).toBe(true);
+      expect(badge.classList.contains("tone-neutral")).toBe(true);
+      expect(badge.classList.contains("is-warn")).toBe(false);
+      expect(badge.querySelector("ha-icon")?.getAttribute("icon")).toBe("mdi:fan-off");
+      expect(badge.textContent).toContain("Ventilation off");
+    }
+
+    // German localization for intentional All Off.
+    card.setConfig({ show_header: true, language: "de" });
+    await card.updateComplete;
+    expect(requireEl(card, ".hc-din-trigger .hc-din-level-badge").textContent).toContain(
+      "Lüftung aus",
+    );
+    expect(requireEl(card, ".hc-din-dialog .hc-din-level-badge").textContent).toContain(
+      "Lüftung aus",
+    );
+
+    // 2. All Off >= 6h (under_ventilation_hint=true): amber warning restores automatically.
+    card.setConfig({ show_header: true, language: "en" });
+    push(
+      makeHousePayload({
+        configured_unit_count: 2,
+        available_unit_count: 2,
+        total_supply_air_flow: 0,
+        total_extract_air_flow: 0,
+        total_airflow_balance: 0,
+        units: offUnits,
+        ventilation_concept: makeVentilationConcept({
+          level_reached: "below_moisture_protection",
+          current_airflow_m3h: 0,
+          nominal_coverage_pct: 0,
+          moisture_protection_coverage_pct: 0,
+          under_ventilation_hint: true,
+          below_moisture_protection_hours: 6.5,
+        }),
+      }),
+    );
+    await card.updateComplete;
+    for (const sel of [
+      ".hc-din-trigger .hc-din-level-badge",
+      ".hc-din-dialog .hc-din-level-badge",
+    ]) {
+      const badge = requireEl(card, sel);
+      expect(badge.classList.contains("is-warn")).toBe(true);
+      expect(badge.classList.contains("is-muted")).toBe(false);
+      expect(badge.querySelector("ha-icon")?.getAttribute("icon")).toBe("mdi:water-alert-outline");
+      expect(badge.textContent).toContain("Below moisture protection");
+    }
+
+    // 3. Running below FL (0 < flow < FL, units active): keeps amber warning even when hint is false.
+    push(
+      makeHousePayload({
+        configured_unit_count: 2,
+        available_unit_count: 2,
+        total_supply_air_flow: 20,
+        total_extract_air_flow: 20,
+        total_airflow_balance: 0,
+        units: lowFlowUnits,
+        ventilation_concept: makeVentilationConcept({
+          level_reached: "below_moisture_protection",
+          current_airflow_m3h: 20,
+          nominal_coverage_pct: 16.6,
+          moisture_protection_coverage_pct: 55.4,
+          under_ventilation_hint: false,
+          below_moisture_protection_hours: 0.5,
+        }),
+      }),
+    );
+    await card.updateComplete;
+    for (const sel of [
+      ".hc-din-trigger .hc-din-level-badge",
+      ".hc-din-dialog .hc-din-level-badge",
+    ]) {
+      const badge = requireEl(card, sel);
+      expect(badge.classList.contains("is-warn")).toBe(true);
+      expect(badge.classList.contains("is-muted")).toBe(false);
+      expect(badge.querySelector("ha-icon")?.getAttribute("icon")).toBe("mdi:water-alert-outline");
+      expect(badge.textContent).toContain("Below moisture protection");
+    }
   });
 });

@@ -689,19 +689,16 @@ export const HRV_CARD_STYLES = css`
   }
 
   .mv-hrv-kpi-tile-wrap.is-dehum-yes {
-    background: var(--mv-tint-ok);
+    background: var(--mv-surface-tonal);
   }
 
   .mv-hrv-kpi-tile-wrap.is-dehum-yes .mv-hrv-kpi-head-main ha-icon {
     color: var(--mv-recovery-accent);
   }
 
-  .mv-hrv-kpi-tile-wrap:has(> button.mv-kpi-tile:hover:not(:disabled)) {
-    background: var(--mv-surface-tonal-hover);
-  }
-
+  .mv-hrv-kpi-tile-wrap:has(> button.mv-kpi-tile:hover:not(:disabled)),
   .mv-hrv-kpi-tile-wrap.is-dehum-yes:has(> button.mv-kpi-tile:hover:not(:disabled)) {
-    background: color-mix(in srgb, var(--mv-recovery-color) 20%, var(--mv-surface-card));
+    background: var(--mv-surface-tonal-hover);
   }
 
   .mv-hrv-kpi-tile-wrap > .mv-kpi-tile {

@@ -258,6 +258,7 @@ export class MeltemClimateMatrixCard extends MeltemWidgetCard<
       tone?: ChipTone;
       pill?: boolean;
       subText?: string | null;
+      subAriaHidden?: boolean;
       title?: string | null;
       riskIcon?: string | null;
       riskSrText?: string | null;
@@ -296,7 +297,11 @@ export class MeltemClimateMatrixCard extends MeltemWidgetCard<
             : html`<span class="cm-val-main${toneCls}${pillCls}">${riskIconEl}${valueText}</span>`
         }
         ${riskSrText ? html`<span class="mv-sr-only"> (${riskSrText})</span>` : nothing}
-        ${subText ? html` <span class="cm-val-sub">${subText}</span>` : nothing}
+        ${
+          subText
+            ? html` <span class="cm-val-sub" aria-hidden=${opts?.subAriaHidden ? "true" : nothing}>${subText}</span>`
+            : nothing
+        }
         ${openDetailsSr ? html`<span class="mv-sr-only">${formatDashSep(lang)}${openDetailsSr}</span>` : nothing}
       </span>
     `;
@@ -550,6 +555,8 @@ export class MeltemClimateMatrixCard extends MeltemWidgetCard<
         ${this._renderRoomCell(unit, unitName, mode, canNav, fallbackEntity, common)}
 
         ${this._renderMetricCell(unitName, common.airflow, airflow.text, airflowEntity, lang, {
+          subText: airflow.split ? common.m3h_unit : null,
+          subAriaHidden: airflow.split,
           srValueText: airflowSr,
           extraCls: "cm-cell-airflow",
         })}

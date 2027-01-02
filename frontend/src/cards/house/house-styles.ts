@@ -927,7 +927,7 @@ export const HOUSE_CARD_STYLES = css`
     font-size: var(--mv-font-s);
     font-weight: 600;
     line-height: 1.25;
-    color: var(--mv-subtle-muted);
+    color: var(--primary-text-color);
   }
 
   .hc-din-house-ach {
@@ -998,8 +998,8 @@ export const HOUSE_CARD_STYLES = css`
   }
 
   .hc-din-source {
-    font-weight: 600;
-    color: var(--primary-text-color);
+    font-weight: 500;
+    color: var(--mv-subtle-muted);
   }
 
   .hc-din-area-note {
