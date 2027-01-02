@@ -864,13 +864,19 @@ describe("meltem-climate-matrix-card element", () => {
     expect(livingBtns[4].textContent).toContain("87%");
     expect(livingBtns[4].textContent).toContain("204 W");
 
-    // Split airflow button hides symbolic arrows and exposes sr-only supply/extract reading + open details.
+    // Balanced airflow row shows m³/h inline with no secondary unit line.
+    expect(rows[0].querySelector(".cm-cell-airflow .cm-val-sub")).toBeNull();
+
+    // Split airflow button hides symbolic arrows and unit subtext from SR, exposing full supply/extract reading + open details.
     const officeFlowBtn = rows[1].querySelector<HTMLButtonElement>(
       ".cm-cell-airflow button.cm-val-btn",
     );
     expect(officeFlowBtn?.hasAttribute("aria-label")).toBe(false);
     expect(officeFlowBtn?.querySelector('.cm-val-main[aria-hidden="true"]')?.textContent).toBe(
       "60↑/40↓",
+    );
+    expect(officeFlowBtn?.querySelector('.cm-val-sub[aria-hidden="true"]')?.textContent).toBe(
+      "m³/h",
     );
     expect(officeFlowBtn?.textContent).toContain("Supply 60\u00a0m³/h, extract 40\u00a0m³/h");
     expect(officeFlowBtn?.textContent).toContain("Office: open Airflow details");
@@ -1059,6 +1065,7 @@ describe("meltem-climate-matrix-card element", () => {
     expect(row0FlowBtn?.querySelector('.cm-val-main[aria-hidden="true"]')?.textContent).toBe(
       "50↑/—↓",
     );
+    expect(row0FlowBtn?.querySelector('.cm-val-sub[aria-hidden="true"]')?.textContent).toBe("m³/h");
     expect(row0FlowBtn?.textContent).toContain("Supply 50\u00a0m³/h, extract Unknown");
     row0FlowBtn?.click();
 

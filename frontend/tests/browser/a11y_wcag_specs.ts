@@ -902,7 +902,7 @@ export function buildSecondaryVariantSpecs(): readonly CardAuditSpec[] {
         room_navigation_enabled: true,
       },
       makeHass: () => makeBrowserHass(makeExpandedFilterMaintenancePayload()),
-      waitForSelector: ".fm-check-strip",
+      waitForSelector: ".fm-check-banner",
       afterMount: async (card) => {
         const root = requireShadowRoot(card, "filter_maintenance_expanded");
         const historyToggle = queryRequired<HTMLButtonElement>(

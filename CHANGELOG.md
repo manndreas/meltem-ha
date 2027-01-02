@@ -93,11 +93,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     a chosen source room to selected rooms) and synchronized room selection with
     unsaved-changes protection.
   - **Filter maintenance & system health (`custom:meltem-filter-maintenance-card`,
-    `custom:meltem-system-health-card`):** Filter wear bars and remaining-day
-    countdowns sorted by urgency (with clean empty-gateway onboarding), gateway
-    hardware identity and clock/NTP status badge, gateway connection metrics,
-    per-unit communication health, admin unit self-test, cumulative diagnostic
-    counters, and diagnostic shortcuts (including **Report a problem**).
+    `custom:meltem-system-health-card`):** Remaining filter-life bars and
+    remaining-day countdowns sorted by urgency (with clean empty-gateway
+    onboarding), gateway hardware identity and clock/NTP status badge, gateway
+    connection metrics, per-unit communication health, admin unit self-test,
+    cumulative diagnostic counters, and diagnostic shortcuts (including
+    **Report a problem**).
   - **Dashboard export (`meltem_ventilation.export_dashboard_config`):** Export
     the generated dashboard or any individual view (`overview`,
     `cross-ventilation`, `climate`, `maintenance`, `settings`, `device-config`,
@@ -246,6 +247,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Weekly schedule clarity & controls:** Made disabled weekly schedules
+  visually distinct with an inline status note, added the overnight carry-over
+  pattern to the timeline legend, added a current-time marker on today's
+  timeline, and separated **Clear all** from **Refresh** to reduce accidental
+  clears.
+- **Settings & device settings usability:** Added a live preview of calculated
+  DIN 1946-6 target airflows and total room volume in **DIN 1946-6 & building
+  physics**, hid the wall-temperature sensor column when no room has a humidity
+  sensor, added clearer labels and units on quick-select duration buttons and
+  filter/Modbus hints, explained standby sampling intervals in **Standby,
+  Acoustics & LEDs**, added an airflow preview and trigger-to-run-on timing
+  summary to **230 V External Input**, and placed saved-value checkmarks inline
+  next to each setting readout without shifting the layout.
+- **Whole-house DIN overview & Climate view layout:** Displayed DIN 1946-6
+  airflow targets consistently as whole numbers, showed a calm **Ventilation
+  off** status when ventilation is intentionally switched off (while still
+  surfacing the sustained under-ventilation warning after 6 hours below
+  moisture protection), clarified how per-room volumes affect air change rate
+  calculations, placed the live room climate overview and heat-recovery cards
+  above the 24-hour history chart on the **Climate** tab, softened the
+  heat-recovery dehumidification tile, and cleaned up `CO₂` and split-airflow
+  formatting in the room climate overview.
+- **Filter maintenance & System health clarity:** Changed filter progress bars
+  to show remaining filter life (`100 %` fresh down to `0 %` when due),
+  consolidated repeated half-year filter inspection reminders into a single
+  banner with compact per-room confirmation buttons, and stopped showing
+  disabled optional sensors as permanently waiting read groups on the **System
+  health** card.
 - **Calm post-restart initialization state & faster startup recovery:** Right
   after a Home Assistant restart or integration reload, all dashboard cards now
   show a calm **Initializing…** state while initial readings are collected

@@ -201,6 +201,10 @@ export const FILTER_MAINTENANCE_CARD_STYLES = css`
     overflow: hidden;
   }
 
+  .fm-bar-track.is-due {
+    background: var(--mv-tint-error);
+  }
+
   .fm-bar-fill {
     height: 100%;
     border-radius: var(--mv-radius-pill);
@@ -217,6 +221,7 @@ export const FILTER_MAINTENANCE_CARD_STYLES = css`
   }
 
   .fm-bar-fill.due {
+    min-width: 6px;
     background: var(--mv-error-accent);
   }
 
@@ -305,6 +310,17 @@ export const FILTER_MAINTENANCE_CARD_STYLES = css`
     cursor: not-allowed;
   }
 
+  .fm-meta-actions {
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-inline-start: auto;
+    max-width: 100%;
+    min-width: 0;
+  }
+
+  .fm-check-pill,
   .fm-checked-pill {
     font-weight: 600;
     text-decoration: none;
@@ -319,7 +335,6 @@ export const FILTER_MAINTENANCE_CARD_STYLES = css`
     gap: 3px;
     min-height: 24px;
     margin: 0;
-    margin-inline-start: auto;
     padding: 2px 8px;
     border: none;
     border-radius: var(--mv-radius-pill);
@@ -417,14 +432,14 @@ export const FILTER_MAINTENANCE_CARD_STYLES = css`
     margin-inline-start: auto;
   }
 
-  /* ── Subtle Single-Line Half-Year Check Strip & Heating-Season Hint ─────── */
-  .fm-check-strip {
+  /* ── Shared Half-Year Check Banner & Compact Inline Action ──────────────── */
+  .fm-check-banner {
     position: relative;
     display: flex;
     align-items: center;
-    justify-content: space-between;
     flex-wrap: wrap;
-    gap: 6px 10px;
+    gap: 6px;
+    margin-block-end: 10px;
     padding: 7px 10px;
     border-radius: var(--mv-radius-s);
     border-inline-start: 3px solid var(--mv-supply-accent);
@@ -434,20 +449,11 @@ export const FILTER_MAINTENANCE_CARD_STYLES = css`
     line-height: var(--mv-lh-tight);
   }
 
-  .fm-check-strip:has(mv-tooltip[data-open]) {
+  .fm-check-banner:has(mv-tooltip[data-open]) {
     z-index: 30;
   }
 
-  .fm-check-strip-main {
-    display: inline-flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 6px;
-    min-width: 0;
-    flex: 1 1 180px;
-  }
-
-  .fm-check-strip-icon {
+  .fm-check-banner-icon {
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -458,7 +464,7 @@ export const FILTER_MAINTENANCE_CARD_STYLES = css`
     flex-shrink: 0;
   }
 
-  .fm-check-strip-label {
+  .fm-check-banner-label {
     font-size: var(--mv-font-s);
     font-weight: 600;
     line-height: var(--mv-lh-tight);
@@ -467,13 +473,26 @@ export const FILTER_MAINTENANCE_CARD_STYLES = css`
   }
 
   .fm-ack-btn {
-    min-height: 28px;
-    padding: 4px 11px;
+    min-height: 24px;
+    padding: 2px 9px;
+    gap: 4px;
     font-size: var(--mv-font-s);
-    background: var(--mv-surface-card);
+    line-height: 1.2;
+    background: var(--mv-tint-info);
     box-shadow: inset 0 0 0 1px var(--mv-supply-accent);
     flex-shrink: 0;
-    margin-inline-start: auto;
+    max-width: 100%;
+  }
+
+  .fm-ack-btn ha-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    inline-size: 14px;
+    block-size: 14px;
+    --mdc-icon-size: 14px;
+    color: var(--mv-supply-accent);
+    flex-shrink: 0;
   }
 
   .fm-ack-btn:hover:not(:disabled) {
@@ -906,20 +925,6 @@ export const FILTER_MAINTENANCE_CARD_STYLES = css`
       gap: 4px 8px;
     }
 
-    .fm-check-strip {
-      flex-direction: column;
-      align-items: stretch;
-    }
-
-    .fm-check-strip-main {
-      flex: 0 1 auto;
-    }
-
-    .fm-ack-btn {
-      align-self: flex-start;
-      margin-inline-start: 0;
-    }
-
     .fm-guide-topbar,
     .fm-guide-kit-bar {
       flex-direction: column;
@@ -970,12 +975,20 @@ export const FILTER_MAINTENANCE_CARD_STYLES = css`
 
   @media (forced-colors: active) {
     .fm-bar-track,
-    .fm-check-strip,
+    .fm-check-banner,
     .fm-history-panel,
     .fm-history-item,
     .fm-disc-badge,
     .fm-guide-trigger {
       border: 1px solid CanvasText;
+    }
+
+    .fm-bar-track.is-due {
+      border-color: Highlight;
+    }
+
+    .fm-ack-btn {
+      box-shadow: none;
     }
 
     .fm-guide-wrap,
@@ -984,7 +997,8 @@ export const FILTER_MAINTENANCE_CARD_STYLES = css`
       border-color: CanvasText;
     }
 
-    .fm-bar-fill {
+    .fm-bar-fill,
+    .fm-bar-fill.due {
       background: Highlight;
     }
 

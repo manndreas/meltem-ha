@@ -444,6 +444,7 @@ export interface UnitSchedulePayload {
   gateway_connected: boolean | null;
   can_manage: boolean;
   today_day_of_week: number;
+  today_minute_of_day: number;
   time_program_active: boolean | null;
   time_program_entity_id: string | null;
   time_program_write_status: WriteStatusKind | null;

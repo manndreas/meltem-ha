@@ -390,6 +390,32 @@ export function formatSegmentBoundary(minuteOfDay: number): string {
 }
 
 /**
+ * Compute the horizontal percentage (`0..100`) for the vertical "Now" marker on
+ * today's 24-hour timeline track from the server's local minute-of-day plus
+ * elapsed minutes since the payload arrived. Returns `null` when the base
+ * minute-of-day is missing or outside `[0, 1440)`.
+ */
+export function computeNowIndicatorPercent(
+  todayMinuteOfDay: number | null | undefined,
+  elapsedMinutes = 0,
+): number | null {
+  if (
+    typeof todayMinuteOfDay !== "number" ||
+    !Number.isFinite(todayMinuteOfDay) ||
+    todayMinuteOfDay < 0 ||
+    todayMinuteOfDay >= MINUTES_PER_DAY
+  ) {
+    return null;
+  }
+  const safeElapsed =
+    typeof elapsedMinutes === "number" && Number.isFinite(elapsedMinutes) && elapsedMinutes > 0
+      ? Math.floor(elapsedMinutes)
+      : 0;
+  const minute = (todayMinuteOfDay + safeElapsed) % MINUTES_PER_DAY;
+  return (minute / MINUTES_PER_DAY) * 100;
+}
+
+/**
  * Build a screen-reader window summary for a day tab (appended as `.mv-sr-only`
  * after visible weekday + count text to satisfy WCAG 2.5.3 Label in Name).
  */

@@ -67,6 +67,7 @@ interface SliderRenderOptions {
   readonly icon?: string;
   readonly iconToneClass?: string;
   readonly showApproxAirflow?: boolean;
+  readonly inlineApproxAirflow?: boolean;
   readonly extraDisabled?: boolean;
 }
 
@@ -162,6 +163,7 @@ export interface UnitSettingsSectionsView {
     data: UnitSettingsPayload,
     keys: readonly string[],
   ) => TerminalWriteIssueKind | null;
+  readonly isConfirmedVisible: (key: string) => boolean;
   readonly sectionSummary: (
     sectionId: UnitSettingsSectionId,
     data: UnitSettingsPayload,
@@ -232,6 +234,26 @@ function _renderDeviceLink(deviceUrl: string, t: UnitSettingsSectionsView["t"]):
   `;
 }
 
+function _formatQuickChipLabel(
+  view: UnitSettingsSectionsView,
+  field: SettingFieldPayload,
+  chipVal: number,
+): string {
+  const { lang } = view;
+  if (field.key === "mode_led_on_time" || field.key === "status_led_on_time") {
+    return chipVal === 0
+      ? view.t("chip_off")
+      : view.t("chip_seconds", { value: formatInteger(chipVal, lang) });
+  }
+  if (field.key === "night_ventilation_duration" && chipVal >= 60 && chipVal % 60 === 0) {
+    return view.t("chip_hours", { value: formatInteger(chipVal / 60, lang) });
+  }
+  if (field.unit === "min") {
+    return view.t("chip_minutes", { value: formatInteger(chipVal, lang) });
+  }
+  return formatInteger(chipVal, lang);
+}
+
 function _renderSliderField(
   view: UnitSettingsSectionsView,
   field: SettingFieldPayload,
@@ -248,16 +270,31 @@ function _renderSliderField(
   const writable = isSettingFieldWritable(data, field, view.drafts, applied);
   const isDisabled = !writable || Boolean(opts.extraDisabled) || view.saving;
   const approxM3h =
-    opts.showApproxAirflow || _PERCENT_AIRFLOW_KEYS.has(field.key)
+    opts.showApproxAirflow || opts.inlineApproxAirflow || _PERCENT_AIRFLOW_KEYS.has(field.key)
       ? percentToApproxAirflow(val, data.max_airflow)
       : null;
+  const useInlineApprox = Boolean(opts.inlineApproxAirflow) && val !== null && approxM3h !== null;
+  const showFooterApprox = approxM3h !== null && !useInlineApprox;
   const unitLabel = view.displayUnit(field.unit, lang);
-  const valueDisplay =
+  const baseDisplay =
     val !== null ? view.formatValueWithUnit(val, field.unit) : view.common("unsynced");
+  const valueDisplay = useInlineApprox
+    ? `${baseDisplay} · ${view.t("level_m3h_hint", { m3h: formatInteger(approxM3h, lang) })}`
+    : baseDisplay;
+
+  const isConfirmedStatus = field.write_status === "confirmed";
+  const inlineWriteTag =
+    isConfirmedStatus && view.isConfirmedVisible(field.key)
+      ? _renderWriteTag(view, field.write_status, field.write_status_detail, scopedLabel)
+      : nothing;
+  const footerWriteTag =
+    field.write_status && !isConfirmedStatus
+      ? _renderWriteTag(view, field.write_status, field.write_status_detail, scopedLabel)
+      : nothing;
 
   return html`
     <div
-      class="us-field us-field-slider ${dirty ? "is-dirty" : ""} ${isInvalid ? "is-invalid" : ""} ${opts.extraDisabled ? "is-disabled" : ""}"
+      class="us-field us-field-slider ${dirty ? "is-dirty" : ""} ${isInvalid ? "is-invalid" : ""} ${opts.extraDisabled ? "is-disabled" : ""} ${useInlineApprox ? "has-inline-approx" : ""}"
       data-field-key=${field.key}
     >
       <div class="us-field-copy">
@@ -275,17 +312,17 @@ function _renderSliderField(
           ${dirty ? html`<span class="us-dirty-dot" aria-hidden="true"></span>` : nothing}
         </span>
         ${
-          approxM3h !== null || field.write_status
+          showFooterApprox || footerWriteTag !== nothing
             ? html`
                 <div class="us-field-foot">
                   ${
-                    approxM3h !== null
+                    showFooterApprox
                       ? html`<span class="us-m3h-hint">
                           ${view.t("level_m3h_hint", { m3h: formatInteger(approxM3h, lang) })}
                         </span>`
                       : nothing
                   }
-                  ${_renderWriteTag(view, field.write_status, field.write_status_detail, scopedLabel)}
+                  ${footerWriteTag}
                 </div>
               `
             : nothing
@@ -330,8 +367,11 @@ function _renderSliderField(
             <ha-icon icon="mdi:plus" aria-hidden="true"></ha-icon>
           </button>
         </div>
-        <span class="us-value-text ${isInvalid ? "is-invalid" : dirty ? "is-dirty" : ""}">
-          ${valueDisplay}
+        <span class="us-value-wrap">
+          <span class="us-value-text ${isInvalid ? "is-invalid" : dirty ? "is-dirty" : ""}">
+            ${valueDisplay}
+          </span>
+          ${inlineWriteTag}
         </span>
       </div>
     </div>
@@ -369,6 +409,15 @@ function _renderStepperField(
   const inputCh = Math.min(_MAX_INPUT_CH, Math.max(2, displayValue.length)) + 0.8;
   const footId = `${view.uid}-foot-${safeDomId(field.key)}`;
   const describedBy = isInvalid ? `${footId} ${alertId}` : footId;
+  const isConfirmedStatus = field.write_status === "confirmed";
+  const inlineWriteTag =
+    isConfirmedStatus && view.isConfirmedVisible(field.key)
+      ? _renderWriteTag(view, field.write_status, field.write_status_detail, scopedLabel)
+      : nothing;
+  const footerWriteTag =
+    field.write_status && !isConfirmedStatus
+      ? _renderWriteTag(view, field.write_status, field.write_status_detail, scopedLabel)
+      : nothing;
 
   return html`
     <div
@@ -381,10 +430,11 @@ function _renderStepperField(
         <span class="us-field-label-wrap">
           <span class="us-field-label" title=${label}>${label}</span>
           ${dirty ? html`<span class="us-dirty-dot" aria-hidden="true"></span>` : nothing}
+          ${inlineWriteTag}
         </span>
         <div class="us-field-foot">
           <span id=${footId}>${val === null && !field.synced ? view.common("unsynced") : rangeText}</span>
-          ${_renderWriteTag(view, field.write_status, field.write_status_detail, scopedLabel)}
+          ${footerWriteTag}
         </div>
       </div>
 
@@ -398,10 +448,11 @@ function _renderStepperField(
                       <button
                         type="button"
                         class="mv-chip us-quick-chip ${val === chipVal ? "is-active" : ""}"
+                        data-chip-value=${chipVal}
                         ?disabled=${isDisabled}
                         @click=${() => view.onQuickChip(field, chipVal)}
                       >
-                        ${formatInteger(chipVal, lang)}
+                        ${_formatQuickChipLabel(view, field, chipVal)}
                       </button>
                     `,
                   )}
@@ -474,6 +525,7 @@ function _renderSwitchRow(
   const isDisabled = !writable || view.saving;
   const labelId = `${view.uid}-sw-lbl-${safeDomId(field.key)}`;
   const descId = `${view.uid}-sw-desc-${safeDomId(field.key)}`;
+  const showWriteTag = field.write_status !== "confirmed" || view.isConfirmedVisible(field.key);
 
   return html`
     <div class="us-switch-row" data-field-key=${field.key}>
@@ -481,7 +533,11 @@ function _renderSwitchRow(
         <span class="us-switch-label-row">
           <span id=${labelId}>${label}</span>
           ${dirty ? html`<span class="us-dirty-dot" aria-hidden="true"></span>` : nothing}
-          ${_renderWriteTag(view, field.write_status, field.write_status_detail, label)}
+          ${
+            showWriteTag
+              ? _renderWriteTag(view, field.write_status, field.write_status_detail, label)
+              : nothing
+          }
         </span>
         ${desc ? html`<span id=${descId} class="us-switch-desc">${desc}</span>` : nothing}
       </div>
@@ -801,6 +857,7 @@ function _renderStandbyBody(
               <div class="us-block-head">
                 <span class="us-block-title">${view.t("subgroup_standby_timing")}</span>
               </div>
+              <p class="us-note">${view.t("standby_timing_note")}</p>
               <div class="us-grid-2">
                 ${_optStepper(view, ctx, "standby_pause_time", { quickChips: [30, 60, 120] })}
                 ${_optStepper(view, ctx, "standby_sample_time", { quickChips: [5, 10, 15] })}
@@ -1052,11 +1109,49 @@ function _renderExternalInputBody(
     view.effectiveAvailable &&
     enabledFields.every((f) => effectiveSettingValue(f, {}, applied) === null);
   const enabledKeys = new Set(enabledFields.map((f) => f.key));
+  const levelField = enabledFields.find((f) => f.key === "external_input_level");
+  const delayField = enabledFields.find((f) => f.key === "external_input_on_delay");
+  const runOnField = enabledFields.find((f) => f.key === "external_input_run_on");
+  const levelVal = levelField ? effectiveSettingValue(levelField, view.drafts, applied) : null;
+  const delayVal = delayField ? effectiveSettingValue(delayField, view.drafts, applied) : null;
+  const runOnVal = runOnField ? effectiveSettingValue(runOnField, view.drafts, applied) : null;
+  let sequenceSummary: string | null = null;
+  if (
+    levelField &&
+    delayField &&
+    runOnField &&
+    levelVal !== null &&
+    delayVal !== null &&
+    runOnVal !== null
+  ) {
+    const approxM3h = percentToApproxAirflow(levelVal, data.max_airflow);
+    const levelText =
+      approxM3h !== null
+        ? `${formatPercent(levelVal, 0, view.lang)} (${view.t("level_m3h_hint", { m3h: formatInteger(approxM3h, view.lang) })})`
+        : formatPercent(levelVal, 0, view.lang);
+    const runOnText =
+      runOnVal > 0
+        ? view.t("external_input_run_on_duration", {
+            duration: view.formatValueWithUnit(runOnVal, runOnField.unit),
+          })
+        : view.t("external_input_run_on_immediate");
+    sequenceSummary =
+      delayVal > 0
+        ? view.t("external_input_sequence_delay", {
+            delay: view.formatValueWithUnit(delayVal, delayField.unit),
+            level: levelText,
+            run_on: runOnText,
+          })
+        : view.t("external_input_sequence_instant", {
+            level: levelText,
+            run_on: runOnText,
+          });
+  }
 
   return html`
     <div class="us-block">
       ${allWaiting ? renderEmptyState(view.t("external_input_waiting"), "mdi:clock-outline") : nothing}
-      ${enabledKeys.has("external_input_level") ? _optSlider(view, ctx, "external_input_level", { showApproxAirflow: true }) : nothing}
+      ${enabledKeys.has("external_input_level") ? _optSlider(view, ctx, "external_input_level", { inlineApproxAirflow: true }) : nothing}
       ${
         enabledKeys.has("external_input_on_delay") || enabledKeys.has("external_input_run_on")
           ? html`
@@ -1067,6 +1162,7 @@ function _renderExternalInputBody(
             `
           : nothing
       }
+      ${sequenceSummary ? html`<p class="us-ext-summary">${sequenceSummary}</p>` : nothing}
       ${
         hasDisabledSome && deviceUrl
           ? html`

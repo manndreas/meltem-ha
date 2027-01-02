@@ -467,6 +467,89 @@ describe("integration-settings-sections", () => {
       container,
     );
     expect(container.querySelector(".ig-room-physics-list")).toBeNull();
+    expect(container.querySelector(".ig-din-preview")?.textContent).toContain("40");
+    expect(container.querySelector(".ig-din-preview")?.textContent).toContain("173");
+
+    // Volumes-only layout when no room has a humidity sensor: omits 3rd column, adds .is-volumes-only, and shows total volume
+    const volumesOnlyPayload = makePayload({
+      living_area_m2: null,
+      rooms: [
+        makeRoom({
+          key: "r1",
+          name: "Schlafzimmer",
+          has_humidity_sensor: false,
+          volume_m3: 45.5,
+          surface_temperature_entity: null,
+        }),
+        makeRoom({
+          key: "r2",
+          name: "Büro",
+          has_humidity_sensor: false,
+          volume_m3: 30,
+          surface_temperature_entity: null,
+        }),
+      ],
+    });
+    render(
+      renderIntegrationSettingsSectionBody(
+        "physics",
+        makeSectionCtx({
+          payload: volumesOnlyPayload,
+          draft: draftFromPayload(volumesOnlyPayload),
+        }),
+      ),
+      container,
+    );
+    expect(container.querySelector(".ig-din-preview")).toBeNull();
+    expect(container.querySelector(".ig-subheading")?.textContent?.trim()).toBe("Raumvolumina");
+    expect(container.querySelector(".ig-volume-total")?.textContent).toContain("75,5");
+    expect(container.querySelector(".ig-volume-total")?.textContent).toContain("2/2");
+    const volOnlyRows = Array.from(container.querySelectorAll(".ig-room-physics-row"));
+    expect(volOnlyRows).toHaveLength(2);
+    expect(volOnlyRows.every((row) => row.classList.contains("is-volumes-only"))).toBe(true);
+    expect(
+      volOnlyRows.every((row) => row.querySelectorAll(".ig-room-physics-cell").length === 1),
+    ).toBe(true);
+
+    // Integer room-volume total without decimal and hidden total when no rooms have a volume
+    const intVolPayload = makePayload({
+      rooms: [
+        makeRoom({ key: "r1", has_humidity_sensor: true, volume_m3: 50 }),
+        makeRoom({ key: "r2", has_humidity_sensor: false, volume_m3: null }),
+      ],
+    });
+    render(
+      renderIntegrationSettingsSectionBody(
+        "physics",
+        makeSectionCtx({
+          payload: intVolPayload,
+          draft: draftFromPayload(intVolPayload),
+        }),
+      ),
+      container,
+    );
+    expect(container.querySelector(".ig-volume-total")?.textContent).toContain("50");
+    expect(container.querySelector(".ig-volume-total")?.textContent).toContain("1/2");
+    expect(
+      container.querySelectorAll(".ig-room-physics-row")[0].classList.contains("is-volumes-only"),
+    ).toBe(false);
+    expect(
+      container
+        .querySelectorAll(".ig-room-physics-row")[0]
+        .querySelectorAll(".ig-room-physics-cell"),
+    ).toHaveLength(2);
+
+    render(
+      renderIntegrationSettingsSectionBody(
+        "physics",
+        makeSectionCtx({
+          payload: intVolPayload,
+          draft: { ...draftFromPayload(intVolPayload), room_volumes_m3: {} },
+        }),
+      ),
+      container,
+    );
+    expect(container.querySelector(".ig-volume-total")).toBeNull();
   });
 
   it("renders filters and advanced sections with error states and fires all handlers", () => {
@@ -493,6 +576,10 @@ describe("integration-settings-sections", () => {
       container,
     );
     const modeBtns = Array.from(container.querySelectorAll<HTMLButtonElement>(".ig-seg-btn"));
+    expect(container.querySelector("#t1-filter-mode-hint")?.textContent).toContain("182");
+    expect(container.querySelector(".ig-segmented")?.getAttribute("aria-describedby")).toBe(
+      "t1-filter-mode-hint",
+    );
     modeBtns[0].click();
     expect(currentDraft.filter_check_mode).toBe("off");
     const daysInput = container.querySelector<HTMLInputElement>('input[name="filter_check_days"]')!;

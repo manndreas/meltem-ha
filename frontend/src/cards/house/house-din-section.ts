@@ -24,8 +24,6 @@ import {
   type DinStageKey,
   type DinTargetStage,
   dinLevelIcon,
-  dinLevelLabel,
-  dinLevelTone,
   dinStageConfirmAction,
   dinStageKeyFromConfirmAction,
   dinStageSegmentFills,
@@ -37,6 +35,7 @@ import {
   type HouseLabels,
   planDinStageAirflow,
   resolveDinEntityId,
+  resolveDinLevelDisplay,
   roomAirChangeBandIcon,
   roomAirChangeBandLabel,
 } from "./house-logic.ts";
@@ -76,17 +75,17 @@ function _dinHeaderMeta(
   common: CommonLabels,
 ) {
   const concept = data.ventilation_concept;
-  if (!concept) return null;
-  const levelTone = dinLevelTone(concept.level_reached);
-  const levelLabel = dinLevelLabel(concept.level_reached, house, common);
-  const levelIcon = dinLevelIcon(concept.level_reached);
+  const display = resolveDinLevelDisplay(data, house, common);
+  if (!concept || !display) return null;
+  const levelTone = display.tone;
+  const levelLabel = display.label;
+  const levelIcon = display.icon;
   const coverage = computeDinCoverage(concept, house, lang);
-  const levelChipToneCls =
-    concept.level_reached === null
-      ? "is-muted tone-neutral"
-      : levelTone === "neutral"
-        ? "tone-neutral"
-        : `is-${levelTone}`;
+  const levelChipToneCls = display.muted
+    ? "is-muted tone-neutral"
+    : levelTone === "neutral"
+      ? "tone-neutral"
+      : `is-${levelTone}`;
   return { concept, levelTone, levelLabel, levelIcon, coverage, levelChipToneCls };
 }
 

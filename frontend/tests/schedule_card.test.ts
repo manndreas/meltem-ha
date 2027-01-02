@@ -1401,4 +1401,111 @@ describe("MeltemScheduleCard rendering, permissions & interactions", () => {
       expect(root.querySelector("form.sc-form-panel")).toBeNull();
     });
   });
+
+  it("renders inactive schedule state, carry-over legend, toolbar toggle modifier, and deterministic ticking now indicator", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date("2026-12-22T20:00:00Z"));
+      const { hass, push } = makeSubHass(
+        makeUnitSchedulePayload({
+          today_day_of_week: 2,
+          today_minute_of_day: 720,
+          time_program_active: false,
+        }),
+        { emitInitial: true },
+      );
+
+      const el = mountScheduleCard({ unit: "slave_2", language: "en" }, hass);
+      await vi.waitFor(() => {
+        expect(el.shadowRoot?.querySelector(".sc-timeline-section")).not.toBeNull();
+      });
+      const root = el.shadowRoot!;
+
+      // Inactive timeline adds .is-inactive and calm non-color hint with pause icon.
+      const timeline = root.querySelector(".sc-timeline-section")!;
+      expect(timeline.classList.contains("is-inactive")).toBe(true);
+      const hint = timeline.querySelector(".sc-inactive-hint");
+      expect(hint).not.toBeNull();
+      expect(hint?.querySelector("ha-icon")?.getAttribute("icon")).toBe("mdi:pause-circle-outline");
+      expect(hint?.textContent).toContain("Weekly schedule is turned off");
+
+      // Carry-over swatch appears in legend when points exist.
+      const carryLegendSwatch = root.querySelector(
+        ".sc-legend .sc-legend-swatch.sc-seg-medium.is-carryover",
+      );
+      expect(carryLegendSwatch).not.toBeNull();
+      expect(root.querySelector(".sc-legend")?.textContent).toContain("Carried over");
+
+      // Standalone mode omits .has-trailing-toggle; embedded mode adds it.
+      expect(root.querySelector(".sc-actions")?.classList.contains("has-trailing-toggle")).toBe(
+        false,
+      );
+
+      // Now indicator renders strictly on today's track (day 2) at deterministic 50.00%.
+      const tracks = Array.from(root.querySelectorAll<HTMLElement>(".sc-track"));
+      expect(tracks).toHaveLength(7);
+      tracks.forEach((track, idx) => {
+        const line = track.querySelector<HTMLElement>(".sc-now-line");
+        if (idx === 2) {
+          expect(line).not.toBeNull();
+          expect(line?.getAttribute("aria-hidden")).toBe("true");
+          expect(line?.style.left).toBe("50.00%");
+        } else {
+          expect(line).toBeNull();
+        }
+      });
+
+      // Advancing 15 minutes moves the vertical indicator deterministically without a new push.
+      vi.advanceTimersByTime(15 * 60_000);
+      await el.updateComplete;
+      const expectedAfter15Min = `${((735 / 1440) * 100).toFixed(2)}%`;
+      expect(tracks[2].querySelector<HTMLElement>(".sc-now-line")?.style.left).toBe(
+        expectedAfter15Min,
+      );
+
+      // Reconnecting resumes ticking cleanly after re-subscription.
+      el.remove();
+      document.body.appendChild(el);
+      await el.updateComplete;
+      vi.advanceTimersByTime(60_000);
+      await el.updateComplete;
+      const expectedAfterReconnectTick = `${((721 / 1440) * 100).toFixed(2)}%`;
+      expect(
+        el.shadowRoot
+          ?.querySelectorAll<HTMLElement>(".sc-track")[2]
+          ?.querySelector<HTMLElement>(".sc-now-line")?.style.left,
+      ).toBe(expectedAfterReconnectTick);
+
+      // Turning schedule active removes .is-inactive and hint; empty points hides carry-over legend.
+      push(
+        makeUnitSchedulePayload({
+          today_day_of_week: 2,
+          today_minute_of_day: -1,
+          time_program_active: true,
+          points: [],
+        }),
+      );
+      await el.updateComplete;
+      expect(
+        el.shadowRoot?.querySelector(".sc-timeline-section")?.classList.contains("is-inactive"),
+      ).toBe(false);
+      expect(el.shadowRoot?.querySelector(".sc-inactive-hint")).toBeNull();
+      expect(el.shadowRoot?.querySelector(".sc-legend-swatch.is-carryover")).toBeNull();
+      expect(el.shadowRoot?.querySelector(".sc-now-line")).toBeNull();
+
+      // Embedded mode (show_header=false) adds .has-trailing-toggle on .sc-actions.
+      el.setConfig({ unit: "slave_2", show_header: false, language: "en" });
+      await el.updateComplete;
+      expect(
+        el.shadowRoot?.querySelector(".sc-actions")?.classList.contains("has-trailing-toggle"),
+      ).toBe(true);
+
+      // Not-found payload stops the clock cleanly.
+      push(makeUnitSchedulePayload({ found: false }));
+      await el.updateComplete;
+      expect(el.shadowRoot?.querySelector(".mv-empty-state")).not.toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

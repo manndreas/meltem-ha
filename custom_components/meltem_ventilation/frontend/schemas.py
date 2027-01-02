@@ -591,6 +591,7 @@ class UnitSchedulePayload(TypedDict):
     gateway_connected: bool | None
     can_manage: bool
     today_day_of_week: int
+    today_minute_of_day: int
     time_program_active: bool | None
     time_program_entity_id: str | None
     time_program_write_status: WriteStatusKind | None

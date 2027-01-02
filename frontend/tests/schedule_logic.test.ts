@@ -6,6 +6,7 @@ import {
   buildDayTimelineSegments,
   buildDeleteSchedulePayload,
   buildSaveSchedulePayload,
+  computeNowIndicatorPercent,
   copyTargetIncompatibleLabels,
   createAddDraft,
   createEditDraft,
@@ -54,6 +55,21 @@ describe("schedule-logic pure helpers", () => {
     expect(formatScheduleTime(23, 59)).toBe("23:59");
     expect(formatSegmentBoundary(0)).toBe("00:00");
     expect(formatSegmentBoundary(1440)).toBe("24:00");
+
+    expect(computeNowIndicatorPercent(0, 0)).toBe(0);
+    expect(computeNowIndicatorPercent(720, 0)).toBe(50);
+    expect(computeNowIndicatorPercent(1200, 0)).toBeCloseTo((1200 / 1440) * 100, 6);
+    expect(computeNowIndicatorPercent(1439, 0)).toBeCloseTo((1439 / 1440) * 100, 6);
+    expect(computeNowIndicatorPercent(720, 60)).toBeCloseTo((780 / 1440) * 100, 6);
+    expect(computeNowIndicatorPercent(1435, 10)).toBeCloseTo((5 / 1440) * 100, 6);
+    expect(computeNowIndicatorPercent(720, -15)).toBe(50);
+    expect(computeNowIndicatorPercent(720, Number.NaN)).toBe(50);
+    expect(computeNowIndicatorPercent(-1, 0)).toBeNull();
+    expect(computeNowIndicatorPercent(1440, 0)).toBeNull();
+    expect(computeNowIndicatorPercent(Number.NaN, 0)).toBeNull();
+    expect(computeNowIndicatorPercent(Number.POSITIVE_INFINITY, 0)).toBeNull();
+    expect(computeNowIndicatorPercent(null, 0)).toBeNull();
+    expect(computeNowIndicatorPercent(undefined, 0)).toBeNull();
 
     expect(parseScheduleTime("07:30")).toEqual({ hour: 7, minute: 30 });
     expect(parseScheduleTime("9:05")).toEqual({ hour: 9, minute: 5 });

@@ -429,4 +429,157 @@ describe("MeltemScheduleCard browser behavior, a11y, layout & RTL", () => {
     expect(SCHEDULE_STYLES.cssText).toContain("@media (forced-colors: active)");
     expect(SCHEDULE_STYLES.cssText).toContain("border-style: dashed");
   });
+
+  it("renders inactive desaturation without dimming segment opacity, carry-over legend swatch, now indicator line, and separated Clear all layout", async () => {
+    const rectsOverlap = (a: DOMRect, b: DOMRect): boolean =>
+      a.left < b.right - 0.5 &&
+      a.right > b.left + 0.5 &&
+      a.top < b.bottom - 0.5 &&
+      a.bottom > b.top + 0.5;
+
+    // 1. Inactive schedule visual state in Light & Dark themes + carry-over legend + now indicator.
+    for (const dark of [false, true] as const) {
+      const mounted = await mountCard<MeltemScheduleCard>({
+        tag: SCHEDULE_BROWSER_TAG,
+        config: { unit: "slave_2", language: "de" },
+        hass: makeBrowserHass(
+          makeRichSchedulePayload({
+            time_program_active: false,
+            today_day_of_week: 2,
+            today_minute_of_day: 1200,
+          }),
+          "de",
+        ),
+        width: 640,
+        dark,
+        waitForSelector: ".sc-timeline-section.is-inactive",
+      });
+
+      try {
+        const root = mounted.card.shadowRoot!;
+        const timeline = root.querySelector<HTMLElement>(".sc-timeline-section.is-inactive")!;
+        const hint = timeline.querySelector<HTMLElement>(".sc-inactive-hint")!;
+        expect(hint).not.toBeNull();
+        expect(hint.textContent).toContain("Wochenzeitprogramm ist ausgeschaltet");
+
+        // Verify inactive hint meets WCAG 2.2 AA contrast in both Light and Dark themes.
+        const hintBg = compositeOver(
+          parseRgba(getComputedStyle(hint).backgroundColor),
+          mounted.cardBg,
+        );
+        const hintFg = compositeOver(parseRgba(getComputedStyle(hint).color), hintBg);
+        expect(contrastRatio(hintFg, hintBg)).toBeGreaterThanOrEqual(4.5);
+
+        // Desaturate track via CSS filter without lowering segment opacity.
+        const tracks = Array.from(root.querySelectorAll<HTMLElement>(".sc-track"));
+        expect(getComputedStyle(tracks[2]).filter).toContain("saturate");
+        const carrySeg = tracks[2].querySelector<HTMLElement>(".sc-seg.is-carryover")!;
+        expect(getComputedStyle(carrySeg).opacity).toBe("1");
+
+        // Carry-over legend swatch displays diagonal hatching.
+        const legendCarry = root.querySelector<HTMLElement>(
+          ".sc-legend .sc-legend-swatch.sc-seg-medium.is-carryover",
+        )!;
+        expect(legendCarry).not.toBeNull();
+        expect(getComputedStyle(legendCarry).backgroundImage).toContain(
+          "repeating-linear-gradient",
+        );
+        expect(root.querySelector(".sc-legend")?.textContent).toContain("Übernommen");
+
+        // Vertical "Now" line renders only on today's track (day 2) at 83.33%.
+        tracks.forEach((track, idx) => {
+          const line = track.querySelector<HTMLElement>(".sc-now-line");
+          if (idx === 2) {
+            expect(line).not.toBeNull();
+            expect(line!.style.left).toBe("83.33%");
+          } else {
+            expect(line).toBeNull();
+          }
+        });
+      } finally {
+        mounted.cleanup();
+      }
+    }
+
+    // 2. Forced Colors disables desaturation filter and switches carry-over swatch to dashed border.
+    await commands.setForcedColors("active");
+    const forced = await mountCard<MeltemScheduleCard>({
+      tag: SCHEDULE_BROWSER_TAG,
+      config: { unit: "slave_2", language: "de" },
+      hass: makeBrowserHass(
+        makeRichSchedulePayload({
+          time_program_active: false,
+          today_day_of_week: 2,
+          today_minute_of_day: 1200,
+        }),
+        "de",
+      ),
+      width: 640,
+      waitForSelector: ".sc-timeline-section.is-inactive",
+    });
+    try {
+      const root = forced.card.shadowRoot!;
+      const track = root.querySelector<HTMLElement>(".sc-track")!;
+      expect(getComputedStyle(track).filter).toBe("none");
+      const legendCarry = root.querySelector<HTMLElement>(".sc-legend-swatch.is-carryover")!;
+      expect(getComputedStyle(legendCarry).borderTopStyle).toBe("dashed");
+    } finally {
+      forced.cleanup();
+      await commands.setForcedColors("none");
+    }
+
+    // 3. Spatial separation of Clear all from Refresh across standalone and embedded modes & widths.
+    for (const showHeader of [true, false] as const) {
+      for (const width of [360, 500, 640, 880] as const) {
+        const mounted = await mountCard<MeltemScheduleCard>({
+          tag: SCHEDULE_BROWSER_TAG,
+          config: { unit: "slave_2", show_header: showHeader, language: "de" },
+          hass: makeBrowserHass(makeRichSchedulePayload(), "de"),
+          width,
+          hostWidth: width,
+          waitForSelector: ".sc-clear-btn",
+        });
+
+        try {
+          assertNoOverflow(mounted.haCard, `schedule@showHeader=${showHeader}@${width}px`);
+          const root = mounted.card.shadowRoot!;
+          const clearBtn = root.querySelector<HTMLButtonElement>(".sc-clear-btn")!;
+          const refreshBtn = Array.from(
+            root.querySelectorAll<HTMLButtonElement>(".sc-actions button"),
+          ).find((btn) => btn.textContent?.includes("Aktualisieren"))!;
+          expect(refreshBtn).toBeDefined();
+
+          const refreshRect = refreshBtn.getBoundingClientRect();
+          const clearRect = clearBtn.getBoundingClientRect();
+          expect(
+            rectsOverlap(refreshRect, clearRect),
+            `Refresh & Clear overlap at showHeader=${showHeader}, width=${width}`,
+          ).toBe(false);
+
+          if (!showHeader) {
+            const trailing = root.querySelector<HTMLElement>(".sc-actions-trailing")!;
+            expect(
+              rectsOverlap(clearRect, trailing.getBoundingClientRect()),
+              `Clear & master toggle overlap at width=${width}`,
+            ).toBe(false);
+          }
+
+          if (width >= 640) {
+            const clearAnchor = root.querySelector<HTMLElement>(
+              '.sc-popout-anchor[data-menu="clear"]',
+            )!;
+            if (showHeader) {
+              // Standalone mode pushes Clear all to the trailing edge (clear gap > 24px from Refresh).
+              expect(clearRect.left - refreshRect.right).toBeGreaterThan(24);
+            } else {
+              // Embedded mode separates Clear all from Refresh with a visible hairline divider.
+              expect(getComputedStyle(clearAnchor).borderInlineStartWidth).toBe("1px");
+            }
+          }
+        } finally {
+          mounted.cleanup();
+        }
+      }
+    }
+  });
 });

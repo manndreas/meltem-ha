@@ -206,7 +206,10 @@ graduate any lasting architectural rationale here before retiring the plan.
      nested accordions).
   Keep 2×2 room grids for 4 units, `meltem-climate-matrix-card` from `>= 2`
   climate units (omitting the redundant HRV card wall at `>= 4` climate units),
-  and Home Assistant's 24 h `logbook` below Filters and System Health.
+  and Home Assistant's 24 h `logbook` below Filters and System Health. On the
+  `Climate` view, place live status cards (`meltem-climate-matrix-card` and
+  `meltem-heat-recovery-card`) above the 24-hour `meltem-climate-chart-card` so
+  current room conditions are visible immediately without scrolling.
   Gateway/unit commissioning and destructive rescans remain anchored in native
   Home Assistant flows (with direct admin links from Settings/System).
 - **Consequences:** Consolidates everyday integration and per-device settings

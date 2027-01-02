@@ -728,6 +728,11 @@ class TestDashboardLayouts:
         assert climate["max_columns"] == 2
         assert climate["sections"][0]["column_span"] == 2
         assert climate["sections"][0]["cards"] == [
+            _expected_card("meltem-climate-matrix-card", room_navigation_enabled=True)
+        ]
+        assert [s["cards"][0]["unit"] for s in climate["sections"][1:3]] == ["slave_3", "slave_2"]
+        assert climate["sections"][3]["column_span"] == 2
+        assert climate["sections"][3]["cards"] == [
             _expected_card(
                 "meltem-climate-chart-card",
                 scope="house",
@@ -736,11 +741,6 @@ class TestDashboardLayouts:
                 show_unit_selector=True,
             )
         ]
-        assert climate["sections"][1]["column_span"] == 2
-        assert climate["sections"][1]["cards"] == [
-            _expected_card("meltem-climate-matrix-card", room_navigation_enabled=True)
-        ]
-        assert [s["cards"][0]["unit"] for s in climate["sections"][2:]] == ["slave_3", "slave_2"]
 
         assert maintenance["title"] == "Wartung"
         assert maintenance["icon"] == "mdi:wrench-cog"
@@ -1046,7 +1046,7 @@ class TestDashboardLayouts:
 
         _entry, coord = _attach_rooms(hass, [living, bath])
 
-        # 1 climate + 1 plain: full-width house chart above 1 HRV card on Climate; rooms mode on CV.
+        # 1 climate + 1 plain: live HRV card above full-width house chart on Climate; rooms mode on CV.
         dash_1c = build_dashboard_config(hass, language="en")
         _assert_valid_dashboard(dash_1c)
         dash_1c_climate = _view_by_path(dash_1c["views"], CLIMATE_VIEW_PATH)
@@ -1059,9 +1059,7 @@ class TestDashboardLayouts:
             show_unit_selector=True,
         )
         assert dash_1c_climate["sections"][0]["column_span"] == 2
-        assert dash_1c_climate["sections"][0]["cards"] == [expected_1c_chart]
-        assert dash_1c_climate["sections"][1]["column_span"] == 2
-        assert dash_1c_climate["sections"][1]["cards"] == [
+        assert dash_1c_climate["sections"][0]["cards"] == [
             _expected_card(
                 "meltem-heat-recovery-card",
                 unit="slave_2",
@@ -1069,15 +1067,17 @@ class TestDashboardLayouts:
                 chart_sync_enabled=True,
             )
         ]
+        assert dash_1c_climate["sections"][1]["column_span"] == 2
+        assert dash_1c_climate["sections"][1]["cards"] == [expected_1c_chart]
 
         standalone_1c = build_view_config(hass, view=CLIMATE_VIEW_PATH, language="en")
         _assert_valid_view(standalone_1c)
         assert standalone_1c["sections"][0]["column_span"] == 2
-        assert standalone_1c["sections"][0]["cards"] == [expected_1c_chart]
-        assert standalone_1c["sections"][1]["column_span"] == 2
-        assert standalone_1c["sections"][1]["cards"] == [
+        assert standalone_1c["sections"][0]["cards"] == [
             _expected_card("meltem-heat-recovery-card", unit="slave_2", chart_sync_enabled=True)
         ]
+        assert standalone_1c["sections"][1]["column_span"] == 2
+        assert standalone_1c["sections"][1]["cards"] == [expected_1c_chart]
 
         cv_1c = build_view_config(hass, view=CROSS_VENTILATION_VIEW_PATH, language="en")
         _assert_valid_view(cv_1c)
@@ -1110,18 +1110,17 @@ class TestDashboardLayouts:
             )
         ]
 
-        # 2 climate rooms: 2-col house temp chart + climate matrix + 2 HRV cards.
+        # 2 climate rooms: climate matrix -> 2 HRV cards -> 2-col house temp chart.
         _set_rooms(coord, [living, office])
         dash_2c_full = build_dashboard_config(hass, language="en")
         _assert_valid_dashboard(dash_2c_full)
         dash_2c = _view_by_path(dash_2c_full["views"], CLIMATE_VIEW_PATH)
         assert dash_2c["max_columns"] == 2
         assert dash_2c["sections"][0]["column_span"] == 2
-        assert dash_2c["sections"][1]["column_span"] == 2
-        assert dash_2c["sections"][1]["cards"] == [
+        assert dash_2c["sections"][0]["cards"] == [
             _expected_card("meltem-climate-matrix-card", room_navigation_enabled=True)
         ]
-        assert [s["cards"][0] for s in dash_2c["sections"][2:]] == [
+        assert [s["cards"][0] for s in dash_2c["sections"][1:3]] == [
             _expected_card(
                 "meltem-heat-recovery-card",
                 unit="slave_2",
@@ -1135,17 +1134,20 @@ class TestDashboardLayouts:
                 chart_sync_enabled=True,
             ),
         ]
+        assert dash_2c["sections"][3]["column_span"] == 2
+        assert dash_2c["sections"][3]["cards"] == [expected_1c_chart]
         standalone_2c = build_view_config(hass, view=CLIMATE_VIEW_PATH, language="en")
         _assert_valid_view(standalone_2c)
-        assert standalone_2c["sections"][1]["cards"] == [
+        assert standalone_2c["sections"][0]["cards"] == [
             _expected_card("meltem-climate-matrix-card")
         ]
-        assert [s["cards"][0] for s in standalone_2c["sections"][2:]] == [
+        assert [s["cards"][0] for s in standalone_2c["sections"][1:3]] == [
             _expected_card("meltem-heat-recovery-card", unit="slave_2", chart_sync_enabled=True),
             _expected_card("meltem-heat-recovery-card", unit="slave_4", chart_sync_enabled=True),
         ]
+        assert standalone_2c["sections"][3]["cards"] == [expected_1c_chart]
 
-        # 3 climate + 1 plain (4 total -> 2x2 overview; 3 climate -> 3-col chart + matrix + 3 HRV).
+        # 3 climate + 1 plain (4 total -> 2x2 overview; 3 climate -> 3-col matrix + 3 HRV + chart).
         _set_rooms(coord, [living, bedroom, office, bath])
         dash_3c_full = build_dashboard_config(hass, language="en")
         _assert_valid_dashboard(dash_3c_full)
@@ -1155,25 +1157,27 @@ class TestDashboardLayouts:
         assert dash_3c["title"] == "Climate"
         assert dash_3c["max_columns"] == 3
         assert dash_3c["sections"][0]["column_span"] == 3
-        assert dash_3c["sections"][1]["column_span"] == 3
-        assert dash_3c["sections"][1]["cards"] == [
+        assert dash_3c["sections"][0]["cards"] == [
             _expected_card("meltem-climate-matrix-card", room_navigation_enabled=True)
         ]
+        assert dash_3c["sections"][4]["column_span"] == 3
+        assert dash_3c["sections"][4]["cards"] == [expected_1c_chart]
         card_types_3c = [s["cards"][0]["type"] for s in dash_3c["sections"]]
         assert card_types_3c.count("custom:meltem-heat-recovery-card") == 3
         standalone_3c = build_view_config(hass, view=CLIMATE_VIEW_PATH, language="en")
         _assert_valid_view(standalone_3c)
         assert standalone_3c["max_columns"] == 3
-        assert standalone_3c["sections"][1]["cards"] == [
+        assert standalone_3c["sections"][0]["cards"] == [
             _expected_card("meltem-climate-matrix-card")
         ]
         assert all(
             "room_navigation_enabled" not in s["cards"][0]
             and s["cards"][0]["chart_sync_enabled"] is True
-            for s in standalone_3c["sections"][2:]
+            for s in standalone_3c["sections"][1:4]
         )
+        assert standalone_3c["sections"][4]["cards"] == [expected_1c_chart]
 
-        # 4 climate + 1 plain: chart + matrix only (omits redundant N x HRV wall); 4 cards -> 2 col.
+        # 4 climate + 1 plain: matrix above chart only (omits redundant N x HRV wall); 4 cards -> 2 col.
         _set_rooms(coord, [living, bedroom, office, kids, bath])
         dash_4c_full = build_dashboard_config(hass, language="en")
         _assert_valid_dashboard(dash_4c_full)
@@ -1183,6 +1187,10 @@ class TestDashboardLayouts:
         assert len(dash_4c["sections"]) == 2
         assert dash_4c["sections"][0]["column_span"] == 2
         assert dash_4c["sections"][0]["cards"] == [
+            _expected_card("meltem-climate-matrix-card", room_navigation_enabled=True)
+        ]
+        assert dash_4c["sections"][1]["column_span"] == 2
+        assert dash_4c["sections"][1]["cards"] == [
             _expected_card(
                 "meltem-climate-chart-card",
                 scope="house",
@@ -1191,17 +1199,14 @@ class TestDashboardLayouts:
                 show_unit_selector=True,
             )
         ]
-        assert dash_4c["sections"][1]["column_span"] == 2
-        assert dash_4c["sections"][1]["cards"] == [
-            _expected_card("meltem-climate-matrix-card", room_navigation_enabled=True)
-        ]
 
         standalone_4c = build_view_config(hass, view=CLIMATE_VIEW_PATH, language="en")
         _assert_valid_view(standalone_4c)
         assert len(standalone_4c["sections"]) == 2
-        assert standalone_4c["sections"][1]["cards"] == [
+        assert standalone_4c["sections"][0]["cards"] == [
             _expected_card("meltem-climate-matrix-card")
         ]
+        assert standalone_4c["sections"][1]["cards"] == [expected_1c_chart]
 
         # 5 climate rooms: stays 2 columns consistently when HRV wall is omitted.
         _set_rooms(coord, [living, bedroom, office, kids, guest])
@@ -1462,6 +1467,6 @@ class TestDashboardLayouts:
         _assert_valid_view(climate_view)
         card_types = [section["cards"][0]["type"] for section in climate_view["sections"]]
         assert card_types == [
-            "custom:meltem-climate-chart-card",
             "custom:meltem-climate-matrix-card",
+            "custom:meltem-climate-chart-card",
         ]

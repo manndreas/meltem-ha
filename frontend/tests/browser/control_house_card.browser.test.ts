@@ -849,6 +849,126 @@ describe("Meltem house control card in real Chromium", () => {
       noHint.card.shadowRoot?.querySelector(".hc-din-body .mv-alert-row.sev-warning"),
     ).toBeNull();
     noHint.cleanup();
+
+    // 4. Intentional All Off (< 6h) stays calm neutral ("Lüftung aus"), whereas >= 6h
+    //    (under_ventilation_hint=true) and active low flow (< FL) escalate to amber warning.
+    const allOffUnits = baseUnits.map((u) => ({
+      ...u,
+      operation_mode: "off" as const,
+      preset_mode: "off" as const,
+      intensive_active: false,
+      supply_air_flow: 0,
+      extract_air_flow: 0,
+    }));
+    const runningLowUnits = baseUnits.map((u) => ({
+      ...u,
+      operation_mode: "manual" as const,
+      preset_mode: "low" as const,
+      intensive_active: false,
+      supply_air_flow: 10,
+      extract_air_flow: 10,
+    }));
+    const { hass: offDinHass, push: pushOffDin } = makeSubHass(
+      makeBrowserHousePayload({
+        total_supply_air_flow: 0,
+        total_extract_air_flow: 0,
+        total_airflow_balance: 0,
+        units: allOffUnits,
+        ventilation_concept: makeVentilationConcept({
+          level_reached: "below_moisture_protection",
+          current_airflow_m3h: 0,
+          nominal_coverage_pct: 0,
+          moisture_protection_coverage_pct: 0,
+          under_ventilation_hint: false,
+          below_moisture_protection_hours: 1.5,
+        }),
+      }),
+    );
+    const dinOff = await mountCard<MeltemHouseControlCard>({
+      tag: "mv-browser-house-card",
+      width: 960,
+      height: 900,
+      dark: false,
+      config: { show_header: true },
+      hass: offDinHass,
+      waitForSelector: "button.hc-din-trigger",
+    });
+    requireEl<HTMLButtonElement>(dinOff.card.shadowRoot, "button.hc-din-trigger").click();
+    await dinOff.card.updateComplete;
+
+    for (const sel of [
+      ".hc-din-trigger .hc-din-level-badge",
+      "dialog.hc-din-dialog .hc-din-level-badge",
+    ]) {
+      const badge = requireEl(dinOff.card.shadowRoot, sel);
+      expect(badge.classList.contains("is-muted"), `${sel} muted`).toBe(true);
+      expect(badge.classList.contains("tone-neutral"), `${sel} neutral`).toBe(true);
+      expect(badge.classList.contains("is-warn"), `${sel} not warn`).toBe(false);
+      expect(badge.querySelector("ha-icon")?.getAttribute("icon")).toBe("mdi:fan-off");
+      expect(badge.textContent).toContain("Lüftung aus");
+      const badgeBg = resolvedBg(badge, dinOff.cardBg);
+      expect(
+        contrastRatio(resolvedFg(badge, badgeBg), badgeBg),
+        `${sel} calm off text contrast`,
+      ).toBeGreaterThanOrEqual(4.5);
+    }
+
+    // All Off >= 6h with under_ventilation_hint -> amber warning on trigger and dialog.
+    pushOffDin(
+      makeBrowserHousePayload({
+        total_supply_air_flow: 0,
+        total_extract_air_flow: 0,
+        total_airflow_balance: 0,
+        units: allOffUnits,
+        ventilation_concept: makeVentilationConcept({
+          level_reached: "below_moisture_protection",
+          current_airflow_m3h: 0,
+          nominal_coverage_pct: 0,
+          moisture_protection_coverage_pct: 0,
+          under_ventilation_hint: true,
+          below_moisture_protection_hours: 6.5,
+        }),
+      }),
+    );
+    await dinOff.card.updateComplete;
+    for (const sel of [
+      ".hc-din-trigger .hc-din-level-badge",
+      "dialog.hc-din-dialog .hc-din-level-badge",
+    ]) {
+      const badge = requireEl(dinOff.card.shadowRoot, sel);
+      expect(badge.classList.contains("is-warn"), `${sel} >=6h warn`).toBe(true);
+      expect(badge.querySelector("ha-icon")?.getAttribute("icon")).toBe("mdi:water-alert-outline");
+      expect(badge.textContent).toContain("Unter Feuchteschutz");
+    }
+
+    // Running low flow (< FL) -> amber warning even when under_ventilation_hint is false.
+    pushOffDin(
+      makeBrowserHousePayload({
+        total_supply_air_flow: 30,
+        total_extract_air_flow: 30,
+        total_airflow_balance: 0,
+        units: runningLowUnits,
+        ventilation_concept: makeVentilationConcept({
+          level_reached: "below_moisture_protection",
+          current_airflow_m3h: 30,
+          nominal_coverage_pct: 25,
+          moisture_protection_coverage_pct: 83,
+          under_ventilation_hint: false,
+          below_moisture_protection_hours: 0.5,
+        }),
+      }),
+    );
+    await dinOff.card.updateComplete;
+    for (const sel of [
+      ".hc-din-trigger .hc-din-level-badge",
+      "dialog.hc-din-dialog .hc-din-level-badge",
+    ]) {
+      const badge = requireEl(dinOff.card.shadowRoot, sel);
+      expect(badge.classList.contains("is-warn"), `${sel} low flow warn`).toBe(true);
+      expect(badge.querySelector("ha-icon")?.getAttribute("icon")).toBe("mdi:water-alert-outline");
+      expect(badge.textContent).toContain("Unter Feuchteschutz");
+    }
+    dinOff.cleanup();
   });
 
   it("preserves active and semantic status colors on hover while keeping hover feedback on neutral controls", async () => {

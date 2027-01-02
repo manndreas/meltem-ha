@@ -27,7 +27,9 @@ import {
   type IntegrationSettingsSectionId,
   type IntegrationSettingsValidationError,
   orderedDraftRooms,
+  previewDinTargets,
   previewNominalAirflow,
+  previewTotalRoomVolume,
   ROOM_SORT_MODES,
   type TemperatureSensorOption,
 } from "./integration-settings-logic.ts";
@@ -331,7 +333,7 @@ function _renderDashboardSection(ctx: IntegrationSettingsSectionContext): Templa
 }
 
 function _renderPhysicsSection(ctx: IntegrationSettingsSectionContext): TemplateResult {
-  const { uid, draft, payload, canManage, saving, sensors, t } = ctx;
+  const { uid, lang, draft, payload, canManage, saving, sensors, t } = ctx;
   const disabled = !canManage || saving;
   const areaErr = _fieldError(ctx, "living_area_m2");
   const orderErr = _fieldError(ctx, "planner_order");
@@ -345,6 +347,9 @@ function _renderPhysicsSection(ctx: IntegrationSettingsSectionContext): Template
     draft.planner_intensive_m3h,
   ].some((v) => v.trim() !== "");
   const previewRooms = orderedDraftRooms(payload, draft);
+  const anyHumiditySensor = previewRooms.some((room) => room.has_humidity_sensor);
+  const dinPreview = previewDinTargets(draft);
+  const volumeSummary = previewTotalRoomVolume(previewRooms, draft);
 
   const plannerSpecs: ReadonlyArray<{
     readonly field:
@@ -426,6 +431,24 @@ function _renderPhysicsSection(ctx: IntegrationSettingsSectionContext): Template
       </div>
     </div>
 
+    ${
+      dinPreview
+        ? html`
+            <div class="ig-din-preview">
+              <span class="ig-din-preview-label">${t("din_preview_label")}</span>
+              <span class="ig-din-preview-values">
+                ${t("din_preview_values", {
+                  fl: formatInteger(dinPreview.fl, lang),
+                  rl: formatInteger(dinPreview.rl, lang),
+                  nl: formatInteger(dinPreview.nl, lang),
+                  il: formatInteger(dinPreview.il, lang),
+                })}
+              </span>
+            </div>
+          `
+        : nothing
+    }
+
     <details
       class="ig-planner-disclosure"
       ?open=${hasPlannerValue || plannerErrors.length > 0}
@@ -505,14 +528,38 @@ function _renderPhysicsSection(ctx: IntegrationSettingsSectionContext): Template
       previewRooms.length > 0
         ? html`
             <div class="ig-field">
-              <span class="ig-subheading">${t("rooms_physics_heading")}</span>
+              <div class="ig-subheading-row">
+                <span class="ig-subheading">
+                  ${t(
+                    anyHumiditySensor
+                      ? "rooms_physics_heading"
+                      : "rooms_physics_heading_volumes_only",
+                  )}
+                </span>
+                ${
+                  volumeSummary
+                    ? html`
+                        <span class="ig-volume-total">
+                          ${t("rooms_volume_total", {
+                            volume:
+                              volumeSummary.totalM3 % 1 === 0
+                                ? formatInteger(volumeSummary.totalM3, lang)
+                                : formatDecimal(volumeSummary.totalM3, 1, lang),
+                            configured: formatInteger(volumeSummary.configured, lang),
+                            total: formatInteger(volumeSummary.total, lang),
+                          })}
+                        </span>
+                      `
+                    : nothing
+                }
+              </div>
               <div class="ig-room-physics-list">
                 ${previewRooms.map((room) => {
                   const volRaw = ownGet(draft.room_volumes_m3, room.key) ?? "";
                   const volErr = _fieldError(ctx, `room_volume_${room.key}`);
                   const surfRaw = ownGet(draft.surface_temperature_entities, room.key) ?? "";
                   return html`
-                    <div class="ig-room-physics-row">
+                    <div class="ig-room-physics-row ${anyHumiditySensor ? "" : "is-volumes-only"}">
                       <div class="ig-room-physics-name">
                         <span class="ig-room-name">${room.name}</span>
                         ${
@@ -553,36 +600,45 @@ function _renderPhysicsSection(ctx: IntegrationSettingsSectionContext): Template
                             : nothing
                         }
                       </div>
-                      <div class="ig-room-physics-cell">
-                        ${
-                          room.has_humidity_sensor
-                            ? html`
-                                <label class="ig-inline-cell-label" for="${uid}-surf-${room.key}">
-                                  ${t("room_surface_label")}
-                                </label>
-                                <select
-                                  id="${uid}-surf-${room.key}"
-                                  name="surface_${room.key}"
-                                  class="ig-select"
-                                  aria-label=${t("room_surface_aria", { room: room.name })}
-                                  ?disabled=${disabled}
-                                  @change=${(ev: Event) => {
-                                    const value = (ev.target as HTMLSelectElement).value;
-                                    ctx.onUpdateDraft((prev) => ({
-                                      ...prev,
-                                      surface_temperature_entities: {
-                                        ...prev.surface_temperature_entities,
-                                        [room.key]: value,
-                                      },
-                                    }));
-                                  }}
-                                >
-                                  ${_renderSensorOptions(surfRaw, sensors, ctx)}
-                                </select>
-                              `
-                            : nothing
-                        }
-                      </div>
+                      ${
+                        anyHumiditySensor
+                          ? html`
+                              <div class="ig-room-physics-cell">
+                                ${
+                                  room.has_humidity_sensor
+                                    ? html`
+                                        <label
+                                          class="ig-inline-cell-label"
+                                          for="${uid}-surf-${room.key}"
+                                        >
+                                          ${t("room_surface_label")}
+                                        </label>
+                                        <select
+                                          id="${uid}-surf-${room.key}"
+                                          name="surface_${room.key}"
+                                          class="ig-select"
+                                          aria-label=${t("room_surface_aria", { room: room.name })}
+                                          ?disabled=${disabled}
+                                          @change=${(ev: Event) => {
+                                            const value = (ev.target as HTMLSelectElement).value;
+                                            ctx.onUpdateDraft((prev) => ({
+                                              ...prev,
+                                              surface_temperature_entities: {
+                                                ...prev.surface_temperature_entities,
+                                                [room.key]: value,
+                                              },
+                                            }));
+                                          }}
+                                        >
+                                          ${_renderSensorOptions(surfRaw, sensors, ctx)}
+                                        </select>
+                                      `
+                                    : nothing
+                                }
+                              </div>
+                            `
+                          : nothing
+                      }
                     </div>
                   `;
                 })}
@@ -603,9 +659,15 @@ function _renderFiltersSection(ctx: IntegrationSettingsSectionContext): Template
     <div class="ig-field ig-field-row">
       <div class="ig-field-copy">
         <span class="ig-label" id="${uid}-filter-mode-label">${t("filter_mode_label")}</span>
+        <p class="ig-hint" id="${uid}-filter-mode-hint">${t("filter_mode_hint")}</p>
       </div>
       <div class="ig-field-control">
-        <div class="ig-segmented" role="group" aria-labelledby="${uid}-filter-mode-label">
+        <div
+          class="ig-segmented"
+          role="group"
+          aria-labelledby="${uid}-filter-mode-label"
+          aria-describedby="${uid}-filter-mode-hint"
+        >
           ${FILTER_CHECK_MODES.map(
             (mode) => html`
               <button

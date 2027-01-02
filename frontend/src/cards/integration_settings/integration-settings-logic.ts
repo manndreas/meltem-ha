@@ -238,6 +238,19 @@ export function listTemperatureSensors(
   return options;
 }
 
+export interface DinTargetPreview {
+  readonly fl: number;
+  readonly rl: number;
+  readonly nl: number;
+  readonly il: number;
+}
+
+export interface RoomVolumeSummary {
+  readonly totalM3: number;
+  readonly configured: number;
+  readonly total: number;
+}
+
 /** Compute the DIN 1946-6 base nominal airflow in m³/h for a living area in m². */
 export function dinBaseNominal(livingAreaM2: number): number {
   if (livingAreaM2 <= _DIN_STANDARD_AREA_MAX_M2) {
@@ -246,6 +259,93 @@ export function dinBaseNominal(livingAreaM2: number): number {
   return (
     _DIN_BASE_AT_MAX_AREA + _DIN_SLOPE_AT_MAX_AREA * (livingAreaM2 - _DIN_STANDARD_AREA_MAX_M2)
   );
+}
+
+function _computeDinLevels(
+  area: number | null,
+  insulation: DinInsulationLevelKind,
+  planners: readonly [number | null, number | null, number | null, number | null],
+): readonly [number | null, number | null, number | null, number | null] {
+  const [pFl, pRl, pNl, pIl] = planners;
+  if (typeof area === "number" && !(pFl !== null && pRl !== null && pNl !== null && pIl !== null)) {
+    const base = dinBaseNominal(area);
+    const fWs = insulation === "low" ? 0.4 : 0.3;
+    return [
+      pFl ?? Math.round(fWs * base * 10) / 10,
+      pRl ?? Math.round(0.7 * base * 10) / 10,
+      pNl ?? Math.round(base * 10) / 10,
+      pIl ?? Math.round(1.3 * base * 10) / 10,
+    ];
+  }
+  return [pFl, pRl, pNl, pIl];
+}
+
+/** Compute rounded 4-stage DIN 1946-6 target airflows for live form preview, or null if incomplete/invalid. */
+export function previewDinTargets(draft: IntegrationSettingsDraft): DinTargetPreview | null {
+  const area = parseOptionalNumber(draft.living_area_m2);
+  if (
+    area === "invalid" ||
+    (area !== null && (area < MIN_LIVING_AREA_M2 || area > MAX_LIVING_AREA_M2))
+  ) {
+    return null;
+  }
+  const rawPlanners = [
+    draft.planner_moisture_protection_m3h,
+    draft.planner_reduced_m3h,
+    draft.planner_nominal_m3h,
+    draft.planner_intensive_m3h,
+  ] as const;
+  const parsed: (number | null)[] = [];
+  for (const raw of rawPlanners) {
+    const val = parseOptionalNumber(raw);
+    if (
+      val === "invalid" ||
+      (val !== null && (val < MIN_PLANNER_AIRFLOW_M3H || val > MAX_PLANNER_AIRFLOW_M3H))
+    ) {
+      return null;
+    }
+    parsed.push(val);
+  }
+  const [fl, rl, nl, il] = _computeDinLevels(
+    area,
+    draft.din_insulation_level,
+    parsed as [number | null, number | null, number | null, number | null],
+  );
+  if (fl === null || rl === null || nl === null || il === null) return null;
+  if (fl > rl || rl > nl || nl > il) return null;
+  return {
+    fl: Math.round(fl),
+    rl: Math.round(rl),
+    nl: Math.round(nl),
+    il: Math.round(il),
+  };
+}
+
+/** Sum valid configured room volumes across `previewRooms`, or null when none are configured. */
+export function previewTotalRoomVolume(
+  previewRooms: readonly IntegrationSettingsRoomPayload[],
+  draft: IntegrationSettingsDraft,
+): RoomVolumeSummary | null {
+  let sum = 0;
+  let configured = 0;
+  for (const room of previewRooms) {
+    const raw = ownGet(draft.room_volumes_m3, room.key) ?? "";
+    const parsed = parseOptionalNumber(raw);
+    if (
+      typeof parsed === "number" &&
+      parsed >= MIN_ROOM_VOLUME_M3 &&
+      parsed <= MAX_ROOM_VOLUME_M3
+    ) {
+      sum += parsed;
+      configured += 1;
+    }
+  }
+  if (configured === 0) return null;
+  return {
+    totalM3: Math.round(sum * 10) / 10,
+    configured,
+    total: previewRooms.length,
+  };
 }
 
 /** Resolve preview nominal airflow from the current draft for section summaries. */
@@ -414,26 +514,11 @@ export function validateIntegrationSettingsDraft(
   }
 
   if (validArea && plannersValid) {
-    const [pFl, pRl, pNl, pIl] = parsedPlanners;
-    const anyPlanner = parsedPlanners.some((v) => v !== null);
-    let levels: (number | null)[];
-    if (
-      typeof area === "number" &&
-      !(pFl !== null && pRl !== null && pNl !== null && pIl !== null)
-    ) {
-      const base = dinBaseNominal(area);
-      const fWs = draft.din_insulation_level === "low" ? 0.4 : 0.3;
-      levels = [
-        pFl ?? Math.round(fWs * base * 10) / 10,
-        pRl ?? Math.round(0.7 * base * 10) / 10,
-        pNl ?? Math.round(base * 10) / 10,
-        pIl ?? Math.round(1.3 * base * 10) / 10,
-      ];
-    } else if (anyPlanner) {
-      levels = [pFl, pRl, pNl, pIl];
-    } else {
-      levels = [];
-    }
+    const levels = _computeDinLevels(
+      typeof area === "number" ? area : null,
+      draft.din_insulation_level,
+      parsedPlanners as [number | null, number | null, number | null, number | null],
+    );
     const provided = levels.filter((v): v is number => v !== null);
     for (let i = 0; i < provided.length - 1; i += 1) {
       if (provided[i] > provided[i + 1]) {

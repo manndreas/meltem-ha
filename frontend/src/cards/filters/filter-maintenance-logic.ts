@@ -67,21 +67,18 @@ export function filterUrgency(
 }
 
 /**
- * Filter bar elapsed-runtime percentage: grows steadily from `1` (fresh at
- * 365 d) toward `99` as filter life is consumed, reaching `100` when `due`
- * (`filter_change_due === true` or `days <= 0`), or `null` when unknown /
- * unavailable.
+ * Filter bar remaining-life percentage: starts at `100` (fresh at >= 365 d)
+ * and drains smoothly toward `1` as filter life is consumed, reaching `0`
+ * when `due` (`filter_change_due === true` or `days <= 0`), or `null` when
+ * unknown / unavailable.
  */
 export function filterBarPercent(item: Readonly<FilterMaintenanceItemPayload>): number | null {
-  if (item.filter_change_due === true) return 100;
+  if (item.filter_change_due === true) return 0;
   const days = _finiteDays(item.days_until_filter_change);
   if (days === null) return null;
-  if (days <= 0) return 100;
+  if (days <= 0) return 0;
   const clampedDays = Math.min(_FILTER_SCALE_DAYS, days);
-  return Math.min(
-    99,
-    Math.max(1, Math.round(((_FILTER_SCALE_DAYS - clampedDays) / _FILTER_SCALE_DAYS) * 100)),
-  );
+  return Math.min(100, Math.max(1, Math.round((clampedDays / _FILTER_SCALE_DAYS) * 100)));
 }
 
 /**

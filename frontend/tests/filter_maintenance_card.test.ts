@@ -181,7 +181,7 @@ describe("MeltemFilterMaintenanceCard DOM & interactions", () => {
     hourLinks[0]?.click();
     hourLinks[1]?.click();
 
-    // Healthy row renders single-line readout with dot separator and elapsed-runtime progress bar (61%).
+    // Healthy row renders single-line readout with dot separator and remaining-life progress bar (39%).
     const okReadout = card.shadowRoot?.querySelector<HTMLButtonElement>(
       '.fm-filter-status[data-urgency="ok"]',
     );
@@ -197,14 +197,12 @@ describe("MeltemFilterMaintenanceCard DOM & interactions", () => {
     okReadout!.click();
 
     const bars = Array.from(card.shadowRoot?.querySelectorAll(".fm-bar-track") ?? []);
-    expect(bars[0]?.getAttribute("aria-valuenow")).toBe("100");
-    expect(bars[0]?.getAttribute("aria-label")).toBe(
-      "Bathroom: Filterlaufzeit 100\u00a0% verbraucht",
-    );
-    expect(bars[1]?.getAttribute("aria-valuenow")).toBe("61");
-    expect(bars[1]?.getAttribute("aria-label")).toBe(
-      "Living Room: Filterlaufzeit 61\u00a0% verbraucht",
-    );
+    expect(bars[0]?.classList.contains("is-due")).toBe(true);
+    expect(bars[0]?.getAttribute("aria-valuenow")).toBe("0");
+    expect(bars[0]?.getAttribute("aria-label")).toBe("Bathroom: Noch 0\u00a0% Filterlaufzeit");
+    expect(bars[1]?.classList.contains("is-due")).toBe(false);
+    expect(bars[1]?.getAttribute("aria-valuenow")).toBe("39");
+    expect(bars[1]?.getAttribute("aria-label")).toBe("Living Room: Noch 39\u00a0% Filterlaufzeit");
 
     expect(moreInfo.events.map((e) => e.entityId)).toEqual([
       "sensor.bath_filter_days",
@@ -329,7 +327,7 @@ describe("MeltemFilterMaintenanceCard DOM & interactions", () => {
       expect(chip?.className).not.toMatch(/\bis-(?:ok|warn|error|info)\b/);
     });
 
-    // Push due soon -> warn icon badge + warn header pill + warn row pill + 95% elapsed bar.
+    // Push due soon -> warn icon badge + warn header pill + warn row pill + 5% remaining bar.
     push(
       makePayload({
         filters: [makeFilter({ days_until_filter_change: 18 })],
@@ -344,7 +342,7 @@ describe("MeltemFilterMaintenanceCard DOM & interactions", () => {
       expect(soonPill?.classList.contains("mv-chip")).toBe(true);
       expect(soonPill?.classList.contains("is-warn")).toBe(true);
       expect(card.shadowRoot?.querySelector(".fm-bar-track")?.getAttribute("aria-valuenow")).toBe(
-        "95",
+        "5",
       );
     });
 
@@ -821,32 +819,34 @@ describe("MeltemFilterMaintenanceCard DOM & interactions", () => {
     expect(row1MetaSpan?.hasAttribute("title")).toBe(false);
     rows[1].querySelector<HTMLButtonElement>("button.fm-filter-name-btn")?.click();
 
-    // Row 2: negative days -> 100% elapsed, Change due.
+    // Row 2: negative days -> 0% remaining with .is-due track, Change due.
     const row2StatusBtn = rows[2].querySelector<HTMLButtonElement>("button.fm-filter-status")!;
     expect(row2StatusBtn.textContent?.trim()).toBe("Change due");
     expect(row2StatusBtn.getAttribute("aria-label")).toBe("Negative Due: Change due");
-    expect(rows[2].querySelector(".fm-bar-track")?.getAttribute("aria-valuenow")).toBe("100");
+    expect(rows[2].querySelector(".fm-bar-track")?.classList.contains("is-due")).toBe(true);
+    expect(rows[2].querySelector(".fm-bar-track")?.getAttribute("aria-valuenow")).toBe("0");
     expect(rows[2].querySelector(".fm-bar-track")?.getAttribute("aria-label")).toBe(
-      "Negative Due: Filter runtime 100% elapsed",
+      "Negative Due: 0% filter life remaining",
     );
-    expect(rows[2].querySelector<HTMLElement>(".fm-bar-fill")?.style.width).toBe("100%");
+    expect(rows[2].querySelector<HTMLElement>(".fm-bar-fill")?.style.width).toBe("0%");
     const row2FanBtn = rows[2].querySelector<HTMLButtonElement>(".fm-meta-link")!;
     expect(row2FanBtn.textContent?.trim()).toBe("Fan 420 h");
     expect(row2FanBtn.getAttribute("aria-label")).toBe("Negative Due: Fan 420 h");
     row2FanBtn.click();
 
-    // Row 3: filter_change_due=true overrides positive days, static span pill.
+    // Row 3: filter_change_due=true overrides positive days, static span pill, 0% remaining.
     expect(rows[3].querySelector(".fm-filter-status")?.tagName).toBe("SPAN");
-    expect(rows[3].querySelector(".fm-bar-track")?.getAttribute("aria-valuenow")).toBe("100");
+    expect(rows[3].querySelector(".fm-bar-track")?.classList.contains("is-due")).toBe(true);
+    expect(rows[3].querySelector(".fm-bar-track")?.getAttribute("aria-valuenow")).toBe("0");
 
-    // Row 4: 365 days -> 1% elapsed runtime, static single-line readout.
+    // Row 4: 365 days -> 100% remaining life, static single-line readout.
     expect(rows[4].querySelector(".fm-filter-status")?.tagName).toBe("SPAN");
-    expect(rows[4].querySelector(".fm-bar-track")?.getAttribute("aria-valuenow")).toBe("1");
-    expect(rows[4].querySelector<HTMLElement>(".fm-bar-fill")?.style.width).toBe("1%");
+    expect(rows[4].querySelector(".fm-bar-track")?.getAttribute("aria-valuenow")).toBe("100");
+    expect(rows[4].querySelector<HTMLElement>(".fm-bar-fill")?.style.width).toBe("100%");
 
-    // Row 5: 1 day remaining -> 99% elapsed runtime (smooth polarity into 100% at 0 d).
-    expect(rows[5].querySelector(".fm-bar-track")?.getAttribute("aria-valuenow")).toBe("99");
-    expect(rows[5].querySelector<HTMLElement>(".fm-bar-fill")?.style.width).toBe("99%");
+    // Row 5: 1 day remaining -> 1% remaining life (smooth polarity down to 0% at 0 d).
+    expect(rows[5].querySelector(".fm-bar-track")?.getAttribute("aria-valuenow")).toBe("1");
+    expect(rows[5].querySelector<HTMLElement>(".fm-bar-fill")?.style.width).toBe("1%");
 
     // Row 6: overflowing finite days omits estimated date; blank name omits button aria-label and falls back to title.
     const row6StatusBtn = rows[6].querySelector<HTMLButtonElement>("button.fm-filter-status")!;
@@ -871,7 +871,7 @@ describe("MeltemFilterMaintenanceCard DOM & interactions", () => {
     });
   });
 
-  it("renders half-year check strip with tooltip, custom thresholds, optimistic acknowledge, per-row error + toast, and heating-season hint", async () => {
+  it("renders one shared half-year check banner with tooltip, compact per-unit inline ack/pill controls, optimistic acknowledge, per-row error + toast, and heating-season hint", async () => {
     const ackDeferred = createDeferred<{ acknowledged: boolean }>();
     let failAck = false;
     const wsCalls: Array<Record<string, unknown>> = [];
@@ -929,7 +929,7 @@ describe("MeltemFilterMaintenanceCard DOM & interactions", () => {
     card.hass = { ...hass, callWS };
 
     await vi.waitFor(() => {
-      expect(card.shadowRoot?.querySelector(".fm-check-strip")).not.toBeNull();
+      expect(card.shadowRoot?.querySelector(".fm-check-banner")).not.toBeNull();
     });
 
     // Header badge uses calm info tone + calendar-check icon when check_recommended > 0 and none due/soon.
@@ -940,29 +940,40 @@ describe("MeltemFilterMaintenanceCard DOM & interactions", () => {
       "mdi:calendar-check-outline",
     );
 
-    // Check strip shows default 182-day label, <mv-tooltip> with details, and admin acknowledge button.
-    const strip = card.shadowRoot!.querySelector(".fm-check-strip")!;
-    expect(strip.querySelector(".fm-check-strip-label")?.textContent?.trim()).toBe(
+    // One shared check banner above .fm-filter-list shows default 182-day label and <mv-tooltip> with details.
+    const banners = card.shadowRoot!.querySelectorAll(".fm-check-banner");
+    expect(banners).toHaveLength(1);
+    const banner = banners[0]!;
+    expect(banner.nextElementSibling?.classList.contains("fm-filter-list")).toBe(true);
+    expect(banner.querySelector(".fm-check-banner-label")?.textContent?.trim()).toBe(
       "Half-year check recommended",
     );
-    const tip = strip.querySelector<HTMLElement & { text?: string; label?: string }>("mv-tooltip")!;
+    const tip = banner.querySelector<HTMLElement & { text?: string; label?: string }>(
+      "mv-tooltip",
+    )!;
     expect(tip).not.toBeNull();
     expect(tip.text).toContain("DIN 1946-6");
     expect(tip.label).toBe("Filter check details");
+
+    // Admin acknowledge button sits inline in affected unit's .fm-meta-actions with unit-scoped aria-label.
+    const rows = Array.from(card.shadowRoot!.querySelectorAll<HTMLElement>(".fm-filter-row"));
+    const inlineAckBtn = rows[0].querySelector<HTMLButtonElement>(".fm-meta-actions .fm-ack-btn")!;
+    expect(inlineAckBtn).not.toBeNull();
+    expect(inlineAckBtn.textContent?.trim()).toBe("Mark checked");
+    expect(inlineAckBtn.getAttribute("aria-label")).toBe("Mark filter checked for Living Room");
 
     // Heating-season inline tip renders on non-due row.
     const seasonTip = card.shadowRoot!.querySelector(".fm-season-tip")!;
     expect(seasonTip.querySelector("ha-icon")?.getAttribute("icon")).toBe("mdi:weather-sunset");
     expect(seasonTip.textContent).toContain("heating season");
 
-    // Second row shows clickable last-changed date (no detected badge) and compact Checked is-ok pill.
-    const rows = Array.from(card.shadowRoot!.querySelectorAll<HTMLElement>(".fm-filter-row"));
+    // Second row shows clickable last-changed date (no detected badge) and compact Checked is-ok pill in .fm-meta-actions.
     const lastChangeBtn = rows[1].querySelector<HTMLButtonElement>(".fm-meta-link")!;
     expect(lastChangeBtn.textContent?.trim()).toContain("Changed:");
     expect(lastChangeBtn.textContent).not.toContain("detected");
     lastChangeBtn.click();
     expect(moreInfo.events.map((e) => e.entityId)).toEqual(["sensor.bath_last_change"]);
-    const checkedPill = rows[1].querySelector(".fm-checked-pill")!;
+    const checkedPill = rows[1].querySelector(".fm-meta-actions .fm-checked-pill")!;
     expect(checkedPill.classList.contains("mv-chip")).toBe(true);
     expect(checkedPill.classList.contains("is-ok")).toBe(true);
     expect(checkedPill.textContent?.trim()).toBe("Checked");
@@ -970,7 +981,47 @@ describe("MeltemFilterMaintenanceCard DOM & interactions", () => {
     // Third row shows static last-changed date when last_change_entity_id is null.
     expect(rows[2].querySelector(".fm-meta-static")?.textContent).toContain("Changed:");
 
-    // Custom check threshold updates both strip label and tooltip text.
+    // Custom check threshold updates both banner label and tooltip text; multiple affected units still share ONE banner.
+    push(
+      makePayload({
+        can_manage: true,
+        entry_id: "entry_main",
+        check_threshold_days: 120,
+        filters: [
+          makeFilter({
+            unit_key: "slave_2",
+            name: "Living Room",
+            days_until_filter_change: 110,
+            check_recommended: true,
+            check_acknowledged: false,
+            heating_season_hint: true,
+          }),
+          makeFilter({
+            unit_key: "slave_3",
+            name: "   ",
+            days_until_filter_change: 115,
+            check_recommended: true,
+            check_acknowledged: false,
+          }),
+        ],
+      }),
+    );
+    await vi.waitFor(() => {
+      expect(card.shadowRoot?.querySelector(".fm-check-banner-label")?.textContent?.trim()).toBe(
+        "Filter check recommended (≤ 120 d)",
+      );
+    });
+    expect(card.shadowRoot?.querySelectorAll(".fm-check-banner")).toHaveLength(1);
+    expect(card.shadowRoot?.querySelectorAll(".fm-ack-btn")).toHaveLength(2);
+    // Blank unit name falls back to button text for aria-label.
+    const blankNameAckBtn = card.shadowRoot!.querySelectorAll<HTMLButtonElement>(".fm-ack-btn")[1]!;
+    expect(blankNameAckBtn.getAttribute("aria-label")).toBe("Mark checked");
+    const customTip = card.shadowRoot!.querySelector<HTMLElement & { text?: string }>(
+      ".fm-check-banner mv-tooltip",
+    )!;
+    expect(customTip.text).toContain("120 days");
+
+    // Push single affected unit before testing ack flow so banner disappears once that unit is acked.
     push(
       makePayload({
         can_manage: true,
@@ -988,15 +1039,7 @@ describe("MeltemFilterMaintenanceCard DOM & interactions", () => {
         ],
       }),
     );
-    await vi.waitFor(() => {
-      expect(card.shadowRoot?.querySelector(".fm-check-strip-label")?.textContent?.trim()).toBe(
-        "Filter check recommended (≤ 120 d)",
-      );
-    });
-    const customTip = card.shadowRoot!.querySelector<HTMLElement & { text?: string }>(
-      ".fm-check-strip mv-tooltip",
-    )!;
-    expect(customTip.text).toContain("120 days");
+    await card.updateComplete;
 
     // Failure during acknowledge shows BOTH error toast AND per-row dismissible inline alert.
     failAck = true;
@@ -1016,12 +1059,13 @@ describe("MeltemFilterMaintenanceCard DOM & interactions", () => {
       expect(rowError.classList.contains("is-empty")).toBe(true);
     });
 
-    // Successful acknowledge disables button, sends WS command, optimistically hides strip + shows Checked pill + updates header to All OK.
+    // Successful acknowledge disables button, sends WS command, optimistically hides banner + shows Checked pill + updates header to All OK.
     failAck = false;
     const ackBtn = card.shadowRoot!.querySelector<HTMLButtonElement>(".fm-ack-btn")!;
     ackBtn.click();
     await vi.waitFor(() => {
       expect(ackBtn.disabled).toBe(true);
+      expect(ackBtn.getAttribute("aria-busy")).toBe("true");
       expect(ackBtn.textContent?.trim()).toBe("Saving…");
     });
     expect(wsCalls.filter((c) => c.type === WS_ACK_CHECK_TYPE).at(-1)).toEqual({
@@ -1033,7 +1077,8 @@ describe("MeltemFilterMaintenanceCard DOM & interactions", () => {
 
     ackDeferred.resolve({ acknowledged: true });
     await vi.waitFor(() => {
-      expect(card.shadowRoot?.querySelector(".fm-check-strip")).toBeNull();
+      expect(card.shadowRoot?.querySelector(".fm-check-banner")).toBeNull();
+      expect(card.shadowRoot?.querySelector(".fm-ack-btn")).toBeNull();
       expect(card.shadowRoot?.querySelector(".fm-checked-pill")?.textContent?.trim()).toBe(
         "Checked",
       );
@@ -1066,12 +1111,13 @@ describe("MeltemFilterMaintenanceCard DOM & interactions", () => {
       }),
     );
     await card.updateComplete;
-    expect(card.shadowRoot?.querySelector(".fm-check-strip")).toBeNull();
+    expect(card.shadowRoot?.querySelector(".fm-check-banner")).toBeNull();
     expect(card.shadowRoot?.querySelector(".fm-checked-pill")).not.toBeNull();
 
     card.remove();
 
-    // Non-admin user sees check strip without acknowledge button, and due units suppress strip & heating tip.
+    // Non-admin user sees one shared banner + compact inline Check due pill (without ack button),
+    // and due units suppress both check pill and heating tip.
     const residentCard = mountCard<MeltemFilterMaintenanceCard>(
       CARD_TAG,
       { show_header: true },
@@ -1104,7 +1150,13 @@ describe("MeltemFilterMaintenanceCard DOM & interactions", () => {
     await vi.waitFor(() => {
       expect(residentCard.shadowRoot?.querySelectorAll(".fm-filter-row")).toHaveLength(2);
     });
-    expect(residentCard.shadowRoot?.querySelectorAll(".fm-check-strip")).toHaveLength(1);
+    expect(residentCard.shadowRoot?.querySelectorAll(".fm-check-banner")).toHaveLength(1);
+    const checkPills = residentCard.shadowRoot!.querySelectorAll(".fm-check-pill");
+    expect(checkPills).toHaveLength(1);
+    expect(checkPills[0].classList.contains("mv-chip")).toBe(true);
+    expect(checkPills[0].classList.contains("is-compact")).toBe(true);
+    expect(checkPills[0].classList.contains("is-info")).toBe(true);
+    expect(checkPills[0].textContent?.trim()).toBe("Check due");
     expect(residentCard.shadowRoot?.querySelectorAll(".fm-season-tip")).toHaveLength(1);
     expect(residentCard.shadowRoot?.querySelector(".fm-ack-btn")).toBeNull();
   });
@@ -1182,15 +1234,13 @@ describe("MeltemFilterMaintenanceCard DOM & interactions", () => {
     // Missing previous_remaining_days omits jump cleanly.
     expect(items[1].querySelector(".fm-history-jump")).toBeNull();
 
-    // Critical DOM order: .fm-history-panel sits immediately after .fm-meta-row and BEFORE .fm-check-strip & .fm-season-tip.
+    // Critical DOM order: .fm-history-panel sits immediately after .fm-meta-row and BEFORE .fm-season-tip.
     const rowChildren = Array.from(rows[0].children).map((el) => el.className);
     const metaIdx = rowChildren.findIndex((c) => c.includes("fm-meta-row"));
     const histIdx = rowChildren.findIndex((c) => c.includes("fm-history-panel"));
-    const checkIdx = rowChildren.findIndex((c) => c.includes("fm-check-strip"));
     const tipIdx = rowChildren.findIndex((c) => c.includes("fm-season-tip"));
     expect(histIdx).toBe(metaIdx + 1);
-    expect(checkIdx).toBeGreaterThan(histIdx);
-    expect(tipIdx).toBeGreaterThan(checkIdx);
+    expect(tipIdx).toBeGreaterThan(histIdx);
 
     // Live WS re-sorting moves unitA from index 0 to index 2: its open history panel stays attached to unitA!
     push(

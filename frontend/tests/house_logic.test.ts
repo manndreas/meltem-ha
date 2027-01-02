@@ -41,10 +41,12 @@ import {
   houseCrossVentFavoritesStorageKey,
   housePresetLabel,
   houseProgramModeLabel,
+  isDinIntentionalVentilationOff,
   isHouseInitializingCalmly,
   loadHouseCrossVentFavorites,
   planDinStageAirflow,
   resolveDinEntityId,
+  resolveDinLevelDisplay,
   resolveHouseAirflowCap,
   resolveHouseAirflowTarget,
   resolveHouseCrossVentFavorite,
@@ -1772,13 +1774,38 @@ describe("house-logic pure helpers", () => {
 
   it("builds DIN 1946-6 target stages, source labels, under-ventilation banners, room ACH items, and entity IDs", () => {
     const stagesEn = buildDinTargetStages(makeVentilationConcept(), enHouse, enCommon, "en");
-    expect(stagesEn.map((s) => [s.code, s.formattedAirflow, s.isReached, s.isCurrent])).toEqual([
-      ["FL", "36.1\u00a0m³/h", true, false],
-      ["RL", "84.1\u00a0m³/h", true, true],
-      ["NL", "120.2\u00a0m³/h", false, false],
-      ["IL", "156.3\u00a0m³/h", false, false],
+    expect(
+      stagesEn.map((s) => [s.code, s.formattedAirflow, s.airflowM3h, s.isReached, s.isCurrent]),
+    ).toEqual([
+      ["FL", "36\u00a0m³/h", 36.1, true, false],
+      ["RL", "84\u00a0m³/h", 84.1, true, true],
+      ["NL", "120\u00a0m³/h", 120.2, false, false],
+      ["IL", "156\u00a0m³/h", 156.3, false, false],
     ]);
     expect(stagesEn.every((s) => s.description.length > 10)).toBe(true);
+
+    // Whole-number display rounding preserves exact unrounded threshold comparisons (120 < 120.2 -> not reached).
+    const stagesBoundary = buildDinTargetStages(
+      makeVentilationConcept({
+        moisture_protection_m3h: 39.8,
+        reduced_m3h: 93,
+        nominal_m3h: 132.8,
+        intensive_m3h: 172.6,
+        current_airflow_m3h: 132,
+        level_reached: "reduced",
+      }),
+      enHouse,
+      enCommon,
+      "en",
+    );
+    expect(
+      stagesBoundary.map((s) => [s.code, s.formattedAirflow, s.airflowM3h, s.isReached]),
+    ).toEqual([
+      ["FL", "40\u00a0m³/h", 39.8, true],
+      ["RL", "93\u00a0m³/h", 93, true],
+      ["NL", "133\u00a0m³/h", 132.8, false],
+      ["IL", "173\u00a0m³/h", 172.6, false],
+    ]);
 
     const stagesPartialDe = buildDinTargetStages(
       makeVentilationConcept({
@@ -1797,7 +1824,7 @@ describe("house-logic pure helpers", () => {
       stagesPartialDe.map((s) => [s.code, s.formattedAirflow, s.isReached, s.isCurrent]),
     ).toEqual([
       ["FL", "40\u00a0m³/h", false, false],
-      ["NL", "120,4\u00a0m³/h", false, false],
+      ["NL", "120\u00a0m³/h", false, false],
     ]);
 
     expect(formatDinSourceLabel(makeVentilationConcept(), enHouse, "en")).toBe(
@@ -2069,7 +2096,7 @@ describe("house-logic pure helpers", () => {
         enCommon,
         "en",
       ),
-    ).toBe("105\u00a0m³/h / nominal target 120.2\u00a0m³/h");
+    ).toBe("105\u00a0m³/h / nominal target 120\u00a0m³/h");
     expect(
       formatDinTargetRatio(
         makeVentilationConcept({ current_airflow_m3h: 135, nominal_m3h: 175.2 }),
@@ -2077,7 +2104,7 @@ describe("house-logic pure helpers", () => {
         deCommon,
         "de",
       ),
-    ).toBe("135\u00a0m³/h / Ziel Nennlüftung 175,2\u00a0m³/h");
+    ).toBe("135\u00a0m³/h / Ziel Nennlüftung 175\u00a0m³/h");
     expect(
       formatDinTargetRatio(
         makeVentilationConcept({ current_airflow_m3h: 50, nominal_m3h: null }),
@@ -2108,7 +2135,7 @@ describe("house-logic pure helpers", () => {
         "en",
       ),
     ).toEqual({
-      label: "Total: 0.48 h⁻¹ (280 m³)",
+      label: "Total: 0.48 h⁻¹ (280 m³ room vol.)",
       tooltip: "135 m³/h across 280 m³ configured room volume.",
     });
     expect(
@@ -2122,7 +2149,7 @@ describe("house-logic pure helpers", () => {
         "de",
       ),
     ).toEqual({
-      label: "Gesamt: 0,48\u00a0h⁻¹ (280,5\u00a0m³)",
+      label: "Gesamt: 0,48\u00a0h⁻¹ (280,5\u00a0m³ Raumvol.)",
       tooltip: "135\u00a0m³/h bezogen auf 280,5\u00a0m³ konfigurierte Raumvolumina.",
     });
     expect(
@@ -2136,7 +2163,7 @@ describe("house-logic pure helpers", () => {
         "en",
       ),
     ).toEqual({
-      label: "Total: 0.48 h⁻¹ (280 m³)",
+      label: "Total: 0.48 h⁻¹ (280 m³ room vol.)",
       tooltip: null,
     });
     expect(
@@ -2481,5 +2508,111 @@ describe("house-logic pure helpers", () => {
     expect(
       collectProgramModeTargets({ ...mixedHouse, gateway_connected: false }, "night_ventilation"),
     ).toEqual([]);
+  });
+
+  it("calms intentional All Off DIN status below 6h while preserving amber warnings for sustained off and running low flow", () => {
+    const offUnits = [
+      makeHouseUnit({
+        key: "slave_2",
+        name: "Living",
+        operation_mode: "off",
+        supply_air_flow: 0,
+        extract_air_flow: 0,
+      }),
+      makeHouseUnit({
+        key: "slave_3",
+        name: "Bath",
+        operation_mode: "off",
+        supply_air_flow: 0,
+        extract_air_flow: 0,
+      }),
+    ];
+    const runningLowUnits = [
+      makeHouseUnit({
+        key: "slave_2",
+        name: "Living",
+        operation_mode: "manual",
+        supply_air_flow: 10,
+        extract_air_flow: 10,
+      }),
+      makeHouseUnit({
+        key: "slave_3",
+        name: "Bath",
+        operation_mode: "manual",
+        supply_air_flow: 10,
+        extract_air_flow: 10,
+      }),
+    ];
+
+    // 1. Intentional All Off (< 6h, no under_ventilation_hint) -> calm neutral "Ventilation off" / "Lüftung aus".
+    const intentionalOff = makeHouseWithUnits(offUnits, {
+      total_supply_air_flow: 0,
+      total_extract_air_flow: 0,
+      total_airflow_balance: 0,
+      ventilation_concept: makeVentilationConcept({
+        level_reached: "below_moisture_protection",
+        current_airflow_m3h: 0,
+        under_ventilation_hint: false,
+        below_moisture_protection_hours: 1.5,
+      }),
+    });
+    expect(isDinIntentionalVentilationOff(intentionalOff)).toBe(true);
+    expect(resolveDinLevelDisplay(intentionalOff, enHouse, enCommon)).toEqual({
+      tone: "neutral",
+      label: "Ventilation off",
+      icon: "mdi:fan-off",
+      muted: true,
+    });
+    expect(resolveDinLevelDisplay(intentionalOff, deHouse, deCommon)).toEqual({
+      tone: "neutral",
+      label: "Lüftung aus",
+      icon: "mdi:fan-off",
+      muted: true,
+    });
+
+    // 2. All Off >= 6h (under_ventilation_hint === true) -> escalates to amber warning.
+    const sustainedOff = makeHouseWithUnits(offUnits, {
+      total_supply_air_flow: 0,
+      total_extract_air_flow: 0,
+      total_airflow_balance: 0,
+      ventilation_concept: makeVentilationConcept({
+        level_reached: "below_moisture_protection",
+        current_airflow_m3h: 0,
+        under_ventilation_hint: true,
+        below_moisture_protection_hours: 6.5,
+      }),
+    });
+    expect(isDinIntentionalVentilationOff(sustainedOff)).toBe(false);
+    expect(resolveDinLevelDisplay(sustainedOff, enHouse, enCommon)).toEqual({
+      tone: "warn",
+      label: "Below moisture protection",
+      icon: "mdi:water-alert-outline",
+      muted: false,
+    });
+
+    // 3. Running below moisture protection (0 < flow < FL) -> stays amber warning even without hint.
+    const runningLow = makeHouseWithUnits(runningLowUnits, {
+      total_supply_air_flow: 20,
+      total_extract_air_flow: 20,
+      total_airflow_balance: 0,
+      ventilation_concept: makeVentilationConcept({
+        level_reached: "below_moisture_protection",
+        current_airflow_m3h: 20,
+        under_ventilation_hint: false,
+        below_moisture_protection_hours: 0.5,
+      }),
+    });
+    expect(isDinIntentionalVentilationOff(runningLow)).toBe(false);
+    expect(resolveDinLevelDisplay(runningLow, enHouse, enCommon)).toEqual({
+      tone: "warn",
+      label: "Below moisture protection",
+      icon: "mdi:water-alert-outline",
+      muted: false,
+    });
+
+    // Unconfigured concept returns null.
+    expect(
+      resolveDinLevelDisplay(makeHousePayload({ ventilation_concept: null }), enHouse, enCommon),
+    ).toBeNull();
   });
 });

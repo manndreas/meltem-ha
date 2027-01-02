@@ -545,7 +545,11 @@ def build_unit_settings_response(
 
 
 def _empty_unit_schedule(
-    lang: str, now_iso: str, entry_id: str | None, today: int
+    lang: str,
+    now_iso: str,
+    entry_id: str | None,
+    today: int,
+    today_minute_of_day: int,
 ) -> UnitSchedulePayload:
     return {
         "found": False,
@@ -560,6 +564,7 @@ def _empty_unit_schedule(
         "gateway_connected": None,
         "can_manage": False,
         "today_day_of_week": today,
+        "today_minute_of_day": today_minute_of_day,
         "time_program_active": None,
         "time_program_entity_id": None,
         "time_program_write_status": None,
@@ -586,7 +591,9 @@ def build_unit_schedule_response(
 
     lang = resolve_language(hass, language)
     now_iso = dt_util.utcnow().isoformat()
-    today = dt_util.now().weekday()
+    now_local = dt_util.now()
+    today = now_local.weekday()
+    today_minute_of_day = now_local.hour * 60 + now_local.minute
     coordinator = resolve_loaded_coordinator(
         hass, entity_id=entity_id, unit=unit, entry_id=entry_id
     )
@@ -597,7 +604,11 @@ def build_unit_schedule_response(
     )
     if coordinator is None or room is None:
         return _empty_unit_schedule(
-            lang, now_iso, coordinator.entry_id if coordinator is not None else None, today
+            lang,
+            now_iso,
+            coordinator.entry_id if coordinator is not None else None,
+            today,
+            today_minute_of_day,
         )
 
     entity_index = resolve_entry_entity_index(hass, coordinator.entry_id, (room.key,))
@@ -657,6 +668,7 @@ def build_unit_schedule_response(
         "gateway_connected": gateway_connected(coordinator.client.transport_diagnostics()),
         "can_manage": is_admin,
         "today_day_of_week": today,
+        "today_minute_of_day": today_minute_of_day,
         "time_program_active": resolved_time_program_active(
             coordinator, room.key, available=available
         ),

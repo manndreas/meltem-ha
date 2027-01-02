@@ -114,11 +114,12 @@ export const CLIMATE_MATRIX_CARD_STYLES = css`
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
+    padding-block: 1px 2px;
     font-size: var(--mv-font-s);
     font-weight: 600;
     color: var(--mv-subtle-muted);
     text-align: end;
-    line-height: 1.2;
+    line-height: 1.4;
     white-space: nowrap;
   }
 

@@ -23,6 +23,7 @@ import "../../components/airflow_slider.ts";
 import { ConfirmActionController } from "../../controllers/confirm_action.ts";
 import { DeviceConfigUnitSyncController } from "../../controllers/device_config_unit_sync.ts";
 import { EscapeController } from "../../controllers/escape.ts";
+import { IntervalController } from "../../controllers/interval.ts";
 import { OutsidePointerController } from "../../controllers/outside_pointer.ts";
 import { extractHaErrorMessage } from "../../errors.ts";
 import { COMMON_UI_I18N } from "../../generated/i18n/common.ts";
@@ -81,6 +82,7 @@ import {
   buildDayTimelineSegments,
   buildDeleteSchedulePayload,
   buildSaveSchedulePayload,
+  computeNowIndicatorPercent,
   createAddDraft,
   createEditDraft,
   findCarryOverPoint,
@@ -103,6 +105,7 @@ import {
 import { SCHEDULE_STYLES } from "./schedule-styles.ts";
 
 let _scheduleInstanceCounter = 0;
+const _NOW_TICK_MS = 60_000;
 const _LEGEND_TONES: ReadonlyArray<
   readonly [
     ScheduleSegmentTone,
@@ -158,11 +161,13 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
     _copyDone: { state: true },
     _copyTotal: { state: true },
     _actionError: { state: true },
+    _nowTickMs: { state: true },
   };
 
   private readonly _uid = `sc${++_scheduleInstanceCounter}`;
   private readonly _clearConfirm: ConfirmActionController<"clear">;
   private readonly _escape: EscapeController;
+  private readonly _nowClock: IntervalController;
   private readonly _outsidePointer: OutsidePointerController;
   private readonly _popoutPosition: PopoutPositionController;
   private readonly _unitSync: DeviceConfigUnitSyncController;
@@ -171,6 +176,7 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
   private _lastUnitKey: string | null = null;
   private _copyCancelled = false;
   private _opGen = 0;
+  private _payloadReceivedAtMs = 0;
 
   declare private _selectedDay: WeekdayIndex;
   declare private _showAll: boolean;
@@ -187,6 +193,13 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
   declare private _copyDone: number;
   declare private _copyTotal: number;
   declare private _actionError: string | null;
+  declare private _nowTickMs: number;
+
+  private readonly _tickNowClock = (): void => {
+    if (this._widget.data?.found) {
+      this._nowTickMs = Date.now();
+    }
+  };
 
   constructor() {
     super({
@@ -209,11 +222,13 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
     this._copyDone = 0;
     this._copyTotal = 0;
     this._actionError = null;
+    this._nowTickMs = 0;
 
     this._clearConfirm = new ConfirmActionController<"clear">(this, {
       isBusy: () => this._clearing,
     });
     this._escape = new EscapeController(this);
+    this._nowClock = new IntervalController(this);
     this._outsidePointer = new OutsidePointerController(this);
     this._popoutPosition = new PopoutPositionController(this);
     this._unitSync = new DeviceConfigUnitSyncController(this, {
@@ -283,6 +298,17 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
     ]);
   }
 
+  override connectedCallback(): void {
+    super.connectedCallback();
+    if (this._widget.data?.found) {
+      this._nowClock.ensure(this._tickNowClock, _NOW_TICK_MS, {
+        pauseWhenHidden: true,
+        onVisible: this._tickNowClock,
+      });
+      this._tickNowClock();
+    }
+  }
+
   override disconnectedCallback(): void {
     this._opGen += 1;
     this._copyCancelled = true;
@@ -293,6 +319,7 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
     this._outsidePointer.stop();
     this._popoutPosition.stop();
     this._escape.stop();
+    this._nowClock.stop();
     super.disconnectedCallback();
   }
 
@@ -375,6 +402,8 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
 
   protected override _onPayload(payload: UnitSchedulePayload): void {
     if (!payload.found) {
+      this._payloadReceivedAtMs = 0;
+      this._nowClock.stop();
       if (this._lastUnitKey !== null) {
         this._resetUnitTransientState();
         this._lastUnitKey = null;
@@ -386,6 +415,14 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
       this._resetUnitTransientState();
     }
     this._lastUnitKey = payload.unit_key;
+
+    const nowMs = Date.now();
+    this._payloadReceivedAtMs = nowMs;
+    this._nowTickMs = nowMs;
+    this._nowClock.ensure(this._tickNowClock, _NOW_TICK_MS, {
+      pauseWhenHidden: true,
+      onVisible: this._tickNowClock,
+    });
 
     if (!this._dayInitialized) {
       this._selectedDay = normalizeWeekday(payload.today_day_of_week);
@@ -446,6 +483,8 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
     this._copyDone = 0;
     this._copyTotal = 0;
     this._actionError = null;
+    this._payloadReceivedAtMs = 0;
+    this._nowClock.stop();
     this._clearConfirm.close(false);
     this._syncEscape();
   }
@@ -1077,8 +1116,10 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
     const canRefresh = effectiveAvailable && !busy;
     const canClear = effectiveAvailable && pointCount > 0 && !busy;
 
+    const hasTrailingToggle = this._config.show_header === false;
+
     return html`
-      <div class="sc-actions">
+      <div class="sc-actions ${hasTrailingToggle ? "has-trailing-toggle" : ""}">
         <div class="sc-popout-anchor" data-menu="add">
           <button
             type="button"
@@ -1217,9 +1258,25 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
     const hasSensorModes = payload.allowed_modes.some(
       (mode) => mode === "humidity_control" || mode === "co2_control" || mode === "automatic",
     );
+    const isInactive = payload.time_program_active === false;
+    const elapsedMinutes =
+      this._payloadReceivedAtMs > 0
+        ? Math.max(0, Math.floor((this._nowTickMs - this._payloadReceivedAtMs) / 60_000))
+        : 0;
+    const nowPct = computeNowIndicatorPercent(payload.today_minute_of_day, elapsedMinutes);
 
     return html`
-      <div class="sc-timeline-section">
+      <div class="sc-timeline-section ${isInactive ? "is-inactive" : ""}">
+        ${
+          isInactive && sortedPoints.length > 0
+            ? html`
+                <div class="sc-inactive-hint">
+                  <ha-icon icon="mdi:pause-circle-outline" aria-hidden="true"></ha-icon>
+                  <span>${labels.schedule_inactive_hint}</span>
+                </div>
+              `
+            : nothing
+        }
         <div class="sc-axis-row" aria-hidden="true">
           <span class="sc-axis-spacer"></span>
           <div class="sc-axis-ticks" dir="ltr">
@@ -1277,6 +1334,11 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
                 </span>
 
                 <span class="sc-track" dir="ltr" aria-hidden="true">
+                  ${
+                    isToday && nowPct !== null
+                      ? html`<span class="sc-now-line" style=${`left:${nowPct.toFixed(2)}%`} aria-hidden="true"></span>`
+                      : nothing
+                  }
                   ${segments.map((seg) => {
                     const segLabel =
                       seg.widthPct >= 14
@@ -1325,6 +1387,16 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
               </span>
             `,
             )}
+          ${
+            sortedPoints.length > 0
+              ? html`
+                  <span class="sc-legend-item">
+                    <span class="sc-legend-swatch sc-seg-medium is-carryover"></span>
+                    <span>${labels.legend_carry_over}</span>
+                  </span>
+                `
+              : nothing
+          }
         </div>
       </div>
     `;

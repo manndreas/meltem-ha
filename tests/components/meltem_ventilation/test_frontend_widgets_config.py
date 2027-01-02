@@ -449,6 +449,32 @@ class TestDeviceConfigAndScheduleWidgets:
         monkeypatch.setattr(coord, "optimistic_time_program", lambda _k: True)
         sched = build_unit_schedule_response(hass, unit="slave_2", language="en", is_admin=True)
         assert sched["time_program_active"] is True
+        assert 0 <= sched["today_minute_of_day"] < 1440
+
+        # Local day-of-week and minute-of-day are derived from a single dt_util.now() sample
+        # on both found and not-found schedule payloads.
+        from datetime import datetime, timezone
+
+        fixed_local = datetime(2026, 12, 23, 14, 35, 10, tzinfo=timezone(timedelta(hours=1)))
+        now_calls = 0
+
+        def _fake_now() -> datetime:
+            nonlocal now_calls
+            now_calls += 1
+            return fixed_local
+
+        monkeypatch.setattr(dt_util, "now", _fake_now)
+        found_sched = build_unit_schedule_response(hass, unit="slave_2", language="en")
+        assert found_sched["found"] is True
+        assert found_sched["today_day_of_week"] == 2
+        assert found_sched["today_minute_of_day"] == 14 * 60 + 35
+        assert now_calls == 1
+
+        missing_sched = build_unit_schedule_response(hass, unit="missing", language="en")
+        assert missing_sched["found"] is False
+        assert missing_sched["today_day_of_week"] == 2
+        assert missing_sched["today_minute_of_day"] == 14 * 60 + 35
+        assert now_calls == 2
         hub = build_device_config_hub_response(hass, language="en", is_admin=True)
         hub_by_key = {u["key"]: u for u in hub["units"]}
         assert hub_by_key["slave_2"]["time_program_active"] is True

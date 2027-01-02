@@ -1140,7 +1140,7 @@ describe("Meltem card WCAG 2.1 AA contrast in Light and Dark Home Assistant them
     for (const dark of [false, true] as const) {
       const mode = dark ? "Dark" : "Light";
 
-      // 2. Filter maintenance bars, single-line header, meta row, inline history, half-year check strip, heating-season tip, and tabbed Meltem reference guide
+      // 2. Filter maintenance remaining-life bars, single-line header, meta row, inline history, shared check banner, heating-season tip, and tabbed Meltem reference guide
       await withMountedCard<MeltemFilterMaintenanceCard>(
         {
           tag: "mv-browser-filter-maintenance-card",
@@ -1150,7 +1150,7 @@ describe("Meltem card WCAG 2.1 AA contrast in Light and Dark Home Assistant them
           dark,
           config: { show_header: true },
           hass: makeBrowserHass(contrastFilterPayload, "en"),
-          waitForSelector: ".fm-check-strip",
+          waitForSelector: ".fm-check-banner",
         },
         async (fm) => {
           const root = requireShadowRoot(fm.card, `${mode} filter_maintenance`);
@@ -1175,7 +1175,7 @@ describe("Meltem card WCAG 2.1 AA contrast in Light and Dark Home Assistant them
             ".fm-meta-link",
             ".fm-checked-pill",
             ".fm-history-toggle",
-            ".fm-check-strip-label",
+            ".fm-check-banner-label",
             ".fm-ack-btn",
             ".fm-season-tip",
             ".fm-guide-trigger",
@@ -1184,9 +1184,9 @@ describe("Meltem card WCAG 2.1 AA contrast in Light and Dark Home Assistant them
             assertTextContrast(el, fm.cardBg, `${mode} ${selector}`, fm.haCard);
           }
 
-          // Icons inside check strip, ack button, checked pill, season tip, and guide trigger >= 3.0:1
+          // Icons inside check banner, ack button, checked pill, season tip, and guide trigger >= 3.0:1
           for (const [containerSel, iconSel] of [
-            [".fm-check-strip", ".fm-check-strip-icon"],
+            [".fm-check-banner", ".fm-check-banner-icon"],
             [".fm-ack-btn", "ha-icon"],
             [".fm-checked-pill", "ha-icon"],
             [".fm-season-tip", "ha-icon"],
@@ -1599,6 +1599,54 @@ describe("Meltem card WCAG 2.1 AA contrast in Light and Dark Home Assistant them
             `${mode} schedule submit`,
           );
           assertTextContrast(submitBtn, sc.cardBg, `${mode} schedule submit text`, sc.haCard);
+        },
+      );
+
+      // 5b. Inactive weekly schedule hint and current-time marker contrast in Light & Dark
+      await withMountedCard<MeltemScheduleCard>(
+        {
+          tag: "mv-browser-schedule-card",
+          width: 1280,
+          hostWidth: 640,
+          dark,
+          config: { unit: "slave_2", show_header: true, language: "en" },
+          hass: makeBrowserHass(
+            makeBrowserUnitSchedulePayload({
+              language: "en",
+              time_program_active: false,
+              today_day_of_week: 1,
+              today_minute_of_day: 1200,
+            }),
+            "en",
+          ),
+          waitForSelector: ".sc-timeline-section.is-inactive .sc-inactive-hint",
+        },
+        (scInactive) => {
+          const root = requireShadowRoot(scInactive.card, `${mode} schedule inactive`);
+          const hint = queryRequired(root, ".sc-inactive-hint", `${mode} schedule inactive hint`);
+          assertTextContrast(
+            hint,
+            scInactive.cardBg,
+            `${mode} schedule .sc-inactive-hint`,
+            scInactive.haCard,
+          );
+          const hintIcon = queryRequired(hint, "ha-icon", `${mode} schedule inactive hint icon`);
+          expect(
+            contrastRatio(
+              renderedForeground(hintIcon, scInactive.cardBg, scInactive.haCard),
+              renderedBackground(hint, scInactive.cardBg, scInactive.haCard),
+            ),
+            `${mode} schedule .sc-inactive-hint icon`,
+          ).toBeGreaterThanOrEqual(WCAG_NON_TEXT_RATIO);
+
+          const nowLine = queryRequired(root, ".sc-now-line", `${mode} schedule now line`);
+          expect(
+            contrastRatio(
+              renderedBackground(nowLine, scInactive.cardBg, scInactive.haCard),
+              scInactive.cardBg,
+            ),
+            `${mode} schedule .sc-now-line vs halo`,
+          ).toBeGreaterThanOrEqual(WCAG_NON_TEXT_RATIO);
         },
       );
 

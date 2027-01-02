@@ -89,7 +89,7 @@ _WILDCARD_TOPICS: Final[frozenset[FrontendUpdateTopic]] = frozenset(
     {FRONTEND_TOPIC_ALL, FRONTEND_TOPIC_CONFIG}
 )
 # Pure wall-clock fields whose value drifts even when no ventilation state changed.
-_VOLATILE_CLOCK_KEYS: Final[frozenset[str]] = frozenset({"server_now_utc"})
+_VOLATILE_CLOCK_KEYS: Final[frozenset[str]] = frozenset({"server_now_utc", "today_minute_of_day"})
 
 
 def _payload_digest(payload: Mapping[str, Any]) -> bytes:

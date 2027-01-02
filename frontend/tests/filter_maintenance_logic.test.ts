@@ -59,26 +59,26 @@ describe("filter-maintenance-logic", () => {
     }
   });
 
-  it("computes unified elapsed-runtime bar percentages from 1% fresh to 99% nearly due and 100% due", () => {
-    expect(filterBarPercent(makeFilter({ filter_change_due: true }))).toBe(100);
+  it("computes remaining-life bar percentages from 100% fresh down to 1% nearly due and 0% due", () => {
+    expect(filterBarPercent(makeFilter({ filter_change_due: true }))).toBe(0);
     expect(
       filterBarPercent(
         makeFilter({ filter_change_due: true, days_until_filter_change: Number.NaN }),
       ),
-    ).toBe(100);
-    expect(filterBarPercent(makeFilter({ days_until_filter_change: -5 }))).toBe(100);
-    expect(filterBarPercent(makeFilter({ days_until_filter_change: -0.4 }))).toBe(100);
-    expect(filterBarPercent(makeFilter({ days_until_filter_change: 0 }))).toBe(100);
-    expect(filterBarPercent(makeFilter({ days_until_filter_change: 0.4 }))).toBe(100);
-    expect(filterBarPercent(makeFilter({ days_until_filter_change: 0.5 }))).toBe(99);
-    expect(filterBarPercent(makeFilter({ days_until_filter_change: 1 }))).toBe(99);
-    expect(filterBarPercent(makeFilter({ days_until_filter_change: 15 }))).toBe(96);
-    expect(filterBarPercent(makeFilter({ days_until_filter_change: 30 }))).toBe(92);
-    expect(filterBarPercent(makeFilter({ days_until_filter_change: 142 }))).toBe(61);
+    ).toBe(0);
+    expect(filterBarPercent(makeFilter({ days_until_filter_change: -5 }))).toBe(0);
+    expect(filterBarPercent(makeFilter({ days_until_filter_change: -0.4 }))).toBe(0);
+    expect(filterBarPercent(makeFilter({ days_until_filter_change: 0 }))).toBe(0);
+    expect(filterBarPercent(makeFilter({ days_until_filter_change: 0.4 }))).toBe(0);
+    expect(filterBarPercent(makeFilter({ days_until_filter_change: 0.5 }))).toBe(1);
+    expect(filterBarPercent(makeFilter({ days_until_filter_change: 1 }))).toBe(1);
+    expect(filterBarPercent(makeFilter({ days_until_filter_change: 15 }))).toBe(4);
+    expect(filterBarPercent(makeFilter({ days_until_filter_change: 30 }))).toBe(8);
+    expect(filterBarPercent(makeFilter({ days_until_filter_change: 142 }))).toBe(39);
     expect(filterBarPercent(makeFilter({ days_until_filter_change: 182 }))).toBe(50);
-    expect(filterBarPercent(makeFilter({ days_until_filter_change: 363 }))).toBe(1);
-    expect(filterBarPercent(makeFilter({ days_until_filter_change: 365 }))).toBe(1);
-    expect(filterBarPercent(makeFilter({ days_until_filter_change: 500 }))).toBe(1);
+    expect(filterBarPercent(makeFilter({ days_until_filter_change: 363 }))).toBe(99);
+    expect(filterBarPercent(makeFilter({ days_until_filter_change: 365 }))).toBe(100);
+    expect(filterBarPercent(makeFilter({ days_until_filter_change: 500 }))).toBe(100);
     expect(filterBarPercent(makeFilter({ days_until_filter_change: null }))).toBeNull();
     expect(filterBarPercent(makeFilter({ days_until_filter_change: Number.NaN }))).toBeNull();
     expect(

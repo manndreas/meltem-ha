@@ -22,6 +22,7 @@ import {
   isHrvFlowInitializing,
   schematicAirflows,
 } from "../src/cards/hrv/hrv-logic.ts";
+import { HRV_CARD_STYLES } from "../src/cards/hrv/hrv-styles.ts";
 import { CLIMATE_CHART_SELECT_UNIT_EVENT } from "../src/cards/shared.ts";
 import { COMMON_UI_I18N } from "../src/generated/i18n/common.ts";
 import { HRV_CARD_I18N } from "../src/generated/i18n/hrv.ts";
@@ -646,6 +647,14 @@ describe("MeltemHeatRecoveryCard DOM rendering & interactions", () => {
     // Dehumidification tile is a full-tile <button> with non-overlapping flex sibling <mv-tooltip>.
     const dehumWrap = card.shadowRoot?.querySelector(".mv-hrv-kpi-tile-wrap.is-dehum-yes");
     expect(dehumWrap).not.toBeNull();
+    // Calm tonal surface avoids full green tile fill while keeping the subtle recovery accent on the icon.
+    expect(HRV_CARD_STYLES.cssText).not.toContain("--mv-tint-ok");
+    expect(HRV_CARD_STYLES.cssText).toMatch(
+      /\.mv-hrv-kpi-tile-wrap\.is-dehum-yes\s*\{[^}]*background:\s*var\(--mv-surface-tonal\)/,
+    );
+    expect(HRV_CARD_STYLES.cssText).toMatch(
+      /\.mv-hrv-kpi-tile-wrap\.is-dehum-yes\s+\.mv-hrv-kpi-head-main\s+ha-icon\s*\{[^}]*color:\s*var\(--mv-recovery-accent\)/,
+    );
     const dehumBtn = dehumWrap?.querySelector<HTMLButtonElement>(":scope > button.mv-kpi-tile");
     expect(dehumBtn).not.toBeNull();
     expect(dehumBtn?.textContent).toContain("Dehumidification");

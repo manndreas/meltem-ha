@@ -111,6 +111,7 @@ class TestSubscriptions:
                 "entry_id": "e1",
                 "unit_key": "slave_2",
                 "server_now_utc": f"2026-12-22T20:00:0{tick['count']}+00:00",
+                "today_minute_of_day": 1200 + tick["count"],
                 "supply_level": tick["flow"],
             }
 

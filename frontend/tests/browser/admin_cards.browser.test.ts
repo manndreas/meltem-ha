@@ -1034,7 +1034,7 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
             expect(getComputedStyle(tag).display).not.toBe("none");
           }
 
-          // Due row uses semantic error pill with 100% alert bar; healthy row uses single-line readout and elapsed-runtime bar ((365-142)/365 -> 61%)
+          // Due row uses semantic error pill with 0% remaining-life bar; healthy row uses single-line readout and remaining-life bar (142/365 -> 39%)
           const dueStatus = requireEl(root, '.fm-filter-status[data-urgency="due"]', ctxLabel);
           expect(dueStatus.classList.contains("mv-chip")).toBe(true);
           expect(dueStatus.classList.contains("is-error")).toBe(true);
@@ -1045,8 +1045,8 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
           requireEl(okStatus, ".fm-status-secondary", ctxLabel);
 
           const bars = requireAll(root, '.fm-bar-track[role="progressbar"]', ctxLabel, 2);
-          expect(bars[0].getAttribute("aria-valuenow")).toBe("100");
-          expect(bars[1].getAttribute("aria-valuenow")).toBe("61");
+          expect(bars[0].getAttribute("aria-valuenow")).toBe("0");
+          expect(bars[1].getAttribute("aria-valuenow")).toBe("39");
 
           if (width === 1280) {
             const filterTop = requireEl(root, ".fm-filter-top", ctxLabel);
@@ -2424,6 +2424,222 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
           await card.updateComplete;
           assertInsideBounds(requireEl(root, ".dc-align-panel", hubTag), haCard, `${hubTag} align`);
           assertNoOverflow(haCard, hubTag);
+        },
+      );
+    }
+  });
+
+  it("verifies integration settings physics preview, volumes-only grid collapse, filter hint, and 740px sidebar nav meta without clipping", async () => {
+    const baseIg = makeBrowserIntegrationSettingsPayload();
+    const volumesOnlyRooms = baseIg.rooms.map((room, idx) => ({
+      ...room,
+      has_humidity_sensor: false,
+      surface_temperature_entity: null,
+      volume_m3: idx === 0 ? 60 : 40,
+    }));
+
+    for (const lang of ["en", "de"] as const) {
+      const ctxLabel = `ig-workspace-nav@${lang}@740`;
+      const payload = makeBrowserIntegrationSettingsPayload({
+        language: lang,
+        filter_check_mode: "half_year",
+        rooms: volumesOnlyRooms,
+      });
+      await withMountedCard<MeltemIntegrationSettingsCard>(
+        {
+          tag: "mv-browser-integration-settings-card",
+          width: 740,
+          height: 1100,
+          config: { show_header: true, layout: "workspace", language: lang },
+          hass: makeBrowserHass(
+            (msg) =>
+              msg.type === WS_COMMANDS.deviceConfigHub
+                ? makeBrowserDeviceConfigHubPayload({ language: lang })
+                : payload,
+            lang,
+          ),
+          waitForSelector: ".ig-ws-sidebar",
+        },
+        async ({ card, haCard, root }) => {
+          assertNoOverflow(haCard, ctxLabel);
+          const sidebar = requireEl(root, ".ig-ws-sidebar", ctxLabel);
+          assertNoOverflow(sidebar, `${ctxLabel} sidebar`);
+
+          const navButtons = requireAll<HTMLButtonElement>(sidebar, ".ig-ws-nav-btn", ctxLabel, {
+            min: 4,
+          });
+          for (const btn of navButtons) {
+            assertNoOverflow(btn, `${ctxLabel} nav-btn`);
+            const meta = btn.querySelector<HTMLElement>(".ig-ws-nav-meta");
+            if (meta) {
+              assertNoOverflow(meta, `${ctxLabel} nav-meta`);
+            }
+          }
+          expect(navButtons[2].querySelector(".ig-ws-nav-meta")?.textContent?.trim()).toBe(
+            lang === "de" ? "182\u00a0Tage" : "182 days",
+          );
+
+          // Switch to Physics: DIN 4-stage preview, volume total, and 2-column volumes-only rows.
+          navButtons[1].click();
+          await card.updateComplete;
+          assertNoOverflow(haCard, `${ctxLabel} physics`);
+          const dinPreview = requireEl(root, ".ig-din-preview", `${ctxLabel} physics`);
+          expect(dinPreview.textContent).toContain("FL");
+          const expectedTotalM3 = volumesOnlyRooms.reduce((acc, r) => acc + (r.volume_m3 ?? 0), 0);
+          expect(requireEl(root, ".ig-volume-total", `${ctxLabel} physics`).textContent).toContain(
+            String(expectedTotalM3),
+          );
+          const physicsRows = requireAll(
+            root,
+            ".ig-room-physics-row.is-volumes-only",
+            `${ctxLabel} physics`,
+            volumesOnlyRooms.length,
+          );
+          expectGridColumns(physicsRows[0], 2, `${ctxLabel} volumes-only desktop`);
+          expect(physicsRows[0].querySelectorAll(".ig-room-physics-cell")).toHaveLength(1);
+
+          // Switch to Filters: inspection reminder hint renders cleanly.
+          navButtons[2].click();
+          await card.updateComplete;
+          assertNoOverflow(haCard, `${ctxLabel} filters`);
+          const filterHint = requireEl(root, '[id$="-filter-mode-hint"]', `${ctxLabel} filters`);
+          expect(filterHint.textContent?.trim()).toContain("182");
+        },
+      );
+    }
+
+    // Compact width <= 520px collapses .ig-room-physics-row.is-volumes-only cleanly to 1 column.
+    await withMountedCard<MeltemIntegrationSettingsCard>(
+      {
+        tag: "mv-browser-integration-settings-card",
+        width: 480,
+        height: 1100,
+        config: { show_header: true, layout: "compact", language: "en" },
+        hass: makeBrowserHass(
+          makeBrowserIntegrationSettingsPayload({
+            language: "en",
+            rooms: volumesOnlyRooms,
+          }),
+          "en",
+        ),
+        waitForSelector: ".ig-disclosure-btn",
+      },
+      async ({ card, haCard, root }) => {
+        requireAll<HTMLButtonElement>(root, ".ig-disclosure-btn", "ig-compact@480", 4)[1].click();
+        await card.updateComplete;
+        assertNoOverflow(haCard, "ig-compact-physics@480");
+        const row = requireEl(root, ".ig-room-physics-row.is-volumes-only", "ig-compact@480");
+        expectGridColumns(row, 1, "ig-compact@480 volumes-only collapse");
+      },
+    );
+  });
+
+  it("verifies unit settings 230 V inline approx layout without collision across widths and inline confirmed write-check contrast in Light & Dark", async () => {
+    const extPayload = makeBrowserUnitSettingsPayload({
+      language: "en",
+      max_airflow: 100,
+      external_input_enabled: true,
+      external_input_settings: [
+        makeSettingField({
+          key: "external_input_level",
+          entity_id: "number.living_ext_level",
+          enabled: true,
+          value: 60,
+          min_value: 10,
+          max_value: 100,
+          step: 10,
+          unit: "%",
+          write_status: "confirmed",
+        }),
+        makeSettingField({
+          key: "external_input_on_delay",
+          entity_id: "number.living_ext_delay",
+          enabled: true,
+          value: 1,
+          min_value: 0,
+          max_value: 240,
+          step: 1,
+          unit: "min",
+          write_status: "confirmed",
+        }),
+        makeSettingField({
+          key: "external_input_run_on",
+          entity_id: "number.living_ext_run_on",
+          enabled: true,
+          value: 15,
+          min_value: 0,
+          max_value: 240,
+          step: 1,
+          unit: "min",
+        }),
+      ],
+    });
+
+    for (const [width, dark] of [
+      [320, false],
+      [360, false],
+      [560, false],
+      [840, false],
+      [1280, false],
+      [840, true],
+    ] as const) {
+      const ctxLabel = `us-ext-confirm@${width}${dark ? "-dark" : ""}`;
+      await withMountedCard<MeltemUnitSettingsCard>(
+        {
+          tag: "mv-browser-unit-settings-card",
+          width,
+          height: 900,
+          dark,
+          config: { unit: "slave_2", language: "en", active_section: "external_input" },
+          hass: makeBrowserHass(extPayload, "en"),
+          waitForSelector: ".us-ext-summary",
+        },
+        ({ haCard, root, cardBg }) => {
+          for (const anim of root.getAnimations()) {
+            anim.finish();
+          }
+          assertNoOverflow(haCard, ctxLabel);
+
+          const levelField = requireEl(
+            root,
+            '[data-field-key="external_input_level"].has-inline-approx',
+            ctxLabel,
+          );
+          expect(levelField.querySelector(".us-field-foot")).toBeNull();
+          const valueWrap = requireEl(levelField, ".us-value-wrap", ctxLabel);
+          const sliderRow = requireEl(levelField, ".us-slider-row", ctxLabel);
+          const confirmedTag = requireEl(valueWrap, ".us-write-tag.is-confirmed", ctxLabel);
+
+          // On desktop (>= 600px card width so inner section >= 560px), valueWrap and sliderRow sit side-by-side without overlapping.
+          if (width >= 840) {
+            const valRect = valueWrap.getBoundingClientRect();
+            const sliderRect = sliderRow.getBoundingClientRect();
+            expect(
+              valRect.right,
+              `${ctxLabel} inline approx value must not collide with slider`,
+            ).toBeLessThanOrEqual(sliderRect.left + 1);
+          }
+
+          // Stepper confirmed tag sits inline next to the label (not in .us-field-foot).
+          const delayField = requireEl(
+            root,
+            '[data-field-key="external_input_on_delay"]',
+            ctxLabel,
+          );
+          requireEl(delayField, ".us-field-label-wrap .us-write-tag.is-confirmed", ctxLabel);
+          expect(delayField.querySelector(".us-field-foot .us-write-tag")).toBeNull();
+
+          // Sequence summary and typed quick chips stay inside card bounds with >= 24px targets.
+          const summary = requireEl(root, ".us-ext-summary", ctxLabel);
+          assertNoOverflow(summary, `${ctxLabel} summary`);
+          assertTouchTargets(root, ".us-quick-chip", ctxLabel, 6);
+
+          // Confirmed icon meets >= 3:1 WCAG 2.2 SC 1.4.11 graphical contrast in Light & Dark.
+          const tagColor = resolveColorOver(getComputedStyle(confirmedTag).color, cardBg);
+          expect(
+            contrastRatio(tagColor, cardBg),
+            `${ctxLabel} confirmed check contrast`,
+          ).toBeGreaterThanOrEqual(3.0);
         },
       );
     }

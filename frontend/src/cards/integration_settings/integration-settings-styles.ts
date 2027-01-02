@@ -478,6 +478,49 @@ export const INTEGRATION_SETTINGS_STYLES = css`
     --mdc-icon-size: 18px;
   }
 
+  /* ── Live DIN 4-Stage Target Preview & Room Volume Summary ─────────────── */
+  .ig-din-preview {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 4px 12px;
+    padding: 8px 12px;
+    border-radius: var(--mv-radius-s);
+    background: var(--mv-surface-tonal);
+    min-width: 0;
+  }
+
+  .ig-din-preview-label {
+    font-size: var(--mv-font-s);
+    font-weight: 600;
+    color: var(--mv-subtle-muted);
+  }
+
+  .ig-din-preview-values {
+    font-size: var(--mv-font-m);
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    color: var(--primary-text-color, #212121);
+    overflow-wrap: anywhere;
+  }
+
+  .ig-subheading-row {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 4px 10px;
+    min-width: 0;
+  }
+
+  .ig-volume-total {
+    font-size: var(--mv-font-s);
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    color: var(--mv-subtle-muted);
+  }
+
   /* ── Per-Room Physics List ─────────────────────────────────────────────── */
   .ig-room-physics-list {
     display: flex;
@@ -492,6 +535,10 @@ export const INTEGRATION_SETTINGS_STYLES = css`
     gap: 8px 12px;
     padding: 9px 2px;
     min-width: 0;
+  }
+
+  .ig-room-physics-row.is-volumes-only {
+    grid-template-columns: minmax(110px, 1fr) minmax(96px, 120px);
   }
 
   .ig-room-physics-row + .ig-room-physics-row {
@@ -1330,7 +1377,8 @@ export const INTEGRATION_SETTINGS_STYLES = css`
 
     .ig-field-grid,
     .ig-planner-grid,
-    .ig-room-physics-row {
+    .ig-room-physics-row,
+    .ig-room-physics-row.is-volumes-only {
       grid-template-columns: 1fr;
     }
 
@@ -1364,7 +1412,8 @@ export const INTEGRATION_SETTINGS_STYLES = css`
   }
 
   @media (forced-colors: active) {
-    .ig-gw-empty-onboarding {
+    .ig-gw-empty-onboarding,
+    .ig-din-preview {
       border: 1px solid CanvasText;
     }
 

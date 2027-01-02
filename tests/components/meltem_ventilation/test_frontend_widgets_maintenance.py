@@ -1076,3 +1076,81 @@ class TestFilterMaintenanceSystemHealthAndOptInGating:
         stale_degraded = build_filter_maintenance_response(hass, language="en")
         assert stale_degraded["check_threshold_days"] == 182
         assert stale_degraded["filters"][0]["check_recommended"] is None
+
+    async def test_system_health_excludes_disabled_optional_read_groups_until_enabled(
+        self, hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        always_active_groups = (
+            "flow",
+            "flow_control",
+            "intensive",
+            "status",
+            "temperature",
+            "air_quality",
+            "filter",
+            "hours",
+            "rf_last_seen",
+            "control_settings",
+        )
+        optional_only_groups = ("fan_hours", "rf_signal", "device_fault", "value_error")
+        living = RoomConfig(key="slave_2", name="Living", profile="ii_fc", slave=2)
+        living_state = with_fresh_read_groups(
+            RoomState(supply_air_flow=40, extract_air_flow=40),
+            *always_active_groups,
+        )
+        entry, coord = attach_loaded_entry(
+            hass,
+            rooms=[living],
+            states={"slave_2": living_state},
+            transport_diag={"seconds_since_any_answer": 1.0},
+        )
+
+        # By default all 4 optional-only read groups are disabled and omitted;
+        # the 10 always-polled groups remain fresh with zero permanent waiting rows.
+        health_default = build_system_health_response(hass, is_admin=True)
+        default_groups = health_default["units"][0]["read_groups"]
+        assert [g["group"] for g in default_groups] == list(always_active_groups)
+        assert all(g["stale"] is False for g in default_groups)
+        assert all(g["group"] not in optional_only_groups for g in default_groups)
+
+        # Enabling an optional entity in HA's entity registry immediately surfaces its group.
+        rf_entries = register_unit_entities(
+            hass,
+            entry,
+            "slave_2",
+            [("sensor", "rf_signal_strength")],
+        )
+        health_er_enabled = build_system_health_response(hass, is_admin=True)
+        er_group_names = [g["group"] for g in health_er_enabled["units"][0]["read_groups"]]
+        assert "rf_signal" in er_group_names
+        assert "fan_hours" not in er_group_names
+        assert "device_fault" not in er_group_names
+        assert "value_error" not in er_group_names
+
+        # Disabling the entity again removes its read group cleanly.
+        ent_reg = er.async_get(hass)
+        ent_reg.async_update_entity(
+            rf_entries["rf_signal_strength"].entity_id,
+            disabled_by=er.RegistryEntryDisabler.USER,
+        )
+        health_er_disabled = build_system_health_response(hass, is_admin=True)
+        assert "rf_signal" not in [
+            g["group"] for g in health_er_disabled["units"][0]["read_groups"]
+        ]
+
+        # Enabling via coordinator polling state also surfaces the group without an ER entry.
+        coord.set_optional_room_entity_enabled("slave_2", "fan_motor_hours", True)
+        health_coord_enabled = build_system_health_response(hass, is_admin=True)
+        assert "fan_hours" in [g["group"] for g in health_coord_enabled["units"][0]["read_groups"]]
+        coord.set_optional_room_entity_enabled("slave_2", "fan_motor_hours", False)
+        assert "fan_hours" not in [
+            g["group"]
+            for g in build_system_health_response(hass, is_admin=True)["units"][0]["read_groups"]
+        ]
+
+        # Defensive degradation when a coordinator lacks optional_room_entity_enabled.
+        monkeypatch.setattr(coord, "optional_room_entity_enabled", None, raising=False)
+        health_no_helper = build_system_health_response(hass, is_admin=True)
+        assert [g["group"] for g in health_no_helper["units"][0]["read_groups"]] == list(
+            always_active_groups
+        )

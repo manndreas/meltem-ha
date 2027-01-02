@@ -441,16 +441,7 @@ def _multi_climate_sections(
     max_columns: int,
     allow_room_nav: bool,
 ) -> list[dict[str, Any]]:
-    sections = [
-        _grid_section(
-            _climate_chart_card_config(
-                scope="house",
-                default_metric="temp",
-                show_unit_selector=True,
-            ),
-            column_span=max_columns,
-        )
-    ]
+    sections: list[dict[str, Any]] = []
     if len(climate_rooms) >= _CLIMATE_MATRIX_THRESHOLD:
         sections.append(
             _grid_section(
@@ -473,6 +464,16 @@ def _multi_climate_sections(
             )
             for room in climate_rooms
         )
+    sections.append(
+        _grid_section(
+            _climate_chart_card_config(
+                scope="house",
+                default_metric="temp",
+                show_unit_selector=True,
+            ),
+            column_span=max_columns,
+        )
+    )
     return sections
 
 
@@ -509,18 +510,18 @@ def _climate_view(
             if has_multi_rooms:
                 sections = [
                     _grid_section(
-                        _climate_chart_card_config(
-                            scope="house",
-                            default_metric="temp",
-                            show_unit_selector=True,
-                        ),
-                        column_span=max_columns,
-                    ),
-                    _grid_section(
                         _hrv_card_config(
                             only_climate,
                             room_navigation_enabled=allow_room_nav,
                             chart_sync_enabled=True,
+                        ),
+                        column_span=max_columns,
+                    ),
+                    _grid_section(
+                        _climate_chart_card_config(
+                            scope="house",
+                            default_metric="temp",
+                            show_unit_selector=True,
                         ),
                         column_span=max_columns,
                     ),

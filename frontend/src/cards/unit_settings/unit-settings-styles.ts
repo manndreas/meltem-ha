@@ -387,10 +387,14 @@ export const UNIT_SETTINGS_STYLES = css`
     display: contents;
   }
 
-  .us-field-slider .us-value-text {
+  .us-field-slider .us-value-wrap {
     grid-column: 2;
     grid-row: 1;
     justify-self: end;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
   }
 
   .us-field-slider .us-slider-row {
@@ -899,6 +903,10 @@ export const UNIT_SETTINGS_STYLES = css`
     color: var(--mv-recovery-accent);
   }
 
+  .us-write-tag.is-confirmed {
+    animation: mv-confirm-in var(--mv-dur-enter) var(--mv-ease-out) backwards;
+  }
+
   .us-write-tag.is-pending,
   .us-write-tip.is-pending ha-icon {
     color: var(--mv-supply-accent);
@@ -1010,7 +1018,20 @@ export const UNIT_SETTINGS_STYLES = css`
     color: var(--primary-text-color, #212121);
   }
 
-  /* ── External 230 V Opt-In Footnote & Partial Box ───────────────────────── */
+  /* ── External 230 V Sequence Summary, Opt-In Footnote & Partial Box ────── */
+  .us-ext-summary {
+    margin: 0;
+    padding: 8px 12px;
+    border-radius: var(--mv-radius-s);
+    background: var(--mv-surface-tonal);
+    font-size: var(--mv-font-s);
+    font-weight: 500;
+    line-height: var(--mv-lh-normal);
+    font-variant-numeric: tabular-nums;
+    color: var(--primary-text-color, #212121);
+    overflow-wrap: anywhere;
+  }
+
   .us-optin-box {
     display: flex;
     align-items: center;
@@ -1164,16 +1185,25 @@ export const UNIT_SETTINGS_STYLES = css`
       grid-column: 2;
       grid-row: 1;
       display: grid;
-      grid-template-columns: 74px minmax(0, 1fr);
+      grid-template-columns: 92px minmax(0, 1fr);
       align-items: center;
       gap: 10px;
       min-width: 0;
     }
 
-    .us-field-slider .us-value-text {
+    .us-field-slider.has-inline-approx {
+      grid-template-columns: minmax(150px, 1fr) minmax(320px, 460px);
+    }
+
+    .us-field-slider.has-inline-approx > .us-field-control {
+      grid-template-columns: minmax(92px, auto) minmax(0, 1fr);
+    }
+
+    .us-field-slider .us-value-wrap {
       grid-column: 1;
       grid-row: 1;
       justify-self: end;
+      justify-content: flex-end;
       text-align: end;
     }
 
@@ -1267,6 +1297,7 @@ export const UNIT_SETTINGS_STYLES = css`
     }
 
     .us-curve-wrap,
+    .us-ext-summary,
     .us-optin-box,
     .us-copy-panel {
       border: 1px solid CanvasText;
@@ -1337,7 +1368,8 @@ export const UNIT_SETTINGS_STYLES = css`
     }
 
     .us-disclosure-body,
-    .us-copy-panel {
+    .us-copy-panel,
+    .us-write-tag.is-confirmed {
       animation: none;
     }
   }
