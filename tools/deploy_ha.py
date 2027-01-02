@@ -478,7 +478,7 @@ class LocalTransport:
                 dst = stage / rel
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(src_dir / rel, dst)
-            os.chmod(stage, 0o755)
+            shutil.copymode(target if target.exists() else target.parent, stage)
             if target.exists():
                 shutil.rmtree(backup, ignore_errors=True)
                 target.rename(backup)
