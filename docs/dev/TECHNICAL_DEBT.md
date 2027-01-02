@@ -18,7 +18,7 @@ review debt (`TD-xx`) as well as verified UI/UX defects (`UX-xx`).
 
 - **ID namespaces (strictly monotonic — never reuse retired IDs):**
   - `TD-xx` — Architecture, tooling, CI, protocol decoding, reverse-engineering
-    status, and review tasks *(next free: `TD-48`)*
+    status, and review tasks *(next free: `TD-49`)*
   - `UX-xx` — Verified user-facing UI/UX defects and layout polish *(next free:
     `UX-14`)*
   - *(Items migrated from the retired `docs/dev/TODO.md` note their former
@@ -78,6 +78,7 @@ review debt (`TD-xx`) as well as verified UI/UX defects (`UX-xx`).
 | [`TD-10`](#td-10--decode-product_id) | Protocol / Discovery | Decode unknown `40002 PRODUCT_ID` values & capture `40011` on `M-WRG-S` | `S` | Low | ex `TODO-2`; `116819` reported on `M-WRG-S` (`#113`), other IDs unknown |
 | [`TD-12`](#td-12--home-assistant-20271-compatibility-review-frontend-state-model--skeleton-overlay) | HA Core / Frontend | Home Assistant `2027.1` review (`set hass()` state model, `ha-skeleton-overlay`, API deprecations) | `S`–`M` | Low–Medium | kraut-control `TD-40` counterpart |
 | [`TD-17`](#td-17--side-by-side-functional-review-against-the-official-meltem-app) | Review / Protocol | Side-by-side functional review against the official Meltem app (every app function ↔ registers ↔ HA state ↔ cards) | `S` | Low | `M-WRG-II` matrix completed & app parity shipped (`ADR-10`/`ADR-11`); only sensor-mode (`AUTO`/`CO2`/`RH`) units remain |
+| [`TD-48`](#td-48--native-ha-options-flow-for-rf-unbinding-units-from-the-gateway) | Config / Options Flow | Expose confirmed gateway RF unit unbinding in the native HA Options Flow (dashboard-free parity) | `M` | Low | 6 of 7 gateway management actions already work without the sidebar dashboard; RF unbind is currently dashboard-only |
 
 ### UX Defects (`UX`)
 
@@ -309,6 +310,12 @@ Next step:
   the remaining sensor-mode and `42000..42005` curve comparison from
   [H-15](LIVE_GATEWAY_TESTS.md#h-15--side-by-side-app-parity-review-and-intensive-override-diagnosis)
   and record findings under `docs/dev/measurements/<date>/` and in `MELTEM.md`.
+
+### TD-48 — Native HA options flow for RF-unbinding units from the gateway
+
+- **Priority:** medium · **Effort:** `M` · **Risk:** Low · **Status:** open
+- **Context:** Users who disable the built-in Meltem sidebar dashboard can already perform 6 of 7 gateway-management workflows natively in Home Assistant (empty-gateway Day-1 setup, RF pairing via **Add unit → Pair new ventilation unit**, rescan/profile changes, timezone/EU-DST sync service, soft-reboot button/service, and persistent settings/schedules). Removing a unit's 868.3 MHz RF binding on the `M-WRG-GW` gateway (`coordinator.async_unbind_unit`) is currently only reachable via the dashboard Settings card (`WS_TYPE_UNBIND_UNIT`).
+- **Direction:** Add a confirmed **Unbind ventilation unit from gateway** step in `custom_components/meltem_ventilation/options_flow.py` (unit selector + explicit confirmation warning that physical pairing mode is required to re-pair the unit later; never expose RF unbind as a one-click button or automation service), keep normal HA subentry deletion non-destructive to gateway RF bindings, and cover with EN/DE translations, docs (`docs/SETUP.md`, `docs/REMOVE_INTEGRATION.md`), and full branch-coverage tests.
 
 ---
 

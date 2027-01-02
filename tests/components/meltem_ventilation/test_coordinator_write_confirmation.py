@@ -683,6 +683,79 @@ class TestOptimisticPresetOverlay:
         assert _confirmation(coordinator, "preset_mode").actual_value == "high"
         assert coordinator.effective_levels("unit_1") == (60, 60)
 
+    async def test_unbalanced_split_register_readback_stays_pending_and_retries(
+        self,
+        hass: HomeAssistant,
+    ) -> None:
+        """Transient (MANUAL, 41121=16) readback during 43/43 -> 16/43 stays pending and retries."""
+        coordinator, _client = _build_coordinator(hass, [_UNIT_1])
+        coordinator.data = _fresh(
+            RoomState(
+                operation_mode="manual",
+                preset_mode=None,
+                balanced_target_readback=43,
+                supply_air_flow=43,
+                extract_air_flow=43,
+            )
+        )
+        await coordinator.async_set_airflow("unit_1", 16, 43)
+
+        # First poll after write already sees 41121=16 while 41100 is still manual.
+        coordinator.data = _fresh(
+            RoomState(
+                operation_mode="manual",
+                preset_mode=None,
+                balanced_target_readback=16,
+                supply_air_flow=43,
+                extract_air_flow=43,
+            )
+        )
+        with patch.object(
+            coordinator._scheduler,
+            "reschedule_readback_job",
+            wraps=coordinator._scheduler.reschedule_readback_job,
+        ) as reschedule:
+            confirm_pending_writes(coordinator, coordinator.data)
+
+        assert _confirmation(coordinator, "airflow_levels").status == "pending"
+        assert coordinator.data_health_stale("unit_1") is False
+        assert reschedule.call_count >= 1
+        assert reschedule.call_args.kwargs.get("delay") is not None
+
+        # Follow-up poll reports unbalanced 16/43 -> confirms cleanly without flashing mismatch.
+        coordinator.data = _fresh(
+            RoomState(
+                operation_mode="unbalanced",
+                target_level=16,
+                extract_target_level=43,
+                supply_air_flow=43,
+                extract_air_flow=43,
+            )
+        )
+        confirm_pending_writes(coordinator, coordinator.data)
+        assert _confirmation(coordinator, "airflow_levels").status == "confirmed"
+
+        # Transition from sensor mode (pre_write_value=None) to unbalanced 16/43 also gets grace.
+        coordinator.data = _fresh(
+            RoomState(
+                operation_mode="humidity_control",
+                supply_air_flow=35,
+                extract_air_flow=35,
+            )
+        )
+        await coordinator.async_set_airflow("unit_1", 16, 43)
+        coordinator.data = _fresh(
+            RoomState(
+                operation_mode="manual",
+                preset_mode=None,
+                balanced_target_readback=16,
+                supply_air_flow=35,
+                extract_air_flow=35,
+            )
+        )
+        confirm_pending_writes(coordinator, coordinator.data)
+        assert _confirmation(coordinator, "airflow_levels").status == "pending"
+
     async def test_preset_intensive_write_settles_overlay_once_intensive_is_reported(
         self,
         hass: HomeAssistant,

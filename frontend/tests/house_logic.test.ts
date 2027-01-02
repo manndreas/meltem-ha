@@ -1659,11 +1659,11 @@ describe("house-logic pure helpers", () => {
     expect(dinLevelTone("intensive")).toBe("ok");
     expect(dinLevelTone(null)).toBe("neutral");
 
-    expect(dinLevelIcon("below_moisture_protection")).toBe("mdi:alert-outline");
-    expect(dinLevelIcon("moisture_protection")).toBe("mdi:shield-check-outline");
-    expect(dinLevelIcon("reduced")).toBe("mdi:fan-speed-1");
-    expect(dinLevelIcon("nominal")).toBe("mdi:check-circle-outline");
-    expect(dinLevelIcon("intensive")).toBe("mdi:fan-plus");
+    expect(dinLevelIcon("below_moisture_protection")).toBe("mdi:water-alert-outline");
+    expect(dinLevelIcon("moisture_protection")).toBe("mdi:water-check-outline");
+    expect(dinLevelIcon("reduced")).toBe("mdi:fan-chevron-down");
+    expect(dinLevelIcon("nominal")).toBe("mdi:fan");
+    expect(dinLevelIcon("intensive")).toBe("mdi:fan-chevron-up");
     expect(dinLevelIcon(null)).toBe("mdi:clock-outline");
 
     expect(dinLevelLabel("below_moisture_protection", enHouse, enCommon)).toBe(

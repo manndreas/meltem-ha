@@ -313,6 +313,11 @@ class TestCaptureScreenshots:
         with (
             patch.object(capture_screenshots, "RtuTcpMockGateway", return_value=fake_gateway),
             patch.object(
+                capture_screenshots,
+                "find_available_port",
+                side_effect=lambda _host, port: port,
+            ),
+            patch.object(
                 asyncio,
                 "create_subprocess_exec",
                 AsyncMock(side_effect=OSError("spawn failed")),
@@ -333,7 +338,7 @@ class TestCaptureScreenshots:
 
         # 2) Drive failure with ProcessLookupError on terminate() still logs tail and closes gateway.
         fake_gateway_2 = MagicMock()
-        fake_gateway_2.start = AsyncMock(return_value=capture_screenshots.MOCK_GATEWAY_PORT)
+        fake_gateway_2.start = AsyncMock(return_value=capture_screenshots.MOCK_GATEWAY_PORT + 1)
         fake_gateway_2.close = AsyncMock()
 
         fake_proc = MagicMock()
@@ -344,10 +349,17 @@ class TestCaptureScreenshots:
         async def _fail_session(**kwargs: object) -> None:
             (tmp_path / "capture-hass.log").write_text("boom-log-line\n", encoding="utf-8")
             assert kwargs["hass_proc"] is fake_proc
+            assert kwargs["base_url"] == f"http://127.0.0.1:{capture_screenshots.HA_PORT + 1}"
+            assert kwargs["gateway_port"] == capture_screenshots.MOCK_GATEWAY_PORT + 1
             raise RuntimeError("session exploded")
 
         with (
             patch.object(capture_screenshots, "RtuTcpMockGateway", return_value=fake_gateway_2),
+            patch.object(
+                capture_screenshots,
+                "find_available_port",
+                side_effect=lambda _host, port: port + 1,
+            ),
             patch.object(
                 asyncio,
                 "create_subprocess_exec",
@@ -1220,6 +1232,36 @@ class TestCaptureScreenshots:
         config_text = (tmp_path / "configuration.yaml").read_text(encoding="utf-8")
         assert "server_host: 127.0.0.1" in config_text
         assert f"server_port: {seeding.HA_PORT}" in config_text
+
+        alt_dir = tmp_path / "alt"
+        alt_dir.mkdir()
+        capture_screenshots._prepare_demo_dir(alt_dir, ha_port=18125)
+        alt_text = (alt_dir / "configuration.yaml").read_text(encoding="utf-8")
+        assert "server_port: 18125" in alt_text
+
+    def test_find_available_port_skips_occupied_port(self) -> None:
+        """find_available_port prefers the default and advances when a port is already bound."""
+
+        busy_ports = {18124, 18125}
+
+        class _FakeSocket:
+            def __enter__(self) -> _FakeSocket:
+                return self
+
+            def __exit__(self, *_exc: object) -> None:
+                return None
+
+            def bind(self, addr: tuple[str, int]) -> None:
+                if addr[1] in busy_ports:
+                    raise OSError("Address already in use")
+
+        with patch("tools._screenshots.seeding.socket.socket", return_value=_FakeSocket()):
+            assert capture_screenshots.find_available_port("127.0.0.1", 18124) == 18126
+            assert capture_screenshots.find_available_port("127.0.0.1", 18130) == 18130
+            with pytest.raises(OSError, match="No free TCP port"):
+                capture_screenshots.find_available_port("127.0.0.1", 18124, max_probes=2)
+        with pytest.raises(ValueError, match="1\\.\\.65535"):
+            capture_screenshots.find_available_port("127.0.0.1", 0)
 
     def test_validate_base_url_enforces_loopback_http_origin(self) -> None:
         """Verify _validate_base_url accepts loopback HTTP(S) origins and rejects unsafe URLs."""

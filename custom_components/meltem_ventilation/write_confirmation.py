@@ -567,6 +567,31 @@ def _balanced_readback_superseded_by_flow(state: RoomState, readback: int) -> bo
     )
 
 
+def _is_transient_airflow_split_readback(
+    state: RoomState,
+    expected: WriteValue,
+    pre_write: WriteValue | None,
+    actual: WriteValue,
+) -> bool:
+    """Return whether ``actual`` reflects a half-updated 41100/41121/41122 RF transition."""
+
+    if not (isinstance(expected, tuple) and isinstance(actual, tuple)):
+        return False
+    # 41121 (supply write register) can update in gateway RAM before 41100 flips
+    # from manual to unbalanced over 868 MHz RF, transiently decoding (supply, supply).
+    if (
+        state.operation_mode == OPERATION_MODE_MANUAL
+        and expected[0] != expected[1]
+        and levels_reached(actual, (expected[0], expected[0]))
+    ):
+        return True
+    if not isinstance(pre_write, tuple):
+        return False
+    return levels_reached(actual, (expected[0], pre_write[1])) or levels_reached(
+        actual, (pre_write[0], expected[1])
+    )
+
+
 def is_stale_pre_write_readback(
     state: RoomState | None,
     write_key: str,
@@ -575,13 +600,12 @@ def is_stale_pre_write_readback(
     now: datetime | None = None,
     now_monotonic: float | None = None,
 ) -> bool:
-    """Return whether ``state`` still shows the pre-write cache value within grace."""
+    """Return whether ``state`` still shows a pre-write or split-register value within grace."""
 
     if (
         state is None
         or confirmation.status != WriteStatus.PENDING
         or confirmation.mismatch_grace_seconds <= 0
-        or confirmation.pre_write_value is None
     ):
         return False
     if (
@@ -592,7 +616,13 @@ def is_stale_pre_write_readback(
     actual = readback_value(state, write_key)
     if actual is None or _values_match(write_key, confirmation.expected_value, actual):
         return False
-    return _values_match(write_key, confirmation.pre_write_value, actual)
+    if confirmation.pre_write_value is not None and _values_match(
+        write_key, confirmation.pre_write_value, actual
+    ):
+        return True
+    return write_key == "airflow_levels" and _is_transient_airflow_split_readback(
+        state, confirmation.expected_value, confirmation.pre_write_value, actual
+    )
 
 
 def _checked_confirmation(

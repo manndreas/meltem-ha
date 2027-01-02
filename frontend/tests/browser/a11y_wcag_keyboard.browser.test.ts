@@ -102,28 +102,40 @@ describe("WCAG 2.2 AA — Keyboard Operability & Focus Visibility (2.1.1 / 2.4.7
           if (spec.afterMount) {
             await spec.afterMount(mounted.card);
           }
-          await settleNestedLitComponents(requireShadowRoot(mounted.card, spec.id));
+          const cardRoot = requireShadowRoot(mounted.card, spec.id);
+          await settleNestedLitComponents(cardRoot);
           document.body.insertBefore(beforeBtn, mounted.wrap);
           document.body.appendChild(afterBtn);
 
-          beforeBtn.focus();
-          expect(document.activeElement).toBe(beforeBtn);
-
+          const openModal = cardRoot.querySelector<HTMLDialogElement>("dialog[open]:modal");
           const visited = new Set<Element>();
           let reachedAfter = false;
+
+          if (!openModal) {
+            beforeBtn.focus();
+            expect(document.activeElement).toBe(beforeBtn);
+          }
 
           for (let step = 0; step < MAX_TAB_STEPS_PER_CARD; step += 1) {
             await userEvent.tab();
             const active = getDeepActiveElement();
-            if (active === afterBtn) {
+            if (!openModal && active === afterBtn) {
               reachedAfter = true;
               break;
             }
             if (!active || active === document.body || active === beforeBtn) {
+              if (openModal && visited.size >= 3 && active !== beforeBtn) {
+                reachedAfter = true;
+                break;
+              }
               focusViolations.push(`${spec.id}: unexpected focus drop at tab step ${step + 1}`);
               break;
             }
             if (visited.has(active)) {
+              if (openModal) {
+                reachedAfter = true;
+                break;
+              }
               focusViolations.push(
                 `${spec.id}: keyboard trap detected on ${describeElement(active)}`,
               );
@@ -194,13 +206,20 @@ describe("WCAG 2.2 AA — Keyboard Operability & Focus Visibility (2.1.1 / 2.4.7
             `${spec.id}: expected multiple keyboard-reachable controls`,
           ).toBeGreaterThanOrEqual(3);
 
-          // Shift+Tab from trailing sentinel must step cleanly back into the card.
-          await userEvent.tab({ shift: true });
-          const shiftedActive = getDeepActiveElement();
-          expect(shiftedActive, `${spec.id}: Shift+Tab should re-enter card`).not.toBe(afterBtn);
-          expect(shiftedActive, `${spec.id}: Shift+Tab should land inside card`).not.toBe(
-            beforeBtn,
-          );
+          if (openModal) {
+            // Native <dialog>:modal closes cleanly on Escape without trapping keyboard users.
+            await userEvent.keyboard("{Escape}");
+            await mounted.card.updateComplete;
+            expect(openModal.open, `${spec.id}: Escape must close modal dialog`).toBe(false);
+          } else {
+            // Shift+Tab from trailing sentinel must step cleanly back into the card.
+            await userEvent.tab({ shift: true });
+            const shiftedActive = getDeepActiveElement();
+            expect(shiftedActive, `${spec.id}: Shift+Tab should re-enter card`).not.toBe(afterBtn);
+            expect(shiftedActive, `${spec.id}: Shift+Tab should land inside card`).not.toBe(
+              beforeBtn,
+            );
+          }
         } finally {
           beforeBtn.remove();
           afterBtn.remove();

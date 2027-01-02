@@ -2515,21 +2515,26 @@ describe("Meltem telemetry & analytics cards in real Chromium", () => {
       expect(rows[1].querySelector(".fm-check-strip")).toBeNull();
       expect(requireEl(rows[1], ".fm-checked-pill").textContent).toContain("Geprüft");
 
-      // Reference guide top divider + segmented WAI-ARIA series tabs + official shop links + swatches
+      // Reference guide top divider + modal trigger + segmented WAI-ARIA series tabs + official shop links + swatches
       const guideWrap = requireEl(root, ".fm-guide-wrap", "guide section wrapper");
       expect(getComputedStyle(guideWrap).borderTopStyle).toBe("solid");
-      const guideDetails = requireEl<HTMLDetailsElement>(
+      const guideTrigger = requireEl<HTMLButtonElement>(
         guideWrap,
-        "details.fm-guide-disclosure",
-        "Meltem guide disclosure",
+        "button.fm-guide-trigger",
+        "Meltem guide trigger",
       );
-      expect(guideDetails.open).toBe(false);
-      requireEl<HTMLElement>(guideDetails, "summary.fm-guide-summary").click();
+      const guideDialog = requireEl<HTMLDialogElement>(
+        root,
+        "dialog.fm-guide-dialog",
+        "Meltem guide dialog",
+      );
+      expect(guideDialog.open).toBe(false);
+      guideTrigger.click();
       await card.updateComplete;
-      expect(guideDetails.open).toBe(true);
+      expect(guideDialog.open).toBe(true);
 
       const tabs = Array.from(
-        guideDetails.querySelectorAll<HTMLButtonElement>('.fm-guide-tabs [role="tab"]'),
+        guideDialog.querySelectorAll<HTMLButtonElement>('.fm-guide-tabs [role="tab"]'),
       );
       expect(tabs).toHaveLength(2);
       expect(tabs[0].textContent?.trim()).toBe("M-WRG-II");
@@ -2539,20 +2544,20 @@ describe("Meltem telemetry & analytics cards in real Chromium", () => {
 
       // M-WRG-II active panel: series shop link, article links, turquoise/yellow swatches, maintenance bullets
       const seriesShopLink = requireEl<HTMLAnchorElement>(
-        guideDetails,
+        guideDialog,
         "a.fm-shop-link",
         "M-WRG-II shop link",
       );
       expect(seriesShopLink.href).toBe("https://shop.meltem.com/m-wrg-ii-ersatzfilter");
       const iiArticleLinks = Array.from(
-        guideDetails.querySelectorAll<HTMLAnchorElement>("a.fm-article-link"),
+        guideDialog.querySelectorAll<HTMLAnchorElement>("a.fm-article-link"),
       );
       expect(iiArticleLinks.map((a) => a.href)).toEqual([
         "https://shop.meltem.com/search?q=200335",
         "https://shop.meltem.com/search?q=200191",
         "https://shop.meltem.com/search?q=200267",
       ]);
-      const guideBody = requireEl(guideDetails, ".fm-guide-body", "guide body");
+      const guideBody = requireEl(guideDialog, ".fm-guide-body", "guide body");
       expect(guideBody.textContent).toContain("DIN 1946-6");
       expect(guideBody.textContent).toContain("Einweg-Filterpatronen");
       expect(guideBody.textContent).toContain("Netzschalter");
@@ -2565,11 +2570,11 @@ describe("Meltem telemetry & analytics cards in real Chromium", () => {
       tabs[1].click();
       await card.updateComplete;
       expect(tabs[1].getAttribute("aria-selected")).toBe("true");
-      expect(requireEl<HTMLAnchorElement>(guideDetails, "a.fm-shop-link").href).toBe(
+      expect(requireEl<HTMLAnchorElement>(guideDialog, "a.fm-shop-link").href).toBe(
         "https://shop.meltem.com/m-wrg-ersatzfilter",
       );
       const sArticleLinks = Array.from(
-        guideDetails.querySelectorAll<HTMLAnchorElement>("a.fm-article-link"),
+        guideDialog.querySelectorAll<HTMLAnchorElement>("a.fm-article-link"),
       );
       expect(sArticleLinks.map((a) => a.href)).toEqual([
         "https://shop.meltem.com/search?q=200095",
@@ -2603,7 +2608,7 @@ describe("Meltem telemetry & analytics cards in real Chromium", () => {
       await card.updateComplete;
       expect(root.querySelectorAll(".fm-history-item")).toHaveLength(2);
       expect(root.querySelector(".fm-log-form")).toBeNull();
-      expect(root.querySelector(".fm-guide-disclosure")).not.toBeNull();
+      expect(root.querySelector("button.fm-guide-trigger")).not.toBeNull();
       cleanup();
     }
 
@@ -2622,14 +2627,18 @@ describe("Meltem telemetry & analytics cards in real Chromium", () => {
         rtl: sc.rtl,
         config: { show_header: true, room_navigation_enabled: true },
         hass: makeBrowserHass(adminPayload),
-        waitForSelector: ".fm-guide-disclosure",
+        waitForSelector: "button.fm-guide-trigger",
       });
       const root = requireShadowRoot(card, `filter maintenance ${sc.label}`);
       requireEl<HTMLButtonElement>(root, "button.fm-history-toggle").click();
-      requireEl<HTMLElement>(root, "summary.fm-guide-summary").click();
+      requireEl<HTMLButtonElement>(root, "button.fm-guide-trigger").click();
       await card.updateComplete;
 
       assertNoOverflow(haCard, `filter maintenance ${sc.label} ha-card`);
+      assertNoOverflow(
+        requireEl(root, ".fm-guide-dialog-surface"),
+        `filter maintenance ${sc.label} guide dialog`,
+      );
       assertNoOverflow(wrap, `filter maintenance ${sc.label} wrap`);
       assertNoOverflow(document.documentElement, `filter maintenance ${sc.label} document`);
 

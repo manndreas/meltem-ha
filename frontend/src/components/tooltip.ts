@@ -119,8 +119,8 @@ export class MeltemTooltip extends LitElement {
         max-width: min(260px, calc(var(--mv-tip-vp-width, 100vw) - 24px));
         padding: 8px 10px;
         border-radius: var(--mv-radius-s);
-        border: 1px solid var(--mv-border-strong);
-        background: var(--mv-surface-card);
+        border: 1px solid var(--mv-border-overlay);
+        background: var(--mv-surface-overlay);
         color: var(--primary-text-color, #212121);
         box-shadow: var(--mv-shadow-popover);
         font-size: var(--mv-font-s);

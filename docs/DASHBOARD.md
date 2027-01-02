@@ -151,18 +151,18 @@ recovery/loss indicators (when enabled), an active cross-ventilation banner with
 one-tap return to balanced airflow or **Sensor control** (when sensor-capable
 units are configured), collapsible house alerts (opening native `more-info`
 dialogs on standalone dashboards, or jumping to room subviews when
-`room_navigation_enabled: true`), and an optional collapsible **DIN 1946-6 ventilation concept** section
-(persisted in `localStorage` across browser reloads and shown only when
-configured under **Meltem → Settings → DIN 1946-6 & building physics** or
-**Configure → Building physics & ventilation concept**, displaying the reached
-ventilation level badge, a 4-segment stage progress bar `FL | RL | NL | IL`,
-interactive 4-stage `FL` / `RL` / `NL` / `IL` cards highlighting all fulfilled
-levels with concise inline descriptions and one-click balanced target
-application, optional automatic whole-house air change rate `h⁻¹` when all room
-volumes are configured, per-room air change rate chips with directional band
-indicators in `h⁻¹`, a sustained under-ventilation hint when airflow stays
-below moisture protection, and an orientation-only disclaimer), and aggregate
-pending/write-issue confirmation badges.
+`room_navigation_enabled: true`), and an optional **DIN 1946-6 ventilation concept** trigger
+(shown only when configured under **Meltem → Settings → DIN 1946-6 & building physics** or
+**Configure → Building physics & ventilation concept**, opening a modal dialog
+displaying the reached ventilation level badge, a 4-segment stage progress bar
+`FL | RL | NL | IL`, interactive 4-stage `FL` / `RL` / `NL` / `IL` cards
+highlighting all fulfilled levels with concise inline descriptions and
+one-click balanced target application, optional automatic whole-house air
+change rate `h⁻¹` when all room volumes are configured, per-room air change
+rate chips with directional band indicators in `h⁻¹`, a sustained
+under-ventilation hint when airflow stays below moisture protection, and an
+orientation-only disclaimer), and aggregate pending/write-issue confirmation
+badges.
 
 The **All units** action row consolidates whole-house controls into 5 actions:
 
@@ -525,8 +525,8 @@ admin clutter:
   timestamps and remaining-days transitions locally in Home Assistant — showing
   the latest detected change date per unit alongside an inline expandable
   history list on units with `>= 2` detected changes.
-- **Compact Meltem filter & maintenance reference guide (collapsed by
-  default):** filtered to the Meltem series installed in your setup
+- **Meltem filter & maintenance reference guide (opens in a modal dialog):**
+  filtered to the Meltem series installed in your setup
   (`M-WRG-II` and/or `M-WRG-S / M-WRG-K`, with series tabs when mixed), listing
   permitted filter article numbers, filter classes, `M-WRG-II` end-disc color
   coding (turquoise outdoor / yellow extract), recommended standard kits,

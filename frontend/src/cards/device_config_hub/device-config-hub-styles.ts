@@ -505,8 +505,8 @@ export const DEVICE_CONFIG_HUB_STYLES = css`
       flex: none;
       width: min(460px, calc(100cqi - 32px));
       max-width: min(460px, calc(100vw - 24px));
-      border: 1px solid var(--mv-divider);
-      background: var(--mv-surface-card);
+      border: 1px solid var(--mv-border-overlay);
+      background: var(--mv-surface-overlay);
       box-shadow: var(--mv-shadow-popover);
     }
 

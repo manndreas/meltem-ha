@@ -51,6 +51,8 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
       max-width: min(360px, calc(100vw - 24px));
       padding: 12px 14px;
       border-radius: var(--mv-radius-l);
+      border: 1px solid var(--mv-border-overlay);
+      background: var(--mv-surface-overlay);
       box-shadow: var(--mv-shadow-popover);
     }
 

@@ -272,10 +272,10 @@ export function renderHouseFlowSvg(opts: HouseFlowSvgOptions): TemplateResult {
 
         <linearGradient id=${maskSGradId} x1="0%" y1="0%" x2="100%" y2="0%">
           <stop offset="0%" stop-color="#ffffff" stop-opacity="0" />
-          <stop offset="16%" stop-color="#ffffff" stop-opacity="0.08" />
-          <stop offset="34%" stop-color="#ffffff" stop-opacity="0.42" />
-          <stop offset="56%" stop-color="#ffffff" stop-opacity="0.95" />
-          <stop offset="86%" stop-color="#ffffff" stop-opacity="1" />
+          <stop offset="28%" stop-color="#ffffff" stop-opacity="0" />
+          <stop offset="46%" stop-color="#ffffff" stop-opacity="0.28" />
+          <stop offset="66%" stop-color="#ffffff" stop-opacity="0.92" />
+          <stop offset="88%" stop-color="#ffffff" stop-opacity="1" />
           <stop offset="95%" stop-color="#ffffff" stop-opacity="0.55" />
           <stop offset="100%" stop-color="#ffffff" stop-opacity="0" />
         </linearGradient>
@@ -286,10 +286,10 @@ export function renderHouseFlowSvg(opts: HouseFlowSvgOptions): TemplateResult {
         <linearGradient id=${maskEGradId} x1="0%" y1="0%" x2="100%" y2="0%">
           <stop offset="0%" stop-color="#ffffff" stop-opacity="0" />
           <stop offset="5%" stop-color="#ffffff" stop-opacity="0.55" />
-          <stop offset="14%" stop-color="#ffffff" stop-opacity="1" />
-          <stop offset="44%" stop-color="#ffffff" stop-opacity="0.95" />
-          <stop offset="66%" stop-color="#ffffff" stop-opacity="0.42" />
-          <stop offset="84%" stop-color="#ffffff" stop-opacity="0.08" />
+          <stop offset="12%" stop-color="#ffffff" stop-opacity="1" />
+          <stop offset="34%" stop-color="#ffffff" stop-opacity="0.92" />
+          <stop offset="54%" stop-color="#ffffff" stop-opacity="0.28" />
+          <stop offset="72%" stop-color="#ffffff" stop-opacity="0" />
           <stop offset="100%" stop-color="#ffffff" stop-opacity="0" />
         </linearGradient>
         <mask id=${maskEId}>

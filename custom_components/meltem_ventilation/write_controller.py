@@ -1341,10 +1341,12 @@ class WriteController:
         if write_key not in self._overlays and write_key != "operation_mode":
             return None, 0.0
         pre_state = self._state_fn(room_key)
-        if pre_state is None or not read_health.group_fresh(pre_state, "flow_control"):
-            return None, 0.0
-        pre_value = readback_value(pre_state, write_key)
-        if pre_value is None:
+        pre_value = (
+            readback_value(pre_state, write_key)
+            if pre_state is not None and read_health.group_fresh(pre_state, "flow_control")
+            else None
+        )
+        if pre_value is None and write_key != "airflow_levels":
             return None, 0.0
         return pre_value, WRITE_MISMATCH_GRACE_SECONDS
 

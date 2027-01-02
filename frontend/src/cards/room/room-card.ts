@@ -1199,7 +1199,8 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
     const hasMoldRiskChip =
       view.kpiMode !== "none" &&
       view.effectiveAvailable &&
-      (resolvedData.mold_risk === "elevated" || resolvedData.mold_risk === "high");
+      (resolvedData.mold_risk === "high" ||
+        (!view.compact && resolvedData.mold_risk === "elevated"));
     const roomInitializing = isRoomInitializing(resolvedData);
     let displayedAlerts: readonly AlertItemPayload[] = resolvedData.alerts.filter((alert) => {
       if (hasMoldRiskChip && alert.code === "unit_mold_risk") return false;

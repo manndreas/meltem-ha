@@ -77,6 +77,7 @@ from tools._screenshots.seeding import (
     _wait_for_ha,
     _wait_for_populated_entities,
     build_fixture_history_curves,
+    find_available_port,
     seed_fixture_recorder_history,
 )
 from tools.mock_gateway import RtuTcpMockGateway
@@ -206,6 +207,7 @@ __all__ = [
     "apply_fixture_device_config",
     "build_fixture_history_curves",
     "build_fixture_register_map",
+    "find_available_port",
     "get_fixture_preset",
     "main",
     "seed_fixture_recorder_history",
@@ -566,13 +568,17 @@ def _resolve_breakpoints(raw: str | None) -> tuple[tuple[str, int], ...]:
 
 
 async def _inject_auth(
-    context: BrowserContext, tokens: Mapping[str, object], *, dark: bool = False
+    context: BrowserContext,
+    tokens: Mapping[str, object],
+    *,
+    dark: bool = False,
+    base_url: str = BASE_URL,
 ) -> None:
-    base_url = _validate_base_url(BASE_URL)
+    validated_url = _validate_base_url(base_url)
     hass_tokens = json.dumps(
         {
-            "hassUrl": base_url,
-            "clientId": f"{base_url}/",
+            "hassUrl": validated_url,
+            "clientId": f"{validated_url}/",
             "expires": int(DEMO_FIXED_NOW_UTC.timestamp() * 1000) + 1800_000,
             "access_token": tokens["access_token"],
             "refresh_token": tokens["refresh_token"],
@@ -646,11 +652,13 @@ async def _open_setup_flow_and_capture(
     submit_final: bool,
     submit_png: Callable[[bytes, Path], None],
     out_dir: Path = OUTPUT_DIR,
+    base_url: str = BASE_URL,
+    gateway_port: int = MOCK_GATEWAY_PORT,
 ) -> None:
     """Open the Meltem Modbus config flow, capture Step 1 & Step 2, and optionally finish setup."""
     async with _open_demo_page(context) as page:
         await page.set_viewport_size(VIEWPORT_DIALOG)
-        await page.goto(f"{BASE_URL}/config/integrations/dashboard", wait_until="domcontentloaded")
+        await page.goto(f"{base_url}/config/integrations/dashboard", wait_until="domcontentloaded")
         await _wait_for_view_ready(page, scope_tags=("ha-config-integrations-dashboard",))
         await _dismiss_http_confirm_if_present(page)
 
@@ -690,7 +698,7 @@ async def _open_setup_flow_and_capture(
 
         port_field = page.locator("input[type='number']")
         await port_field.first.wait_for(timeout=15000)
-        await port_field.first.fill(str(MOCK_GATEWAY_PORT))
+        await port_field.first.fill(str(gateway_port))
 
         await page.get_by_role("button", name="Submit").first.click()
         await page.get_by_text("Detected Meltem M-WRG units").first.wait_for(timeout=25000)
@@ -865,6 +873,7 @@ class _ThemeCapture:
     selected: set[str]
     submit_png: Callable[[bytes, Path], None]
     out_dir: Path = OUTPUT_DIR
+    base_url: str = BASE_URL
     viewport_width: int = VIEWPORT_MAIN["width"]
     viewport_height: int = MEASURE_HEIGHT
 
@@ -892,7 +901,7 @@ class _ThemeCapture:
             await self.page.set_viewport_size({"width": width, "height": height})
             self.viewport_width = width
             self.viewport_height = height
-        await self.page.goto(f"{BASE_URL}{path}", wait_until="domcontentloaded")
+        await self.page.goto(f"{self.base_url}{path}", wait_until="domcontentloaded")
         await _wait_for_view_ready(
             self.page,
             scope_tags=scope_tags,
@@ -1335,7 +1344,11 @@ def _find_cached_chromium() -> Path | None:
 
 
 async def _create_theme_context(
-    browser: Browser, tokens: Mapping[str, object], *, dark: bool
+    browser: Browser,
+    tokens: Mapping[str, object],
+    *,
+    dark: bool,
+    base_url: str = BASE_URL,
 ) -> BrowserContext:
     ctx = await browser.new_context(
         viewport={"width": VIEWPORT_MAIN["width"], "height": MEASURE_HEIGHT},
@@ -1346,7 +1359,7 @@ async def _create_theme_context(
         locale="en-US",
     )
     try:
-        await _inject_auth(ctx, tokens, dark=dark)
+        await _inject_auth(ctx, tokens, dark=dark, base_url=base_url)
     except BaseException:
         await ctx.close()
         raise
@@ -1379,6 +1392,7 @@ async def _capture_theme(
     out_dir: Path | None = OUTPUT_DIR,
     preset: FixturePreset | None = None,
     breakpoints: tuple[tuple[str, int], ...] = RESPONSIVE_BREAKPOINTS,
+    base_url: str = BASE_URL,
 ) -> None:
     """Capture all selected desktop and optional responsive views for one theme on a single page."""
     async with _open_demo_page(context) as page:
@@ -1388,6 +1402,7 @@ async def _capture_theme(
             selected=selected,
             submit_png=submit_png,
             out_dir=out_dir if out_dir is not None else OUTPUT_DIR,
+            base_url=base_url,
         )
         if out_dir is not None and selected:
             await _capture_desktop_views(cap, metadata, preset=preset)
@@ -1517,8 +1532,29 @@ async def _run_demo_session(
     preset: FixturePreset | None = None,
     out_dir: Path | None = OUTPUT_DIR,
     breakpoints: tuple[tuple[str, int], ...] = RESPONSIVE_BREAKPOINTS,
+    ha_port: int | None = None,
+    gateway_port: int | None = None,
 ) -> None:
     active_preset = preset if preset is not None else get_fixture_preset("default")
+    resolved_ha_port = ha_port if ha_port is not None else find_available_port("127.0.0.1", HA_PORT)
+    if resolved_ha_port != HA_PORT:
+        print(
+            f"Port {HA_PORT} is already in use; "
+            f"using port {resolved_ha_port} for demo Home Assistant."
+        )
+    resolved_gateway_port = (
+        gateway_port
+        if gateway_port is not None
+        else find_available_port(MOCK_GATEWAY_HOST, MOCK_GATEWAY_PORT)
+    )
+    if resolved_gateway_port != MOCK_GATEWAY_PORT:
+        print(
+            f"Port {MOCK_GATEWAY_PORT} is already in use; "
+            f"using port {resolved_gateway_port} for mock gateway."
+        )
+    if not (demo_dir / "configuration.yaml").exists():
+        _prepare_demo_dir(demo_dir, ha_port=resolved_ha_port)
+    base_url = f"http://127.0.0.1:{resolved_ha_port}"
     if async_playwright_fn is None:
         from playwright.async_api import async_playwright
 
@@ -1534,9 +1570,9 @@ async def _run_demo_session(
     apply_fixture_device_config(gateway, active_preset)
     print(
         f"Starting mock Meltem gateway (fixture={active_preset.name}) "
-        f"on {MOCK_GATEWAY_HOST}:{MOCK_GATEWAY_PORT}..."
+        f"on {MOCK_GATEWAY_HOST}:{resolved_gateway_port}..."
     )
-    await gateway.start(MOCK_GATEWAY_HOST, MOCK_GATEWAY_PORT)
+    await gateway.start(MOCK_GATEWAY_HOST, resolved_gateway_port)
     try:
         env = os.environ.copy()
         env["PYTHONUNBUFFERED"] = "1"
@@ -1567,6 +1603,8 @@ async def _run_demo_session(
                     out_dir=out_dir,
                     breakpoints=breakpoints,
                     gateway=gateway,
+                    base_url=base_url,
+                    gateway_port=resolved_gateway_port,
                 )
             except BaseException:
                 hass_log.flush()
@@ -1592,13 +1630,15 @@ async def _drive_browser_session(
     out_dir: Path | None = OUTPUT_DIR,
     breakpoints: tuple[tuple[str, int], ...] = RESPONSIVE_BREAKPOINTS,
     gateway: RtuTcpMockGateway | None = None,
+    base_url: str = BASE_URL,
+    gateway_port: int = MOCK_GATEWAY_PORT,
 ) -> None:
     active_preset = preset if preset is not None else get_fixture_preset("default")
     timeout = aiohttp.ClientTimeout(total=30)
     connector = aiohttp.TCPConnector(limit=16)
 
     async with aiohttp.ClientSession(timeout=timeout, connector=connector) as session:
-        client = _DemoClient(session=session)
+        client = _DemoClient(session=session, base_url=base_url)
         try:
             print("Starting local Home Assistant demo instance...")
             await _wait_for_ha(client, timeout_s=90.0, proc=hass_proc)
@@ -1625,7 +1665,9 @@ async def _drive_browser_session(
                     browser_stack.push_async_callback(browser.close)
                     contexts: dict[str, BrowserContext] = {}
                     for mode, dark in themes:
-                        ctx = await _create_theme_context(browser, tokens, dark=dark)
+                        ctx = await _create_theme_context(
+                            browser, tokens, dark=dark, base_url=base_url
+                        )
                         browser_stack.push_async_callback(ctx.close)
                         contexts[mode] = ctx
 
@@ -1641,13 +1683,17 @@ async def _drive_browser_session(
                                 submit_final=(idx == len(contexts) - 1),
                                 submit_png=_submit,
                                 out_dir=out_dir,
+                                base_url=base_url,
+                                gateway_port=gateway_port,
                             )
                     else:
                         print(
                             f"Creating Meltem Modbus demo entry via REST API "
                             f"(fixture={active_preset.name})..."
                         )
-                        await _create_meltem_entry_via_rest(client, active_preset)
+                        await _create_meltem_entry_via_rest(
+                            client, active_preset, gateway_port=gateway_port
+                        )
                     t_setup_done = time.perf_counter()
 
                     print("Waiting for Meltem entities to populate from mock gateway...")
@@ -1695,6 +1741,7 @@ async def _drive_browser_session(
                                     out_dir=out_dir,
                                     preset=active_preset,
                                     breakpoints=breakpoints,
+                                    base_url=base_url,
                                 )
                                 for mode, ctx in contexts.items()
                             )
@@ -1813,7 +1860,6 @@ def main(argv: list[str] | None = None) -> int:
     t_total_start = time.perf_counter()
     with tempfile.TemporaryDirectory(prefix="meltem-demo-config-") as demo_dir_str:
         demo_dir = Path(demo_dir_str)
-        _prepare_demo_dir(demo_dir)
         asyncio.run(
             _run_demo_session(
                 demo_dir=demo_dir,

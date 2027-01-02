@@ -507,84 +507,62 @@ export const FILTER_MAINTENANCE_CARD_STYLES = css`
   .fm-guide-wrap {
     border-block-start: 1px solid var(--mv-divider);
     margin-block-start: 14px;
-    padding-block-start: 8px;
+    padding-block-start: 10px;
   }
 
-  .fm-guide-disclosure {
-    border-radius: 0;
-    background: transparent;
-  }
-
-  .fm-guide-disclosure::details-content {
-    interpolate-size: allow-keywords;
-    overflow: clip;
-    contain: layout;
-  }
-
-  .fm-guide-disclosure[open]::details-content {
-    overflow: visible;
-  }
-
-  .fm-guide-disclosure:not([open])::details-content {
-    block-size: 0;
-  }
-
-  .fm-guide-summary {
-    list-style: none;
-    display: flex;
+  .fm-guide-trigger {
+    appearance: none;
+    box-sizing: border-box;
+    display: inline-flex;
     align-items: center;
     justify-content: space-between;
     gap: 8px;
-    min-height: 36px;
-    padding: 6px 6px;
-    margin-inline: -6px;
-    border-radius: var(--mv-radius-s);
+    max-width: 100%;
+    min-height: 40px;
+    margin: 0;
+    padding: 7px 10px 7px 12px;
+    border: none;
+    border-radius: var(--mv-radius-m);
+    background: var(--mv-surface-tonal);
     color: var(--primary-text-color);
+    font-family: inherit;
     font-size: var(--mv-font-m);
     font-weight: 600;
     line-height: var(--mv-lh-tight);
+    text-align: start;
     cursor: pointer;
-    user-select: none;
     transition: background-color var(--mv-dur-fast) var(--mv-ease-standard);
   }
 
-  .fm-guide-summary::-webkit-details-marker {
-    display: none;
+  .fm-guide-trigger:hover {
+    background: var(--mv-surface-tonal-hover);
   }
 
-  .fm-guide-summary:hover {
-    background: var(--mv-state-hover);
-  }
-
-  .fm-guide-summary:focus-visible {
+  .fm-guide-trigger:focus-visible {
     outline: var(--mv-focus-ring);
-    outline-offset: -2px;
+    outline-offset: 2px;
   }
 
-  .fm-guide-summary-start {
+  .fm-guide-trigger-start {
     display: inline-flex;
     align-items: center;
     gap: 7px;
     min-width: 0;
   }
 
-  .fm-guide-summary-start::before {
-    content: "";
+  .fm-guide-trigger-chevron {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     inline-size: 16px;
     block-size: 16px;
+    --mdc-icon-size: 16px;
+    color: var(--mv-subtle-muted);
     flex-shrink: 0;
-    background-color: var(--mv-subtle-muted);
-    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E")
-      no-repeat center / contain;
-    rotate: -90deg;
   }
 
-  :host(:dir(rtl)) .fm-guide-summary-start::before {
-    rotate: 90deg;
-  }
-
-  .fm-guide-disclosure[open] > .fm-guide-summary .fm-guide-summary-start::before {
-    rotate: 0deg;
+  :host(:dir(rtl)) .fm-guide-trigger-chevron {
+    transform: scaleX(-1);
   }
 
   .fm-guide-icon {
@@ -598,12 +576,54 @@ export const FILTER_MAINTENANCE_CARD_STYLES = css`
     flex-shrink: 0;
   }
 
+  dialog.fm-guide-dialog {
+    --mv-dialog-max-width: 640px;
+  }
+
+  .fm-guide-dialog-surface {
+    container-type: inline-size;
+    container-name: fm-guide;
+    gap: 12px;
+  }
+
+  .fm-guide-dialog-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    min-width: 0;
+  }
+
+  .fm-guide-dialog-title-row {
+    display: inline-flex;
+    align-items: center;
+    gap: 9px;
+    min-width: 0;
+  }
+
+  .fm-guide-dialog-title-row .fm-guide-icon {
+    inline-size: 22px;
+    block-size: 22px;
+    --mdc-icon-size: 22px;
+  }
+
+  .fm-guide-dialog-title {
+    min-width: 0;
+  }
+
+  .fm-guide-dialog-close {
+    flex-shrink: 0;
+    width: 32px;
+    height: 32px;
+    --mdc-icon-size: 18px;
+  }
+
   .fm-guide-body {
     display: flex;
     flex-direction: column;
     gap: 10px;
-    padding: 8px 0 4px;
-    border-block-start: none;
+    padding-block-start: 12px;
+    border-block-start: 1px solid var(--mv-divider);
   }
 
   .fm-guide-topbar {
@@ -912,26 +932,19 @@ export const FILTER_MAINTENANCE_CARD_STYLES = css`
     }
   }
 
-  @container mv-filter-card (max-width: 380px) {
+  @container mv-filter-card (max-width: 480px) {
+    .fm-guide-trigger {
+      width: 100%;
+    }
+  }
+
+  @container fm-guide (max-width: 380px) {
     .fm-ref-filter-sub {
       grid-template-columns: minmax(0, 1fr);
     }
 
     .fm-disc-badge {
       justify-self: start;
-    }
-  }
-
-  @media (prefers-reduced-motion: no-preference) {
-    .fm-guide-summary-start::before {
-      transition: rotate var(--mv-dur-normal) var(--mv-ease-standard);
-    }
-
-    .fm-guide-disclosure::details-content {
-      transition: block-size, content-visibility, display;
-      transition-duration: var(--mv-dur-slow);
-      transition-timing-function: var(--mv-ease-standard);
-      transition-behavior: allow-discrete;
     }
   }
 
@@ -950,7 +963,7 @@ export const FILTER_MAINTENANCE_CARD_STYLES = css`
     }
 
     .fm-ack-btn,
-    .fm-guide-summary {
+    .fm-guide-trigger {
       min-height: 44px;
     }
   }
@@ -960,7 +973,8 @@ export const FILTER_MAINTENANCE_CARD_STYLES = css`
     .fm-check-strip,
     .fm-history-panel,
     .fm-history-item,
-    .fm-disc-badge {
+    .fm-disc-badge,
+    .fm-guide-trigger {
       border: 1px solid CanvasText;
     }
 
@@ -977,10 +991,6 @@ export const FILTER_MAINTENANCE_CARD_STYLES = css`
     .fm-disc-dot {
       forced-color-adjust: none;
     }
-
-    .fm-guide-summary-start::before {
-      background-color: CanvasText;
-    }
   }
 
   @media (prefers-reduced-motion: reduce) {
@@ -992,9 +1002,7 @@ export const FILTER_MAINTENANCE_CARD_STYLES = css`
     .fm-history-chevron,
     .fm-shop-link,
     .fm-article-link,
-    .fm-guide-summary,
-    .fm-guide-summary-start::before,
-    .fm-guide-disclosure::details-content {
+    .fm-guide-trigger {
       transition: none;
     }
   }

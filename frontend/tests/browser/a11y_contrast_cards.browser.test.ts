@@ -334,29 +334,29 @@ describe("Meltem card WCAG 2.1 AA contrast in Light and Dark Home Assistant them
             }),
             "en",
           ),
-          waitForSelector: "details.hc-din-disclosure",
+          waitForSelector: "button.hc-din-trigger",
         },
         async (houseDin) => {
           const root = requireShadowRoot(houseDin.card, `${mode} house DIN`);
-          const details = queryRequired<HTMLDetailsElement>(
+          const trigger = queryRequired<HTMLButtonElement>(
             root,
-            "details.hc-din-disclosure",
+            "button.hc-din-trigger",
             `${mode} house DIN`,
           );
-          const summary = queryRequired<HTMLElement>(
-            details,
-            "summary.hc-din-summary",
+          const dialog = queryRequired<HTMLDialogElement>(
+            root,
+            "dialog.hc-din-dialog",
             `${mode} house DIN`,
           );
-          summary.click();
+          trigger.click();
           await houseDin.card.updateComplete;
-          flushCssTransitions(details);
-          for (const anim of details.getAnimations({ subtree: true })) {
+          flushCssTransitions(dialog);
+          for (const anim of dialog.getAnimations({ subtree: true })) {
             anim.finish();
           }
 
           for (const sel of [
-            ".hc-din-title",
+            ".hc-din-dialog-title",
             ".hc-din-level-badge.is-info",
             ".hc-din-summary-cov",
             ".hc-din-body .mv-alert-row.sev-warning .mv-alert-row-title",
@@ -377,7 +377,7 @@ describe("Meltem card WCAG 2.1 AA contrast in Light and Dark Home Assistant them
             ".hc-din-disclaimer",
           ]) {
             assertTextContrast(
-              queryRequired(details, sel, `${mode} house DIN`),
+              queryRequired(dialog, sel, `${mode} house DIN`),
               houseDin.cardBg,
               `${mode} house DIN ${sel}`,
               houseDin.haCard,
@@ -386,7 +386,7 @@ describe("Meltem card WCAG 2.1 AA contrast in Light and Dark Home Assistant them
 
           // Segmented DIN progress bar fill meets non-text contrast >= 3.0:1 against its recessed segment track
           const segFill = queryRequired(
-            details,
+            dialog,
             '.hc-din-seg[data-stage="fl"] .hc-din-seg-fill.tone-info',
             `${mode} house DIN seg fill`,
           );
@@ -397,9 +397,9 @@ describe("Meltem card WCAG 2.1 AA contrast in Light and Dark Home Assistant them
             houseDin.haCard,
           );
 
-          // Non-text icons inside summary, under-ventilation warning, details button, active level check, and area note meet >= 3.0:1
+          // Non-text icons inside dialog header, under-ventilation warning, details button, active level check, and area note meet >= 3.0:1
           for (const [iconSel, containerSel] of [
-            [".hc-din-title-icon", ".hc-din-summary"],
+            [".hc-din-title-icon", ".hc-din-dialog-surface"],
             [".hc-din-level-badge ha-icon", ".hc-din-level-badge"],
             [
               ".hc-din-body .mv-alert-row.sev-warning .mv-alert-row-icon",
@@ -411,8 +411,8 @@ describe("Meltem card WCAG 2.1 AA contrast in Light and Dark Home Assistant them
             [".hc-din-ach-chip.is-static ha-icon", ".hc-din-ach-chip.is-static"],
             [".hc-din-area-note ha-icon", ".hc-din-body"],
           ] as const) {
-            const iconEl = queryRequired(details, iconSel, `${mode} house DIN icon`);
-            const bgEl = queryRequired(details, containerSel, `${mode} house DIN bg`);
+            const iconEl = queryRequired(dialog, iconSel, `${mode} house DIN icon`);
+            const bgEl = queryRequired(dialog, containerSel, `${mode} house DIN bg`);
             expect(
               contrastRatio(
                 renderedForeground(iconEl, houseDin.cardBg, houseDin.haCard),
@@ -467,27 +467,28 @@ describe("Meltem card WCAG 2.1 AA contrast in Light and Dark Home Assistant them
               }),
               "en",
             ),
-            waitForSelector: "details.hc-din-disclosure",
+            waitForSelector: "button.hc-din-trigger",
           },
           async (houseTone) => {
             const root = requireShadowRoot(houseTone.card, `${mode} house DIN (${levelReached})`);
-            const details = queryRequired<HTMLDetailsElement>(
+            const trigger = queryRequired<HTMLButtonElement>(
               root,
-              "details.hc-din-disclosure",
+              "button.hc-din-trigger",
               `${mode} house DIN (${levelReached})`,
             );
-            queryRequired<HTMLElement>(
-              details,
-              "summary.hc-din-summary",
+            const dialog = queryRequired<HTMLDialogElement>(
+              root,
+              "dialog.hc-din-dialog",
               `${mode} house DIN (${levelReached})`,
-            ).click();
+            );
+            trigger.click();
             await houseTone.card.updateComplete;
-            flushCssTransitions(details);
-            for (const anim of details.getAnimations({ subtree: true })) {
+            flushCssTransitions(dialog);
+            for (const anim of dialog.getAnimations({ subtree: true })) {
               anim.finish();
             }
             const badge = queryRequired(
-              details,
+              dialog,
               ".hc-din-level-badge",
               `${mode} house DIN (${levelReached}) badge`,
             );
@@ -517,7 +518,7 @@ describe("Meltem card WCAG 2.1 AA contrast in Light and Dark Home Assistant them
                 ".hc-din-stage.is-current.tone-ok .hc-din-stage-name",
               ]) {
                 assertTextContrast(
-                  queryRequired(details, sel, `${mode} house DIN nominal`),
+                  queryRequired(dialog, sel, `${mode} house DIN nominal`),
                   houseTone.cardBg,
                   `${mode} house DIN ${sel}`,
                   houseTone.haCard,
@@ -525,7 +526,7 @@ describe("Meltem card WCAG 2.1 AA contrast in Light and Dark Home Assistant them
               }
               assertBoxContrastAgainstBackdrop(
                 queryRequired(
-                  details,
+                  dialog,
                   '.hc-din-seg[data-stage="fl"] .hc-din-seg-fill.tone-ok',
                   `${mode} house DIN nominal seg fill`,
                 ),
@@ -536,7 +537,7 @@ describe("Meltem card WCAG 2.1 AA contrast in Light and Dark Home Assistant them
             } else if (levelReached === "below_moisture_protection") {
               assertBoxContrastAgainstBackdrop(
                 queryRequired(
-                  details,
+                  dialog,
                   '.hc-din-seg[data-stage="fl"] .hc-din-seg-fill.tone-warn',
                   `${mode} house DIN warn seg fill`,
                 ),
@@ -734,7 +735,7 @@ describe("Meltem card WCAG 2.1 AA contrast in Light and Dark Home Assistant them
             extract_measured: 0,
             humidity_extract_air: 74,
             dew_point_extract_air: 16.5,
-            mold_risk: "elevated" as const,
+            mold_risk: "high" as const,
             mold_risk_basis: "extract_air" as const,
             mold_risk_extract_air_moving: false,
             room_volume_m3: 48,
@@ -1177,19 +1178,19 @@ describe("Meltem card WCAG 2.1 AA contrast in Light and Dark Home Assistant them
             ".fm-check-strip-label",
             ".fm-ack-btn",
             ".fm-season-tip",
-            ".fm-guide-summary",
+            ".fm-guide-trigger",
           ] as const) {
             const el = queryRequired(root, selector, `${mode} filter_maintenance`);
             assertTextContrast(el, fm.cardBg, `${mode} ${selector}`, fm.haCard);
           }
 
-          // Icons inside check strip, ack button, checked pill, season tip, and guide summary >= 3.0:1
+          // Icons inside check strip, ack button, checked pill, season tip, and guide trigger >= 3.0:1
           for (const [containerSel, iconSel] of [
             [".fm-check-strip", ".fm-check-strip-icon"],
             [".fm-ack-btn", "ha-icon"],
             [".fm-checked-pill", "ha-icon"],
             [".fm-season-tip", "ha-icon"],
-            [".fm-guide-summary", ".fm-guide-icon"],
+            [".fm-guide-trigger", ".fm-guide-icon"],
           ] as const) {
             const container = queryRequired(root, containerSel, `${mode} filter_maintenance`);
             const icon = queryRequired(container, iconSel, `${mode} filter_maintenance`);
@@ -1230,20 +1231,21 @@ describe("Meltem card WCAG 2.1 AA contrast in Light and Dark Home Assistant them
             assertTextContrast(el, fm.cardBg, `${mode} ${selector}`, fm.haCard);
           }
 
-          // Expand Meltem reference guide footer and verify series tabs, shop links, filter items, and end-disc badges/swatches
-          const guideDetails = queryRequired<HTMLDetailsElement>(
+          // Open Meltem reference guide modal dialog and verify series tabs, shop links, filter items, and end-disc badges/swatches
+          const guideDialog = queryRequired<HTMLDialogElement>(
             root,
-            "details.fm-guide-disclosure",
+            "dialog.fm-guide-dialog",
             `${mode} filter_maintenance`,
           );
-          queryRequired<HTMLElement>(
-            guideDetails,
-            "summary.fm-guide-summary",
+          queryRequired<HTMLButtonElement>(
+            root,
+            "button.fm-guide-trigger",
             `${mode} filter_maintenance`,
           ).click();
           await fm.card.updateComplete;
 
           for (const selector of [
+            ".fm-guide-dialog-title",
             '.fm-guide-tab[aria-selected="true"]',
             '.fm-guide-tab[aria-selected="false"]',
             "a.fm-shop-link",
@@ -1259,7 +1261,7 @@ describe("Meltem card WCAG 2.1 AA contrast in Light and Dark Home Assistant them
             ".fm-guide-subheading",
             ".fm-guide-bullets li",
           ] as const) {
-            const el = queryRequired(guideDetails, selector, `${mode} filter_maintenance guide`);
+            const el = queryRequired(guideDialog, selector, `${mode} filter_maintenance guide`);
             assertTextContrast(el, fm.cardBg, `${mode} guide ${selector}`, fm.haCard);
           }
 
@@ -1268,7 +1270,7 @@ describe("Meltem card WCAG 2.1 AA contrast in Light and Dark Home Assistant them
             ["a.fm-shop-link", ".fm-shop-link-icon"],
             ["a.fm-article-link", ".fm-article-link-icon"],
           ] as const) {
-            const link = queryRequired(guideDetails, linkSel, `${mode} guide link`);
+            const link = queryRequired(guideDialog, linkSel, `${mode} guide link`);
             const icon = queryRequired(link, iconSel, `${mode} guide link icon`);
             expect(
               contrastRatio(
@@ -1281,7 +1283,7 @@ describe("Meltem card WCAG 2.1 AA contrast in Light and Dark Home Assistant them
 
           // Turquoise & yellow end-disc swatches have visible >= 3.0:1 border definition alongside text label
           for (const discSel of [".fm-disc-dot.is-turquoise", ".fm-disc-dot.is-yellow"] as const) {
-            const dot = queryRequired(guideDetails, discSel, `${mode} filter_maintenance guide`);
+            const dot = queryRequired(guideDialog, discSel, `${mode} filter_maintenance guide`);
             const dotBorder = renderedBorderColor(
               dot,
               getComputedStyle(dot).borderTopColor,
@@ -1296,7 +1298,7 @@ describe("Meltem card WCAG 2.1 AA contrast in Light and Dark Home Assistant them
 
           // Switch to second series tab (M-WRG-S) and verify tab & link contrast remain AA-compliant
           const inactiveTab = queryRequired<HTMLButtonElement>(
-            guideDetails,
+            guideDialog,
             '.fm-guide-tab[aria-selected="false"]',
             `${mode} guide M-WRG-S tab`,
           );
@@ -1309,7 +1311,7 @@ describe("Meltem card WCAG 2.1 AA contrast in Light and Dark Home Assistant them
             fm.haCard,
           );
           assertTextContrast(
-            queryRequired(guideDetails, "a.fm-shop-link", `${mode} guide M-WRG-S shop link`),
+            queryRequired(guideDialog, "a.fm-shop-link", `${mode} guide M-WRG-S shop link`),
             fm.cardBg,
             `${mode} guide M-WRG-S shop link`,
             fm.haCard,

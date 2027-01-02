@@ -21,6 +21,12 @@ import {
 
 defineElementOnce(CARD_TAG, MeltemHouseControlCard);
 
+async function openDinDialog(card: MeltemHouseControlCard): Promise<HTMLDialogElement> {
+  requireButton(card, "button.hc-din-trigger").click();
+  await card.updateComplete;
+  return requireEl<HTMLDialogElement>(card, "dialog.hc-din-dialog");
+}
+
 describe("<meltem-house-control-card> DIN 1946-6 ventilation concept", () => {
   it("renders nothing when ventilation_concept is unconfigured (null)", async () => {
     const { hass } = makeSubHass(makeHousePayload({ ventilation_concept: null }));
@@ -28,10 +34,11 @@ describe("<meltem-house-control-card> DIN 1946-6 ventilation concept", () => {
     await vi.waitFor(() => {
       expect(queryEl(card, ".mv-house-kpis")).not.toBeNull();
     });
-    expect(queryEl(card, ".hc-din-disclosure")).toBeNull();
+    expect(queryEl(card, "button.hc-din-trigger")).toBeNull();
+    expect(queryEl(card, "dialog.hc-din-dialog")).toBeNull();
   });
 
-  it("renders collapsible formula-based DIN disclosure with 4-segment progress bar, target ratio, 4 stages, and Details trigger", async () => {
+  it("renders compact DIN trigger and modal dialog with 4-segment progress bar, target ratio, 4 stages, and Details trigger", async () => {
     const { hass } = makeSubHass(
       makeHousePayload({
         ventilation_concept: makeVentilationConcept(),
@@ -39,29 +46,39 @@ describe("<meltem-house-control-card> DIN 1946-6 ventilation concept", () => {
     );
     const card = mountHouse({ show_header: true }, hass);
     await vi.waitFor(() => {
-      expect(queryEl(card, ".hc-din-disclosure")).not.toBeNull();
+      expect(queryEl(card, "button.hc-din-trigger")).not.toBeNull();
     });
 
-    const details = requireEl<HTMLDetailsElement>(card, "details.hc-din-disclosure");
-    expect(details.open).toBe(false);
-
-    const summary = requireEl(card, ".hc-din-summary");
-    expect(summary.querySelectorAll("h1, h2, h3, h4, h5, h6")).toHaveLength(0);
-    expect(summary.querySelector(".hc-din-title-icon")?.getAttribute("icon")).toBe(
+    const trigger = requireButton(card, "button.hc-din-trigger");
+    expect(trigger.getAttribute("aria-haspopup")).toBe("dialog");
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    expect(trigger.querySelectorAll("h1, h2, h3, h4, h5, h6")).toHaveLength(0);
+    expect(trigger.querySelector(".hc-din-title-icon")?.getAttribute("icon")).toBe(
       "mdi:home-analytics",
     );
-    expect(summary.querySelector(".hc-din-title")?.textContent?.trim()).toBe(
+    expect(trigger.querySelector(".hc-din-title")?.textContent?.trim()).toBe(
       "DIN 1946-6 ventilation concept",
     );
-    expect(summary.querySelector(".hc-din-level-badge")?.textContent).toContain("Reduced");
-    expect(summary.querySelector(".hc-din-level-badge")?.classList.contains("is-info")).toBe(true);
-    expect(summary.querySelector(".hc-din-summary-cov")?.textContent).toBe("87% of nominal");
+    expect(trigger.querySelector(".hc-din-level-badge")?.textContent).toContain("Reduced");
+    expect(trigger.querySelector(".hc-din-level-badge")?.classList.contains("is-info")).toBe(true);
+    expect(trigger.querySelector(".hc-din-summary-cov")?.textContent).toBe("87% of nominal");
+    expect(queryEl(card, ".hc-din-body")).toBeNull();
 
-    // Body header shows current / nominal target ratio and Details button without duplicating coverage text.
+    const dialog = await openDinDialog(card);
+    expect(dialog.open).toBe(true);
+    expect(trigger.getAttribute("aria-expanded")).toBe("true");
+    expect(dialog.getAttribute("aria-labelledby")).toBe("mv-house-din-dialog-title");
+    expect(requireEl(card, "#mv-house-din-dialog-title").textContent?.trim()).toBe(
+      "DIN 1946-6 ventilation concept",
+    );
+
+    // Body header shows current / nominal target ratio alongside the reached level badge, coverage, and Details button.
     expect(requireEl(card, ".hc-din-current-flow").textContent).toBe(
       "105\u00a0m³/h / nominal target 120.2\u00a0m³/h",
     );
-    expect(requireEl(card, ".hc-din-body").textContent).not.toContain("87% of nominal");
+    expect(requireEl(card, ".hc-din-progress-end .hc-din-summary-cov").textContent).toBe(
+      "87% of nominal",
+    );
 
     // 4-segment progress bar aligns 1:1 with FL | RL | NL | IL and exposes accessible progressbar semantics.
     const segTrack = requireEl(card, '.hc-din-seg-track[role="progressbar"]');
@@ -106,12 +123,14 @@ describe("<meltem-house-control-card> DIN 1946-6 ventilation concept", () => {
     expect(queryEl(card, ".hc-din-waiting")).toBeNull();
     expect(queryEl(card, ".hc-din-ach-block")).toBeNull();
 
-    // Clicking the Details button dispatches hass-more-info.
+    // Clicking the Details button closes the modal and dispatches hass-more-info.
     const moreInfo = captureEvents<{ entityId: string }>(card, "hass-more-info");
     const detailsBtn = requireButton(card, ".hc-din-details-btn");
     expect(detailsBtn.textContent).toContain("Details");
     expect(detailsBtn.querySelector("ha-icon")?.getAttribute("icon")).toBe("mdi:open-in-new");
     detailsBtn.click();
+    await card.updateComplete;
+    expect(dialog.open).toBe(false);
     expect(moreInfo.events.map((e) => e.entityId)).toEqual([
       "sensor.meltem_gateway_din_ventilation_coverage",
     ]);
@@ -137,8 +156,9 @@ describe("<meltem-house-control-card> DIN 1946-6 ventilation concept", () => {
     );
     const card = mountHouse({ show_header: true }, hass);
     await vi.waitFor(() => {
-      expect(queryEl(card, ".hc-din-disclosure")).not.toBeNull();
+      expect(queryEl(card, "button.hc-din-trigger")).not.toBeNull();
     });
+    await openDinDialog(card);
 
     expect(requireEl(card, ".hc-din-summary-cov").textContent).toBe("111% of moisture protection");
     expect(requireEl(card, ".hc-din-current-flow").textContent).toBe("50\u00a0m³/h");
@@ -189,8 +209,9 @@ describe("<meltem-house-control-card> DIN 1946-6 ventilation concept", () => {
     );
     const card = mountHouse({ show_header: true }, hass);
     await vi.waitFor(() => {
-      expect(queryEl(card, ".hc-din-disclosure")).not.toBeNull();
+      expect(queryEl(card, "button.hc-din-trigger")).not.toBeNull();
     });
+    await openDinDialog(card);
 
     for (const tc of cases) {
       push(
@@ -199,7 +220,7 @@ describe("<meltem-house-control-card> DIN 1946-6 ventilation concept", () => {
         }),
       );
       await card.updateComplete;
-      const badge = requireEl(card, ".hc-din-level-badge");
+      const badge = requireEl(card, ".hc-din-trigger .hc-din-level-badge");
       expect(badge.classList.contains(tc.badgeClass)).toBe(true);
       expect(requireEl(card, ".hc-din-seg-fill").classList.contains(tc.fillClass)).toBe(true);
     }
@@ -218,10 +239,11 @@ describe("<meltem-house-control-card> DIN 1946-6 ventilation concept", () => {
     );
     const card = mountHouse({ show_header: true }, hass);
     await vi.waitFor(() => {
-      expect(queryEl(card, ".hc-din-disclosure")).not.toBeNull();
+      expect(queryEl(card, "button.hc-din-trigger")).not.toBeNull();
     });
+    await openDinDialog(card);
 
-    const badge = requireEl(card, ".hc-din-level-badge");
+    const badge = requireEl(card, ".hc-din-trigger .hc-din-level-badge");
     expect(badge.classList.contains("is-muted")).toBe(true);
     expect(badge.classList.contains("tone-neutral")).toBe(true);
     expect(badge.textContent).toContain("Waiting");
@@ -309,8 +331,9 @@ describe("<meltem-house-control-card> DIN 1946-6 ventilation concept", () => {
     );
     const card = mountHouse({ show_header: true, room_navigation_enabled: false }, hass);
     await vi.waitFor(() => {
-      expect(queryEl(card, ".hc-din-ach-block")).not.toBeNull();
+      expect(queryEl(card, "button.hc-din-trigger")).not.toBeNull();
     });
+    const dialog = await openDinDialog(card);
 
     // Whole-house ACH summary + tooltip renders alongside room ACH heading.
     expect(requireEl(card, ".hc-din-ach-heading").textContent).toBe("Room air change rates");
@@ -324,7 +347,7 @@ describe("<meltem-house-control-card> DIN 1946-6 ventilation concept", () => {
     expect(houseAchTip.text).toContain("135 m³/h across 280 m³ configured room volume.");
     expect(houseAchTip.text).toContain("Living-room guide:");
 
-    // Standalone card: unit with air_change_rate_entity_id opens More Info and carries nominal band styling;
+    // Standalone card: unit with air_change_rate_entity_id closes dialog and opens More Info;
     // unit without renders static muted span with elevated band icon/class.
     const moreInfo = captureEvents<{ entityId: string }>(card, "hass-more-info");
     const achMoreInfoBtn = requireButton(card, ".hc-din-ach-chips button.hc-din-ach-chip");
@@ -333,9 +356,6 @@ describe("<meltem-house-control-card> DIN 1946-6 ventilation concept", () => {
     expect(achMoreInfoBtn.querySelector("ha-icon")?.getAttribute("icon")).toBe(
       "mdi:check-circle-outline",
     );
-    achMoreInfoBtn.click();
-    expect(moreInfo.events.map((e) => e.entityId)).toEqual(["sensor.living_ach"]);
-
     const staticChips = queryAll(card, ".hc-din-ach-chips span.hc-din-ach-chip.is-static");
     expect(staticChips).toHaveLength(1);
     expect(staticChips[0].textContent).toContain("Bath: 1.20\u00a0h⁻¹");
@@ -344,13 +364,21 @@ describe("<meltem-house-control-card> DIN 1946-6 ventilation concept", () => {
       "mdi:arrow-up-circle-outline",
     );
 
-    // Enabling room navigation turns ACH chips into clickable navigation buttons.
+    achMoreInfoBtn.click();
+    await card.updateComplete;
+    expect(dialog.open).toBe(false);
+    expect(moreInfo.events.map((e) => e.entityId)).toEqual(["sensor.living_ach"]);
+
+    // Enabling room navigation turns ACH chips into clickable navigation buttons that close the dialog.
     card.setConfig({ show_header: true, room_navigation_enabled: true });
     await card.updateComplete;
+    await openDinDialog(card);
     const nav = captureEvents<{ replace: boolean }>(window, "location-changed");
     const navBtns = queryAll<HTMLButtonElement>(card, ".hc-din-ach-chips button.hc-din-ach-chip");
     expect(navBtns).toHaveLength(2);
     navBtns[0].click();
+    await card.updateComplete;
+    expect(dialog.open).toBe(false);
     expect(nav.events).toHaveLength(1);
     expect(window.location.pathname).toBe("/meltem-ventilation/room-slave_2");
 
@@ -375,8 +403,11 @@ describe("<meltem-house-control-card> DIN 1946-6 ventilation concept", () => {
       }),
     );
     await card.updateComplete;
+    await openDinDialog(card);
     expect(requireEl(card, ".hc-din-title").textContent?.trim()).toBe("DIN 1946-6 Lüftungskonzept");
-    expect(requireEl(card, ".hc-din-level-badge").textContent).toContain("Reduziert");
+    expect(requireEl(card, ".hc-din-trigger .hc-din-level-badge").textContent).toContain(
+      "Reduziert",
+    );
     expect(requireEl(card, ".hc-din-summary-cov").textContent).toBe("87\u00a0% Nennlüftung");
     expect(requireEl(card, ".hc-din-current-flow").textContent).toBe(
       "135\u00a0m³/h / Ziel Nennlüftung 120,2\u00a0m³/h",
@@ -420,7 +451,7 @@ describe("<meltem-house-control-card> DIN 1946-6 ventilation concept", () => {
     };
     const card = mountHouse({ show_header: true }, hassBefore);
     await vi.waitFor(() => {
-      expect(queryEl(card, ".hc-din-disclosure")).not.toBeNull();
+      expect(queryEl(card, "button.hc-din-trigger")).not.toBeNull();
     });
     const keyBefore = (card as unknown as { _watchKey(): string })._watchKey();
     card.hass = {
@@ -461,8 +492,9 @@ describe("<meltem-house-control-card> DIN 1946-6 ventilation concept", () => {
     );
     const card = mountHouse({ show_header: true }, hass);
     await vi.waitFor(() => {
-      expect(queryEl(card, ".hc-din-disclosure")).not.toBeNull();
+      expect(queryEl(card, "button.hc-din-trigger")).not.toBeNull();
     });
+    await openDinDialog(card);
 
     expect(queryEl(card, ".hc-din-progress-block")).toBeNull();
     expect(queryEl(card, ".hc-din-stages")).toBeNull();
@@ -497,7 +529,7 @@ describe("<meltem-house-control-card> DIN 1946-6 ventilation concept", () => {
     ).toContain("Living-room guide:");
   });
 
-  it("opens confirmation popout on DIN stage click and applies balanced airflow with headroom", async () => {
+  it("opens inline confirmation on DIN stage click and applies balanced airflow with headroom", async () => {
     const units = Array.from({ length: 6 }, (_, i) =>
       makeHouseUnit({
         key: `slave_${i + 2}`,
@@ -526,10 +558,11 @@ describe("<meltem-house-control-card> DIN 1946-6 ventilation concept", () => {
     );
     const card = mountHouse({ show_header: true }, hass);
     await vi.waitFor(() => {
-      expect(queryEl(card, '.hc-din-stage[data-stage="nl"]')).not.toBeNull();
+      expect(queryEl(card, "button.hc-din-trigger")).not.toBeNull();
     });
+    const dialog = await openDinDialog(card);
 
-    // Click NL stage -> opens confirmation popout (24 m³/h per unit = 144 m³/h >= 132.8 m³/h).
+    // Click NL stage -> opens inline confirmation bar (24 m³/h per unit = 144 m³/h >= 132.8 m³/h).
     const nlBtn = requireButton(card, '.hc-din-stage[data-stage="nl"]');
     nlBtn.click();
     await card.updateComplete;
@@ -540,13 +573,13 @@ describe("<meltem-house-control-card> DIN 1946-6 ventilation concept", () => {
     expect(confirmBar.textContent).toContain("24 m³/h");
     expect(confirmBar.textContent).toContain("144 m³/h");
 
-    // Cancel closes popout without calling service.
+    // Cancel closes confirmation bar without calling service.
     requireButton(card, "#mv-house-din-confirm-bar .mv-confirm-cancel").click();
     await card.updateComplete;
     expect(queryEl(card, "#mv-house-din-confirm-bar")).toBeNull();
     expect(hass.callService).not.toHaveBeenCalled();
 
-    // Reopen NL and confirm -> sends balanced set_airflow(24, 24) to gateway device.
+    // Reopen NL and confirm -> closes modal and sends balanced set_airflow(24, 24) to gateway device.
     nlBtn.click();
     await card.updateComplete;
     requireButton(card, "#mv-house-din-confirm-bar .hc-din-confirm-apply").click();
@@ -558,6 +591,7 @@ describe("<meltem-house-control-card> DIN 1946-6 ventilation concept", () => {
         { device_id: "gw_dev" },
       );
     });
+    expect(dialog.open).toBe(false);
     expect(queryEl(card, "#mv-house-din-confirm-bar")).toBeNull();
   });
 
@@ -578,8 +612,9 @@ describe("<meltem-house-control-card> DIN 1946-6 ventilation concept", () => {
     );
     const card = mountHouse({ show_header: true }, hass);
     await vi.waitFor(() => {
-      expect(queryEl(card, '.hc-din-stage[data-stage="il"]')).not.toBeNull();
+      expect(queryEl(card, "button.hc-din-trigger")).not.toBeNull();
     });
+    await openDinDialog(card);
 
     const ilBtn = requireButton(card, '.hc-din-stage[data-stage="il"]');
     ilBtn.click();
@@ -588,7 +623,7 @@ describe("<meltem-house-control-card> DIN 1946-6 ventilation concept", () => {
     expect(confirmBar.classList.contains("is-warn")).toBe(true);
     expect(confirmBar.textContent).toContain("max 100 m³/h");
 
-    // Going offline closes the popout and disables all stage buttons.
+    // Going offline closes the confirmation bar and disables all stage buttons while dialog stays inspectable.
     push(
       makeHousePayload({
         gateway_connected: false,
@@ -605,59 +640,16 @@ describe("<meltem-house-control-card> DIN 1946-6 ventilation concept", () => {
     expect(requireButton(card, '.hc-din-stage[data-stage="il"]').disabled).toBe(true);
   });
 
-  it("persists expanded DIN disclosure state in localStorage across remounts", async () => {
-    const { hass } = makeSubHass(
-      makeHousePayload({
-        ventilation_concept: makeVentilationConcept(),
-      }),
-    );
-    const card1 = mountHouse({ show_header: true }, hass);
-    await vi.waitFor(() => {
-      expect(queryEl(card1, "details.hc-din-disclosure")).not.toBeNull();
-    });
-
-    const details1 = requireEl<HTMLDetailsElement>(card1, "details.hc-din-disclosure");
-    expect(details1.open).toBe(false);
-
-    // Opening DIN persists to localStorage.
-    details1.open = true;
-    details1.dispatchEvent(new Event("toggle"));
-    await card1.updateComplete;
-    expect(window.localStorage.getItem("meltem_disclosure_v1:house:din")).toBe("1");
-
-    // A fresh card mount (simulating browser reload) restores open=true.
-    card1.remove();
-    const card2 = mountHouse({ show_header: true }, hass);
-    await vi.waitFor(() => {
-      expect(queryEl(card2, "details.hc-din-disclosure")).not.toBeNull();
-    });
-    const details2 = requireEl<HTMLDetailsElement>(card2, "details.hc-din-disclosure");
-    expect(details2.open).toBe(true);
-
-    // Opening a stage confirm popout and collapsing DIN closes the popout and saves "0".
-    requireButton(card2, '.hc-din-stage[data-stage="nl"]').click();
-    await card2.updateComplete;
-    expect(queryEl(card2, "#mv-house-din-confirm-bar")).not.toBeNull();
-
-    details2.open = false;
-    details2.dispatchEvent(new Event("toggle"));
-    await card2.updateComplete;
-    expect(window.localStorage.getItem("meltem_disclosure_v1:house:din")).toBe("0");
-    expect(queryEl(card2, "#mv-house-din-confirm-bar")).toBeNull();
-  });
-
-  it("reconciles open DIN stage confirmations on live payload updates and closes on outside pointerdown", async () => {
+  it("handles modal close button, backdrop click, staged cancel event, and live payload reconciliation", async () => {
     const baseConcept = makeVentilationConcept();
     const { hass, push } = makeSubHass(makeHousePayload({ ventilation_concept: baseConcept }));
     const card = mountHouse({ show_header: true }, hass);
     await vi.waitFor(() => {
-      expect(queryEl(card, "details.hc-din-disclosure")).not.toBeNull();
+      expect(queryEl(card, "button.hc-din-trigger")).not.toBeNull();
     });
 
-    const details = requireEl<HTMLDetailsElement>(card, "details.hc-din-disclosure");
-    details.open = true;
-    details.dispatchEvent(new Event("toggle"));
-    await card.updateComplete;
+    const dialog = await openDinDialog(card);
+    expect(dialog.open).toBe(true);
 
     // 1) Each of the 4 stages (fl, rl, nl, il) reconciles to stay open when threshold remains positive.
     for (const stage of ["fl", "rl", "nl", "il"] as const) {
@@ -670,17 +662,31 @@ describe("<meltem-house-control-card> DIN 1946-6 ventilation concept", () => {
       expect(queryEl(card, "#mv-house-din-confirm-bar")).not.toBeNull();
     }
 
-    // 2) Inside pointerdown keeps DIN stage confirm open; outside pointerdown closes it.
-    const bar = requireEl<HTMLElement>(card, "#mv-house-din-confirm-bar");
-    bar.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, composed: true }));
+    // 2) First cancel event while stage confirm is open cancels only the confirm bar (keeps dialog open).
+    const cancelEv = new Event("cancel", { cancelable: true });
+    dialog.dispatchEvent(cancelEv);
     await card.updateComplete;
-    expect(queryEl(card, "#mv-house-din-confirm-bar")).not.toBeNull();
-
-    document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, composed: true }));
-    await card.updateComplete;
+    expect(cancelEv.defaultPrevented).toBe(true);
     expect(queryEl(card, "#mv-house-din-confirm-bar")).toBeNull();
+    expect(dialog.open).toBe(true);
 
-    // 3) Reconcile closes open DIN confirm when threshold drops to 0 or ventilation_concept disappears.
+    // 3) Clicking close button closes the dialog; clicking backdrop also closes it.
+    requireButton(card, "button.hc-din-dialog-close").click();
+    await card.updateComplete;
+    expect(dialog.open).toBe(false);
+
+    await openDinDialog(card);
+    // Clicking inside dialog surface keeps dialog open; clicking backdrop closes it.
+    requireEl(card, ".hc-din-dialog-surface").click();
+    await card.updateComplete;
+    expect(dialog.open).toBe(true);
+
+    dialog.click();
+    await card.updateComplete;
+    expect(dialog.open).toBe(false);
+
+    // 4) Reconcile closes open DIN confirm when threshold drops to 0 and closes modal when concept disappears.
+    await openDinDialog(card);
     requireButton(card, '.hc-din-stage[data-stage="fl"]').click();
     await card.updateComplete;
     expect(queryEl(card, "#mv-house-din-confirm-bar")).not.toBeNull();
@@ -699,6 +705,6 @@ describe("<meltem-house-control-card> DIN 1946-6 ventilation concept", () => {
     expect(queryEl(card, "#mv-house-din-confirm-bar")).not.toBeNull();
     push(makeHousePayload({ ventilation_concept: null }));
     await card.updateComplete;
-    expect(queryEl(card, "#mv-house-din-confirm-bar")).toBeNull();
+    expect(queryEl(card, "dialog.hc-din-dialog")).toBeNull();
   });
 });

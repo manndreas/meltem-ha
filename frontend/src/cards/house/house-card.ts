@@ -22,9 +22,9 @@ import { extractHaErrorMessage } from "../../errors.ts";
 import { COMMON_UI_I18N } from "../../generated/i18n/common.ts";
 import { HOUSE_CARD_I18N } from "../../generated/i18n/house.ts";
 import type { AlertItemPayload, HouseOverviewPayload } from "../../generated/ws_types.ts";
-import { loadDisclosureOpen, saveDisclosureOpen } from "../../shared/disclosure_state.ts";
 import { isFiniteNumber } from "../../shared/format.ts";
 import { WS_COMMANDS } from "../../shared/ws_commands.ts";
+import { MV_DIALOG_STYLES } from "../../styles/card_patterns.ts";
 import {
   MV_ALERT_STYLES,
   MV_BUTTON_STYLES,
@@ -67,7 +67,7 @@ import {
   renderHouseCustomPanel,
   renderHouseIntensiveConfirm,
 } from "./house-actions-section.ts";
-import { renderHouseVentilationConcept } from "./house-din-section.ts";
+import { renderHouseDinDialog, renderHouseDinTrigger } from "./house-din-section.ts";
 import {
   HOUSE_COLLAPSED_ALERT_LIMIT,
   renderHouseAlerts,
@@ -108,8 +108,6 @@ import {
 } from "./house-logic.ts";
 import { HOUSE_CARD_STYLES } from "./house-styles.ts";
 
-const _DIN_DISCLOSURE_ID = "house:din";
-
 interface PendingRetryBatch {
   readonly targets: readonly SequentialUnitWriteTarget[];
   readonly buildSuccessToast: (completedCount: number) => string;
@@ -148,13 +146,14 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
     MV_COUPLING_BRACKET_STYLES,
     MV_MENU_STYLES,
     MV_CROSS_BANNER_STYLES,
+    MV_DIALOG_STYLES,
     MV_HOUSE_FLOW_STYLES,
     HOUSE_CARD_STYLES,
   ];
 
   static override properties = {
     _alertsExpanded: { state: true },
-    _dinExpanded: { state: true },
+    _dinOpen: { state: true },
     _presetMenuOpen: { state: true },
     _cvMenuOpen: { state: true },
     _cvFavorites: { state: true },
@@ -172,7 +171,7 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
   };
 
   declare private _alertsExpanded: boolean;
-  declare private _dinExpanded: boolean;
+  declare private _dinOpen: boolean;
   declare private _presetMenuOpen: boolean;
   declare private _cvMenuOpen: boolean;
   declare private _cvFavorites: readonly HouseCrossVentFavorite[];
@@ -220,7 +219,7 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
     this._outsidePointer = new OutsidePointerController(this);
     this._popoutPosition = new PopoutPositionController(this);
     this._alertsExpanded = false;
-    this._dinExpanded = false;
+    this._dinOpen = false;
     this._presetMenuOpen = false;
     this._cvMenuOpen = false;
     this._cvFavorites = [];
@@ -260,7 +259,6 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
 
   override connectedCallback(): void {
     super.connectedCallback();
-    this._dinExpanded = loadDisclosureOpen(_DIN_DISCLOSURE_ID, this) === true;
     this._attachStorageListener();
     if (this._widget.data?.found) {
       this._syncCvFavorites(this._widget.data.entry_id);
@@ -275,6 +273,7 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
     this._busyDoneCount = 0;
     this._retryBatch = null;
     this._closeDrawers();
+    this._closeDinDialog(false);
     this._escape.stop();
     this._outsidePointer.stop();
     this._popoutPosition.stop();
@@ -285,7 +284,9 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
     const data = this._widget.data;
     const hasBody = Boolean(data?.found && data.configured_unit_count > 0);
     const hasOpenOverlay = this._customOpen || this._presetMenuOpen || this._cvMenuOpen;
-    const hasOutsideDismissible = hasOpenOverlay || (this._confirm.isOpen && !this._busy);
+    const hasNonDinConfirm =
+      this._confirm.isOpen && dinStageKeyFromConfirmAction(this._confirm.pending) === null;
+    const hasOutsideDismissible = hasOpenOverlay || (hasNonDinConfirm && !this._busy);
     this._escape.sync(this.isConnected && hasBody && hasOpenOverlay, this._onActionsKeyDown);
     this._outsidePointer.sync(
       this.isConnected && hasBody && hasOutsideDismissible,
@@ -295,7 +296,7 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
         return Boolean(anchor && path.includes(anchor));
       },
     );
-    const hasFloatingPopout = hasBody && (this._customOpen || this._confirm.isOpen);
+    const hasFloatingPopout = hasBody && (this._customOpen || hasNonDinConfirm);
     this._popoutPosition.sync(this.isConnected && hasFloatingPopout, () => [
       {
         panel: this.shadowRoot?.querySelector<HTMLElement>(".mv-custom-panel"),
@@ -306,6 +307,15 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
         preferredPlacement: "below",
       },
     ]);
+    const dinDialog = this.shadowRoot?.querySelector<HTMLDialogElement>("dialog.hc-din-dialog");
+    if (dinDialog) {
+      if (this._dinOpen && !dinDialog.open && dinDialog.isConnected) {
+        dinDialog.showModal();
+        this.shadowRoot?.querySelector<HTMLButtonElement>(".hc-din-dialog-close")?.focus();
+      } else if (!this._dinOpen && dinDialog.open) {
+        dinDialog.close();
+      }
+    }
     this._flowAnim.setPaused(this._animVis.paused);
     syncHouseFlowAnimations(
       hasBody ? this.shadowRoot : null,
@@ -315,6 +325,9 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
   }
 
   protected override _onPayload(payload: HouseOverviewPayload): void {
+    if (!payload.found || !(payload.configured_unit_count > 0) || !payload.ventilation_concept) {
+      this._closeDinDialog(false);
+    }
     if (
       !payload.found ||
       !(payload.configured_unit_count > 0) ||
@@ -431,12 +444,6 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
     }
     if (this._confirm.is("all_off")) {
       return this.shadowRoot?.querySelector('.mv-confirm-anchor[data-menu="confirm-off"]') ?? null;
-    }
-    const dinStage = dinStageKeyFromConfirmAction(this._confirm.pending);
-    if (dinStage !== null) {
-      return (
-        this.shadowRoot?.querySelector(`.hc-din-stage-anchor[data-stage="${dinStage}"]`) ?? null
-      );
     }
     return (
       this.shadowRoot?.querySelector('.mv-confirm-anchor[data-menu="confirm-intensive"]') ?? null
@@ -1055,12 +1062,49 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
     });
   }
 
-  private _onToggleDinExpanded(open: boolean): void {
-    if (open === this._dinExpanded) return;
-    this._dinExpanded = open;
-    saveDisclosureOpen(_DIN_DISCLOSURE_ID, open, this);
-    if (!open && dinStageKeyFromConfirmAction(this._confirm.pending) !== null) {
+  private _openDinDialog(): void {
+    if (this._busy) return;
+    this._closeDrawers();
+    this._dinOpen = true;
+  }
+
+  private _closeDinDialog(restoreFocus = false): void {
+    const dialog = this.shadowRoot?.querySelector<HTMLDialogElement>("dialog.hc-din-dialog");
+    if (dialog?.open) {
+      dialog.close();
+    }
+    this._dinOpen = false;
+    if (dinStageKeyFromConfirmAction(this._confirm.pending) !== null) {
       this._confirm.close(false);
+    }
+    if (restoreFocus) {
+      focusShadowElement(this, ".hc-din-trigger");
+    }
+  }
+
+  private _onDinDialogCancel(ev: Event): void {
+    if (this._busy) {
+      ev.preventDefault();
+      return;
+    }
+    if (dinStageKeyFromConfirmAction(this._confirm.pending) !== null) {
+      ev.preventDefault();
+      this._confirm.close(true);
+    }
+  }
+
+  private _onDinDialogClose(): void {
+    const dialog = this.shadowRoot?.querySelector<HTMLDialogElement>("dialog.hc-din-dialog");
+    if (dialog) {
+      dialog.returnValue = "";
+    }
+    const wasOpen = this._dinOpen;
+    this._dinOpen = false;
+    if (dinStageKeyFromConfirmAction(this._confirm.pending) !== null) {
+      this._confirm.close(false);
+    }
+    if (wasOpen) {
+      focusShadowElement(this, ".hc-din-trigger");
     }
   }
 
@@ -1081,6 +1125,7 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
   ): void {
     const full = interpolateTemplate(house.din_stage_toast, { stage: stage.label });
     const partial = interpolateTemplate(house.din_stage_toast_partial, { stage: stage.label });
+    this._closeDinDialog(false);
     void this._applyHouseAirflow(
       data,
       plan.perUnitM3h,
@@ -1088,7 +1133,7 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
       { full, partial },
       {
         closeCustomOnStart: true,
-        restoreFocusSelector: `.hc-din-stage[data-stage="${stage.key}"]`,
+        restoreFocusSelector: ".hc-din-trigger",
       },
     );
   }
@@ -1305,21 +1350,13 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
                   onToggleCustomSlider: () => this._toggleCustomSlider(resolvedData),
                   onToggleConfirmAllOff: () => this._toggleConfirmAllOff(),
                 })}
-                ${renderHouseVentilationConcept({
-                  host: this,
+                ${renderHouseDinTrigger({
                   data: resolvedData,
-                  allowRoomNav,
-                  dinExpanded: this._dinExpanded,
-                  confirm: this._confirm,
-                  controlsDisabled,
-                  busy: this._busy,
+                  dinOpen: this._dinOpen,
                   lang,
                   house,
                   common,
-                  onToggleDinExpanded: (open) => this._onToggleDinExpanded(open),
-                  onSelectDinStage: (stageKey) => this._toggleConfirmDinStage(stageKey),
-                  onConfirmDinStage: (stage, plan) =>
-                    this._applyDinStage(resolvedData, stage, plan, house),
+                  onOpenDinDialog: () => this._openDinDialog(),
                 })}
               </div>
             </div>
@@ -1342,6 +1379,24 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
             common,
           })}
         </div>
+
+        ${renderHouseDinDialog({
+          host: this,
+          data: resolvedData,
+          allowRoomNav,
+          dinOpen: this._dinOpen,
+          confirm: this._confirm,
+          controlsDisabled,
+          busy: this._busy,
+          lang,
+          house,
+          common,
+          onCloseDinDialog: () => this._closeDinDialog(true),
+          onCancelDinDialog: (ev) => this._onDinDialogCancel(ev),
+          onDinDialogClosed: () => this._onDinDialogClose(),
+          onSelectDinStage: (stageKey) => this._toggleConfirmDinStage(stageKey),
+          onConfirmDinStage: (stage, plan) => this._applyDinStage(resolvedData, stage, plan, house),
+        })}
       </ha-card>
     `;
   }

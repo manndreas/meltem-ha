@@ -211,7 +211,6 @@ export function renderRoomMeasuredNote(view: RoomRenderView): TemplateResult | t
   const summaryParts = hasSlash ? room.measured_actual_summary.split("{value}") : null;
   return html`
     <div class="mv-measured-note">
-      <ha-icon icon="mdi:information-outline" aria-hidden="true"></ha-icon>
       <span>
         ${
           summaryParts && summaryParts.length === 2
@@ -828,7 +827,6 @@ export function renderRoomSliders(
           })}
         </div>
       </div>
-      ${renderRoomMeasuredNote(view)}
     </div>
   `;
 }

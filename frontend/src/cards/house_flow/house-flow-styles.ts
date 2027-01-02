@@ -95,10 +95,24 @@ export const MV_HOUSE_FLOW_STYLES = css`
     --mv-hf-bar-extract: #fb923c;
   }
 
-  /* ── Top Telemetry Row (2-Line Stack + Freestanding 28px Icons) ────────── */
+  /* ── Unified House Airflow Stage Canvas (Stacked <= 439px, Side-Aligned >= 440px) */
+  .mv-hf-canvas {
+    container-type: inline-size;
+    container-name: mv-hf-canvas;
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    width: 100%;
+    max-width: 560px;
+    margin-inline: auto;
+    min-width: 0;
+  }
+
+  /* ── Top Telemetry Row (2-Column Supply/Extract on Narrow <= 439px) ─────── */
   .mv-hf-top-row {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     align-items: center;
     gap: 8px;
     min-width: 0;
@@ -110,9 +124,10 @@ export const MV_HOUSE_FLOW_STYLES = css`
     display: inline-flex;
     align-items: center;
     justify-content: center;
+    align-self: center;
     min-height: 28px;
     max-width: 100%;
-    margin: 0;
+    margin: 10px 0 0;
     padding: 4px 11px;
     border-radius: var(--mv-radius-pill);
     border: 1px solid var(--mv-hf-balanced-border);
@@ -162,23 +177,66 @@ export const MV_HOUSE_FLOW_STYLES = css`
   /* ── Central Isometric 2.5D SVG Stage ──────────────────────────────────── */
   .mv-hf-stage {
     position: relative;
+    z-index: 2;
     display: flex;
     align-items: center;
     justify-content: center;
     width: 100%;
-    height: 124px;
+    height: 104px;
     min-width: 0;
+    pointer-events: none;
   }
 
   .mv-hf-svg {
     display: block;
     width: 100%;
-    height: 100%;
+    height: 124px;
+    flex-shrink: 0;
     overflow: visible;
+    transform: scale(var(--mv-hf-svg-scale, 1));
+    transform-origin: center 53.8%;
   }
 
   :host(:dir(rtl)) .mv-hf-svg {
-    transform: scaleX(-1);
+    transform: scaleX(-1) scale(var(--mv-hf-svg-scale, 1));
+  }
+
+  /* Wide Iso Glass Stage (>= 440px): align supply/extract metrics vertically with the laminar streams (HRV parity). */
+  @container mv-hf-canvas (min-width: 440px) {
+    .mv-hf-top-row {
+      display: contents;
+    }
+
+    .mv-hf-side {
+      position: absolute;
+      bottom: 47px;
+      transform: translateY(50%);
+      z-index: 8;
+      max-width: min(172px, 34cqi);
+    }
+
+    .mv-hf-side.is-supply {
+      inset-inline-start: 0;
+    }
+
+    .mv-hf-side.is-extract {
+      inset-inline-end: 0;
+    }
+
+    .mv-hf-stage {
+      --mv-hf-svg-scale: 0.9;
+      margin-top: -6px;
+    }
+  }
+
+  @container mv-hf-canvas (min-width: 440px) and (max-width: 499px) {
+    .mv-hf-stage {
+      --mv-hf-svg-scale: 0.82;
+    }
+
+    .mv-hf-side {
+      max-width: min(148px, 32cqi);
+    }
   }
 
   /* Resolve gradient stops via CSS so WebKit/WKWebView evaluates custom properties reliably. */
@@ -419,7 +477,7 @@ export const MV_HOUSE_FLOW_STYLES = css`
     align-items: center;
     justify-content: center;
     gap: 10px;
-    padding-top: 2px;
+    padding-top: 0;
   }
 
   .mv-hf-sign {

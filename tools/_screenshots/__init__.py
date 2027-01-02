@@ -61,6 +61,7 @@ _EXPORTS: Final[dict[str, str]] = {
     "_wait_for_ha": "seeding",
     "_wait_for_populated_entities": "seeding",
     "build_fixture_history_curves": "seeding",
+    "find_available_port": "seeding",
     "seed_fixture_recorder_history": "seeding",
 }
 
@@ -111,6 +112,7 @@ __all__ = [
     "apply_fixture_device_config",
     "build_fixture_history_curves",
     "build_fixture_register_map",
+    "find_available_port",
     "get_fixture_preset",
     "seed_fixture_recorder_history",
 ]

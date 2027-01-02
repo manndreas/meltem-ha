@@ -187,9 +187,9 @@ export const MV_DIALOG_STYLES = css`
     gap: var(--mv-dialog-gap, 12px);
     padding: 18px;
     border-radius: var(--mv-radius-l);
-    background: var(--mv-surface-card);
+    background: var(--mv-surface-overlay);
     color: var(--primary-text-color, #212121);
-    border: 1px solid var(--mv-border-strong);
+    border: 1px solid var(--mv-border-overlay);
     min-width: 0;
   }
 

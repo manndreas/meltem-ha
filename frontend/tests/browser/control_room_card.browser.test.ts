@@ -427,7 +427,7 @@ describe("Meltem room control card in real Chromium", () => {
     expect(Math.abs(toolbarEl.getBoundingClientRect().top - baselineTop)).toBeLessThanOrEqual(1);
     cls.cleanup();
 
-    // Verify split hero alignment, removed per-slider value columns, .mv-measured-note, and slider aria-valuetext.
+    // Verify split hero alignment, removed per-slider value columns & redundant .mv-measured-note, and slider title/aria-valuetext + marker.
     const divergence = await mountCard<MeltemRoomCard>({
       tag: "mv-browser-room-card",
       width: 520,
@@ -446,7 +446,7 @@ describe("Meltem room control card in real Chromium", () => {
           alerts: [],
         }),
       ),
-      waitForSelector: ".mv-measured-note",
+      waitForSelector: ".mv-split-slider",
     });
     const divHeroRect = rectOf(divergence.card.shadowRoot, ".mv-hero-row");
     const divReadoutRect = rectOf(divergence.card.shadowRoot, ".mv-hero-readout");
@@ -458,11 +458,7 @@ describe("Meltem room control card in real Chromium", () => {
     expect(divergence.card.shadowRoot?.querySelector(".mv-hero-actual")).toBeNull();
     expect(divergence.card.shadowRoot?.querySelector(".mv-split-slider-val")).toBeNull();
     expect(divergence.card.shadowRoot?.querySelector(".mv-slider-measured-val")).toBeNull();
-
-    const measuredNote = requireEl(divergence.card.shadowRoot, ".mv-measured-note");
-    expect(measuredNote.textContent).toContain("50/50");
-    expect(Number.parseFloat(getComputedStyle(measuredNote).fontSize)).toBeGreaterThanOrEqual(12);
-    requireEl(measuredNote, "mv-tooltip");
+    expect(divergence.card.shadowRoot?.querySelector(".mv-measured-note")).toBeNull();
 
     const divSliders = Array.from(
       divergence.card.shadowRoot?.querySelectorAll<HTMLElement>(".mv-split-slider") ?? [],
@@ -478,8 +474,10 @@ describe("Meltem room control card in real Chromium", () => {
     );
     expect(supplyRange.getAttribute("aria-valuetext")).toContain("45");
     expect(supplyRange.getAttribute("aria-valuetext")).toContain("Gemessen 50");
+    expect(supplyRange.getAttribute("title")).toContain("Gemessen 50");
     expect(divSliders[0].shadowRoot?.querySelector(".mv-measured-marker")).not.toBeNull();
     expect(extractRange.getAttribute("aria-valuetext")).not.toContain("Gemessen");
+    expect(extractRange.getAttribute("title")).toBeNull();
     expect(divSliders[1].shadowRoot?.querySelector(".mv-measured-marker")).toBeNull();
     assertNoOverflow(divergence.haCard, "room-card measured divergence@520");
     divergence.cleanup();
