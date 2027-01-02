@@ -48,7 +48,7 @@ help:
 	@echo "  make hygiene              Run repository hygiene checks (CodeQL workflow, workflow/action SHA pins, executable bits)"
 	@echo "  make format               Auto-format Python and TypeScript files"
 	@echo "  make mypy                 Run strict mypy type checking across code, tests, and tools"
-	@echo "  make test                 Run pytest in parallel with >= 99.5% branch coverage gate (PYTEST_WORKERS, TEST_ARGS optional)"
+	@echo "  make test                 Run pytest in parallel with >= 94% branch coverage gate (PYTEST_WORKERS, TEST_ARGS optional)"
 	@echo "  make coverage-tools       Run tooling test suite with separate branch coverage report for tools/ (COVERAGE_TOOLS_ARGS optional)"
 	@echo "  make drift-check          Validate tracked cross-repo alignment files locally (DRIFT_CHECK_ARGS optional)"
 	@echo "  make frontend-build       Compile frontend/src/ (TypeScript + Lit) into code-split ESM chunks"

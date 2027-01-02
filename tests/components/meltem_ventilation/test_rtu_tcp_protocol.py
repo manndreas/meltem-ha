@@ -265,7 +265,11 @@ async def test_real_rtu_tcp_client_reuses_connection_and_obeys_pacing(
     assert len(received_at) == 3
     assert len(replied_at) == 3
     assert all(
-        next_received - prev_replied >= 0.24
+        next_received - prev_received >= 0.24
+        for prev_received, next_received in zip(received_at[:-1], received_at[1:], strict=True)
+    )
+    assert all(
+        next_received - prev_replied >= 0.09
         for prev_replied, next_received in zip(replied_at[:-1], received_at[1:], strict=True)
     )
 

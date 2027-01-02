@@ -10,6 +10,7 @@ import { commands, page } from "vitest/browser";
 import type { MeltemCrossVentilationCard } from "../../src/cards/cross_vent/cross-vent-card.ts";
 import type { MeltemDeviceConfigHubCard } from "../../src/cards/device_config_hub/device-config-hub-card.ts";
 import type { MeltemHouseControlCard } from "../../src/cards/house/house-card.ts";
+import { CARD_METAS } from "../../src/cards/meta.ts";
 import type { MeltemRoomCard } from "../../src/cards/room/room-card.ts";
 import type { MeltemScheduleCard } from "../../src/cards/schedule/schedule-card.ts";
 import type { MeltemUnitSettingsCard } from "../../src/cards/unit_settings/unit-settings-card.ts";
@@ -34,7 +35,11 @@ import {
   walkComposedElements,
   withMountedCard,
 } from "./a11y_wcag_helpers.ts";
-import { buildAllElevenCardSpecs, buildSecondaryVariantSpecs } from "./a11y_wcag_specs.ts";
+import {
+  assertCoversAllRegisteredCards,
+  buildAllCardSpecs,
+  buildSecondaryVariantSpecs,
+} from "./a11y_wcag_specs.ts";
 import {
   assertNoOverflow,
   makeBrowserCrossVentPayload,
@@ -55,8 +60,10 @@ setupBrowserSuite();
 
 describe("WCAG 2.2 AA — Raw DOM Touch Target Size >= 24×24 CSS px (SC 2.5.8)", () => {
   for (const width of [360, 1280] as const) {
-    it(`enforces raw DOM >= 24×24px interactive targets (including mv-tooltip and us-num-input) across all 11 cards and secondary states at ${width}px`, async () => {
-      const specs = [...buildAllElevenCardSpecs(), ...buildSecondaryVariantSpecs()];
+    it(`enforces raw DOM >= 24×24px interactive targets (including mv-tooltip and us-num-input) across all ${CARD_METAS.length} cards and secondary states at ${width}px`, async () => {
+      const primarySpecs = buildAllCardSpecs();
+      assertCoversAllRegisteredCards(primarySpecs);
+      const specs = [...primarySpecs, ...buildSecondaryVariantSpecs()];
       const violations: string[] = [];
       let measuredTooltipButtons = 0;
       let measuredUnitSettingsInputs = 0;
@@ -468,8 +475,10 @@ describe("WCAG 2.2 AA — Reduced Motion (2.3.3)", () => {
 
 describe("WCAG 2.2 AA — RTL & 320px / 360px Reflow (1.4.10)", () => {
   for (const width of [320, 360] as const) {
-    it(`renders all 11 cards, secondary states, and shared components under dir=rtl at ${width}px with zero horizontal overflow`, async () => {
-      const specs = [...buildAllElevenCardSpecs(), ...buildSecondaryVariantSpecs()];
+    it(`renders all ${CARD_METAS.length} cards, secondary states, and shared components under dir=rtl at ${width}px with zero horizontal overflow`, async () => {
+      const primarySpecs = buildAllCardSpecs();
+      assertCoversAllRegisteredCards(primarySpecs);
+      const specs = [...primarySpecs, ...buildSecondaryVariantSpecs()];
       const hostWidth = width - 16;
       document.documentElement.dir = "rtl";
 

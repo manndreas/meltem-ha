@@ -57,6 +57,7 @@ from ..filter_maintenance import FilterCheckConfig, FilterMaintenanceStore
 from ..frontend.subscriptions import (
     FRONTEND_TOPIC_DIAGNOSTICS,
     FRONTEND_TOPIC_ROOM,
+    FrontendUpdateTopic,
 )
 from ..frontend.subscriptions import (
     async_notify_frontend_update as async_notify_frontend_update,
@@ -292,6 +293,7 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
         )
         # Units whose entities the next listener update concerns; ``None`` means all.
         self._updated_rooms: frozenset[str] | None = None
+        self._pending_room_topics: dict[str, set[FrontendUpdateTopic]] = {}
         self._pending_gateway_diagnostics_push = False
         self._last_gateway_connected: bool | None = None
         self._last_startup_in_progress: bool | None = None
@@ -358,6 +360,10 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
         self._observe_under_ventilation()
         self._observe_filter_maintenance()
         updated_rooms = self._updated_rooms
+        pending_room_topics = {
+            room_key: tuple(sorted(topics))
+            for room_key, topics in self._pending_room_topics.items()
+        }
         current_gateway_connected = gateway_connected(self.client.transport_diagnostics())
         gateway_connected_changed = current_gateway_connected != self._last_gateway_connected
         self._last_gateway_connected = current_gateway_connected
@@ -375,29 +381,52 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
             super().async_update_listeners()
         finally:
             self._updated_rooms = None
+            self._pending_room_topics.clear()
         if updated_rooms is None or startup_changed:
             async_notify_frontend_update(
                 self.hass, entry_id=self._entry_id, room_key=None, topic=FRONTEND_TOPIC_ROOM
             )
         else:
             for room_key in sorted(updated_rooms):
-                async_notify_frontend_update(
-                    self.hass,
-                    entry_id=self._entry_id,
-                    room_key=room_key,
-                    topic=FRONTEND_TOPIC_ROOM,
-                )
+                topics = pending_room_topics.get(room_key) or (FRONTEND_TOPIC_ROOM,)
+                for topic in topics:
+                    async_notify_frontend_update(
+                        self.hass,
+                        entry_id=self._entry_id,
+                        room_key=room_key,
+                        topic=topic,
+                    )
         if gateway_diag_updated:
             self._notify_frontend_diagnostics()
 
-    def _limit_next_update_to(self, room_keys: Iterable[str]) -> None:
+    def _limit_next_update_to(
+        self,
+        room_keys: Iterable[str],
+        *,
+        topic: FrontendUpdateTopic | None = None,
+        room_topics: Mapping[str, Iterable[FrontendUpdateTopic]] | None = None,
+    ) -> None:
         """Let the next listener update skip the entities of every other unit."""
         if self.last_update_success:
-            self._updated_rooms = frozenset(room_keys)
+            rooms = frozenset(room_keys)
+            self._updated_rooms = rooms
+            self._pending_room_topics.clear()
+            if room_topics is not None:
+                for room_key, topics in room_topics.items():
+                    if room_key in rooms:
+                        self._pending_room_topics.setdefault(room_key, set()).update(topics)
+            elif topic is not None:
+                for room_key in rooms:
+                    self._pending_room_topics.setdefault(room_key, set()).add(topic)
 
-    def _notify_room_listeners(self, room_key: str) -> None:
+    def _notify_room_listeners(
+        self,
+        room_key: str,
+        *,
+        topic: FrontendUpdateTopic = FRONTEND_TOPIC_ROOM,
+    ) -> None:
         """Notify listeners for changes affecting a single unit."""
-        self._limit_next_update_to((room_key,))
+        self._limit_next_update_to((room_key,), topic=topic)
         self.async_update_listeners()
 
     @property
@@ -918,7 +947,7 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
             return False
         if self._scheduler.backoff_seconds is not None:
             return False
-        if self._scheduler.elapsed_since_start() > ROOM_SILENT_AFTER_SECONDS:
+        if self._scheduler.elapsed_since_start() > self._scheduler.warmup_window_seconds:
             return False
         return bool(self._scheduler.startup_jobs) or any(
             self.room_initializing(room.key) for room in self.rooms

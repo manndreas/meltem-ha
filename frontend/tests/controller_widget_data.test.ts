@@ -498,11 +498,12 @@ describe("WidgetDataController", () => {
     expect(connHandle.listenerCount("ready")).toBe(0);
     expect(subscribeSpy).not.toHaveBeenCalled();
 
-    // Connecting attaches the ready listener once and starts loading once.
+    // Connecting attaches ready + disconnected listeners once and starts loading once.
     ctrl.hostConnected();
-    expect(connHandle.addEventListener).toHaveBeenCalledTimes(1);
+    expect(connHandle.addEventListener).toHaveBeenCalledTimes(2);
     expect(connHandle.removeEventListener).not.toHaveBeenCalled();
     expect(connHandle.listenerCount("ready")).toBe(1);
+    expect(connHandle.listenerCount("disconnected")).toBe(1);
     expect(ctrl.loading).toBe(true);
     const updatesAfterStart = detachedEl.updates;
 
@@ -510,7 +511,7 @@ describe("WidgetDataController", () => {
     ctrl.setHass(hass);
     ctrl.setHass(hass);
     expect(detachedEl.updates).toBe(updatesAfterStart);
-    expect(connHandle.addEventListener).toHaveBeenCalledTimes(1);
+    expect(connHandle.addEventListener).toHaveBeenCalledTimes(2);
     expect(connHandle.removeEventListener).not.toHaveBeenCalled();
 
     const firstUnsub = vi.fn();
@@ -518,17 +519,18 @@ describe("WidgetDataController", () => {
     await flushMicrotasks();
     expect(ctrl.isSubscribed).toBe(true);
 
-    // 3. Re-subscribing on the same connection (param change) must not detach/re-attach "ready".
+    // 3. Re-subscribing on the same connection (param change) must not detach/re-attach listeners.
     unit = "slave_3";
     ctrl.setHass(hass);
     expect(firstUnsub).toHaveBeenCalledOnce();
     expect(subscribeSpy).toHaveBeenCalledTimes(2);
-    expect(connHandle.addEventListener).toHaveBeenCalledTimes(1);
+    expect(connHandle.addEventListener).toHaveBeenCalledTimes(2);
     expect(connHandle.removeEventListener).not.toHaveBeenCalled();
 
     ctrl.hostDisconnected();
-    expect(connHandle.removeEventListener).toHaveBeenCalledTimes(1);
+    expect(connHandle.removeEventListener).toHaveBeenCalledTimes(2);
     expect(connHandle.listenerCount("ready")).toBe(0);
+    expect(connHandle.listenerCount("disconnected")).toBe(0);
   });
 
   it("does not enter fallback cooldown on a transport-less stub hass and clears loading if transport disappears", async () => {
@@ -947,21 +949,24 @@ describe("WidgetDataController", () => {
       getWatchKey: () => "",
     });
 
-    // 1. Swapping HassConnection removes old ready listener and ignores any stale callback from old conn.
+    // 1. Swapping HassConnection removes old listeners and ignores any stale callback from old conn.
     ctrl.setHass(makeMockHass({ connection: a.connection, callWS }));
     await flushMicrotasks();
     expect(ctrl.isSubscribed).toBe(true);
     expect(a.listenerCount("ready")).toBe(1);
+    expect(a.listenerCount("disconnected")).toBe(1);
 
     ctrl.setHass(makeMockHass({ connection: b.connection, callWS }));
     await flushMicrotasks();
     expect(b.subscribeMessage).toHaveBeenCalledTimes(1);
     expect(a.unsub).toHaveBeenCalledOnce();
     expect(a.listenerCount("ready")).toBe(0);
+    expect(a.listenerCount("disconnected")).toBe(0);
     expect(b.listenerCount("ready")).toBe(1);
+    expect(b.listenerCount("disconnected")).toBe(1);
 
-    // Simulate a stray ready dispatch from connA (e.g. queued callback or missing removeEventListener).
-    expect(a.addEventListener).toHaveBeenCalledTimes(1);
+    // Simulate stray ready/disconnected dispatches from connA (e.g. queued callbacks or missing removeEventListener).
+    expect(a.addEventListener).toHaveBeenCalledTimes(2);
     const bSubCallsBefore = b.subscribeMessage.mock.calls.length;
     for (const [, staleListener] of a.addEventListener.mock.calls) staleListener();
     expect(b.subscribeMessage).toHaveBeenCalledTimes(bSubCallsBefore);
@@ -1004,7 +1009,7 @@ describe("WidgetDataController", () => {
     c.emit("ready");
     await flushMicrotasks();
     expect(ctrl.isSubscribed).toBe(true);
-    expect(c.addEventListener).toHaveBeenCalledTimes(1);
+    expect(c.addEventListener).toHaveBeenCalledTimes(2);
     expect(c.removeEventListener).not.toHaveBeenCalled();
     hungCall.resolve({ supply: 1 });
     await flushMicrotasks();
@@ -1112,12 +1117,12 @@ describe("WidgetDataController", () => {
 
     retryCtrl.setHass(retryHass);
     expect(subSpy).toHaveBeenCalledTimes(1);
-    expect(connHandle.addEventListener).toHaveBeenCalledTimes(1);
+    expect(connHandle.addEventListener).toHaveBeenCalledTimes(2);
 
-    // Mid-flight retry keeps the ready listener and tears down stale late unsub.
+    // Mid-flight retry keeps connection listeners and tears down stale late unsub.
     retryCtrl.retry();
     expect(subSpy).toHaveBeenCalledTimes(2);
-    expect(connHandle.addEventListener).toHaveBeenCalledTimes(1);
+    expect(connHandle.addEventListener).toHaveBeenCalledTimes(2);
     expect(connHandle.removeEventListener).not.toHaveBeenCalled();
     const staleUnsub = vi.fn();
     subDeferreds[0].resolve(staleUnsub);
@@ -1347,5 +1352,145 @@ describe("WidgetDataController", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("recovers subscriptions after disconnected -> ready transitions without double-subscribing", async () => {
+    const host = new TestHost();
+    let generation = 0;
+    const unsubs: Array<ReturnType<typeof vi.fn>> = [];
+    const callbacks: Array<(payload: unknown) => void> = [];
+    let failNextSub = false;
+
+    const subscribeMessage = mockSubscribeMessage(async (cb) => {
+      if (failNextSub) {
+        throw new Error("unknown_command");
+      }
+      generation += 1;
+      const unsub = vi.fn();
+      unsubs.push(unsub);
+      callbacks.push(cb);
+      cb({ supply: 20 + generation * 10 });
+      return unsub;
+    });
+    const connHandle = makeMockConnection({ subscribeMessage });
+    const callWS = mockCallWS(async () => ({ supply: 99 }));
+    const hass = makeMockHass({ connection: connHandle.connection, callWS });
+
+    const ctrl = new WidgetDataController<{ supply: number }>(host, {
+      ...ROOM_WS,
+      getParams: () => ({ unit: "slave_2" }),
+      getWatchKey: () => "",
+    });
+
+    // 1. Healthy subscribed card receives initial push.
+    ctrl.setHass(hass);
+    await flushMicrotasks();
+    expect(ctrl.isSubscribed).toBe(true);
+    expect(ctrl.data).toEqual({ supply: 30 });
+    expect(subscribeMessage).toHaveBeenCalledTimes(1);
+
+    // 2. HA restarts: disconnected keeps cached data visible, then ready tears down old sub and re-subscribes once.
+    connHandle.emit("disconnected");
+    connHandle.emit("disconnected");
+    expect(ctrl.data).toEqual({ supply: 30 });
+    expect(unsubs[0]).not.toHaveBeenCalled();
+
+    connHandle.emit("ready");
+    await flushMicrotasks();
+    expect(unsubs[0]).toHaveBeenCalledOnce();
+    expect(subscribeMessage).toHaveBeenCalledTimes(2);
+    expect(ctrl.isSubscribed).toBe(true);
+    expect(ctrl.data).toEqual({ supply: 40 });
+    expect(connHandle.addEventListener).toHaveBeenCalledTimes(2);
+
+    // Stale push on the superseded callback is ignored.
+    callbacks[0]({ supply: 111 });
+    expect(ctrl.data).toEqual({ supply: 40 });
+
+    // A duplicate ready event without an intervening disconnect does NOT double-subscribe.
+    connHandle.emit("ready");
+    await flushMicrotasks();
+    expect(subscribeMessage).toHaveBeenCalledTimes(2);
+    expect(unsubs[1]).not.toHaveBeenCalled();
+
+    // 3. Reconnect while integration is still booting fails subscribe -> falls back -> next ready recovers cleanly.
+    failNextSub = true;
+    connHandle.emit("disconnected");
+    connHandle.emit("ready");
+    await flushMicrotasks();
+    expect(unsubs[1]).toHaveBeenCalledOnce();
+    expect(subscribeMessage).toHaveBeenCalledTimes(3);
+    expect(ctrl.isSubscribed).toBe(false);
+    expect(ctrl.data).toEqual({ supply: 99 });
+
+    failNextSub = false;
+    connHandle.emit("ready");
+    await flushMicrotasks();
+    expect(subscribeMessage).toHaveBeenCalledTimes(4);
+    expect(ctrl.isSubscribed).toBe(true);
+    expect(ctrl.data).toEqual({ supply: 50 });
+
+    // 4. Disconnecting while a subscribeMessage promise is still hung recovers cleanly on ready without leaks.
+    const hungHost = new TestHost();
+    const hungDeferred = createDeferred<HassUnsubscribeFunc>();
+    const lateUnsub = vi.fn();
+    let hungAttempt = 0;
+    const hungSub = mockSubscribeMessage((cb) => {
+      hungAttempt += 1;
+      if (hungAttempt === 1) {
+        return hungDeferred.promise;
+      }
+      cb({ supply: 75 });
+      return Promise.resolve(vi.fn());
+    });
+    const hungConn = makeMockConnection({ subscribeMessage: hungSub });
+    const hungCtrl = new WidgetDataController<{ supply: number }>(hungHost, {
+      ...ROOM_WS,
+      getParams: () => ({ unit: "slave_2" }),
+      getWatchKey: () => "",
+    });
+    hungCtrl.setHass(makeMockHass({ connection: hungConn.connection }));
+    expect(hungSub).toHaveBeenCalledTimes(1);
+
+    hungConn.emit("disconnected");
+    hungConn.emit("ready");
+    await flushMicrotasks();
+    expect(hungSub).toHaveBeenCalledTimes(2);
+    expect(hungCtrl.isSubscribed).toBe(true);
+    expect(hungCtrl.data).toEqual({ supply: 75 });
+
+    // Late resolution of the pre-disconnect hung promise is immediately unsubscribed.
+    hungDeferred.resolve(lateUnsub);
+    await flushMicrotasks();
+    expect(lateUnsub).toHaveBeenCalledOnce();
+
+    // 5. Re-entrant disconnect inside old unsub during disconnected -> ready aborts cleanly.
+    const reentHost = new TestHost();
+    let triggerDisconnect = false;
+    const reentSub = mockSubscribeMessage(async (cb) => {
+      cb({ supply: 60 });
+      return () => {
+        if (triggerDisconnect) {
+          triggerDisconnect = false;
+          reentHost.disconnect();
+        }
+      };
+    });
+    const reentConn = makeMockConnection({ subscribeMessage: reentSub });
+    const reentCtrl = new WidgetDataController<{ supply: number }>(reentHost, {
+      ...ROOM_WS,
+      getParams: () => ({ unit: "slave_2" }),
+      getWatchKey: () => "",
+    });
+    reentCtrl.setHass(makeMockHass({ connection: reentConn.connection }));
+    await flushMicrotasks();
+    expect(reentSub).toHaveBeenCalledTimes(1);
+
+    triggerDisconnect = true;
+    reentConn.emit("disconnected");
+    reentConn.emit("ready");
+    await flushMicrotasks();
+    expect(reentSub).toHaveBeenCalledTimes(1);
+    expect(reentCtrl.isSubscribed).toBe(false);
   });
 });

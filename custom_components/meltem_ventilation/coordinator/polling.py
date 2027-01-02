@@ -5,7 +5,8 @@ from __future__ import annotations
 import logging
 from collections.abc import Iterable, Mapping
 from dataclasses import replace
-from typing import TYPE_CHECKING, NoReturn
+from types import MappingProxyType
+from typing import TYPE_CHECKING, Final, NoReturn
 
 from homeassistant.helpers.update_coordinator import UpdateFailed
 from homeassistant.util import dt as dt_util
@@ -16,6 +17,16 @@ from ..const import (
     EMPTY_GATEWAY_LIVENESS_SECONDS,
     OPTIONAL_DIAGNOSTIC_READ_GROUPS,
     REGISTER_CURRENT_LEVEL,
+)
+from ..frontend.subscriptions import (
+    FRONTEND_TOPIC_CLIMATE,
+    FRONTEND_TOPIC_FILTERS,
+    FRONTEND_TOPIC_FLOW,
+    FRONTEND_TOPIC_HEALTH,
+    FRONTEND_TOPIC_ROOM,
+    FRONTEND_TOPIC_SCHEDULE,
+    FRONTEND_TOPIC_SETTINGS,
+    FrontendUpdateTopic,
 )
 from ..gateway_reads import EMPTY_OPTIONAL_READ_RESULT
 from ..modbus_helpers import MeltemConnectionError, MeltemModbusError
@@ -47,6 +58,49 @@ __all__ = [
     "read_balanced_target_if_pending",
     "schedule_next_tick",
 ]
+
+
+_JOB_KEY_TO_FRONTEND_TOPIC: Final[Mapping[str, FrontendUpdateTopic]] = MappingProxyType(
+    {
+        "flow": FRONTEND_TOPIC_FLOW,
+        "status": FRONTEND_TOPIC_HEALTH,
+        "rf": FRONTEND_TOPIC_HEALTH,
+        "temperature": FRONTEND_TOPIC_CLIMATE,
+        "filter": FRONTEND_TOPIC_FILTERS,
+        "hours": FRONTEND_TOPIC_HEALTH,
+        "control_settings": FRONTEND_TOPIC_SETTINGS,
+    }
+)
+
+
+def _topics_for_poll_job(
+    job_key: str,
+    *,
+    previous_state: RoomState,
+    updated_state: RoomState,
+    previous_failures: int,
+    updated_failures: int,
+    was_silent: bool,
+    room_silent: bool,
+) -> set[FrontendUpdateTopic]:
+    """Return fine-grained frontend topics affected by one completed poll job."""
+
+    topics: set[FrontendUpdateTopic] = {
+        _JOB_KEY_TO_FRONTEND_TOPIC.get(job_key, FRONTEND_TOPIC_ROOM)
+    }
+    if previous_failures != updated_failures or was_silent != room_silent:
+        topics.add(FRONTEND_TOPIC_HEALTH)
+    if (
+        job_key == "flow"
+        and previous_state.time_program_active != updated_state.time_program_active
+    ):
+        topics.add(FRONTEND_TOPIC_SCHEDULE)
+    elif job_key == "status":
+        if previous_state.filter_change_due != updated_state.filter_change_due:
+            topics.add(FRONTEND_TOPIC_FILTERS)
+        if previous_state.frost_protection_active != updated_state.frost_protection_active:
+            topics.add(FRONTEND_TOPIC_FLOW)
+    return topics
 
 
 def fail_startup_update(
@@ -160,11 +214,15 @@ async def _async_run_fairness_preemption_tick(
     if optional == EMPTY_OPTIONAL_READ_RESULT:
         updated_room = await coordinator._device_config.async_run_background_step(now)
         coordinator._schedule_next_tick()
-        coordinator._limit_next_update_to((updated_room,) if updated_room is not None else ())
+        if updated_room is not None:
+            topic = coordinator._device_config.last_background_topic
+            coordinator._limit_next_update_to((updated_room,), topic=topic)
+        else:
+            coordinator._limit_next_update_to(())
         return coordinator.safe_data
     coordinator._schedule_next_tick()
     coordinator._pending_gateway_diagnostics_push = optional.gateway_updated
-    coordinator._limit_next_update_to(optional.room_keys)
+    coordinator._limit_next_update_to(optional.room_keys, topic=FRONTEND_TOPIC_SETTINGS)
     return coordinator.safe_data
 
 
@@ -201,12 +259,14 @@ async def _async_run_idle_tick(
     coordinator._pending_gateway_diagnostics_push = (
         optional.gateway_updated or liveness_gateway_updated or clock_gateway_updated
     )
-    updated_rooms = (
-        optional.room_keys | {device_config_room}
-        if device_config_room is not None
-        else optional.room_keys
-    )
-    coordinator._limit_next_update_to(updated_rooms)
+    room_topics: dict[str, set[FrontendUpdateTopic]] = {
+        room_key: {FRONTEND_TOPIC_SETTINGS} for room_key in optional.room_keys
+    }
+    if device_config_room is not None:
+        room_topics.setdefault(device_config_room, set()).add(
+            coordinator._device_config.last_background_topic
+        )
+    coordinator._limit_next_update_to(room_topics, room_topics=room_topics)
     return coordinator.safe_data
 
 
@@ -219,6 +279,7 @@ async def _async_run_poll_job_tick(
     is_binding: bool,
 ) -> dict[str, RoomState]:
     """Execute one scheduled room poll job and update scheduler, health, and readbacks."""
+    from . import time
 
     # Move the job forward before running it so a failing read
     # cannot get stuck at the front of the queue forever.
@@ -226,17 +287,21 @@ async def _async_run_poll_job_tick(
         coordinator._device_config.note_startup_active()
     else:
         coordinator._device_config.note_regular_job_run(now)
+    base_states = coordinator.safe_data or coordinator._startup_states
+    previous_state = base_states.get(job.room_key, EMPTY_ROOM_STATE)
+    previous_failures = coordinator._runtimes[job.room_key].read_failures
     was_silent = coordinator._room_silent(job.room_key)
     previous_read_started = coordinator._scheduler.start_job(job, now, room_silent=was_silent)
     coordinator._last_job_error = None
     coordinator._last_job_error_room_key = None
-    job_result = await coordinator._async_execute_job(
-        coordinator.safe_data or coordinator._startup_states, job
-    )
+    job_result = await coordinator._async_execute_job(base_states, job)
     if not job_result.attempted:
         coordinator._scheduler.last_read_started = previous_read_started
     updated_data = job_result.states
+    updated_state = updated_data.get(job.room_key, EMPTY_ROOM_STATE)
+    updated_failures = coordinator._runtimes[job.room_key].read_failures
     room = coordinator._rooms_by_key[job.room_key]
+    room_silent = coordinator._room_silent(job.room_key, state=updated_state)
     coordinator._scheduler.finish_job(
         job,
         attempted=job_result.attempted,
@@ -248,7 +313,7 @@ async def _async_run_poll_job_tick(
             disabled_entities=coordinator._disabled_optional_entities(room.key),
         ),
         was_silent=was_silent,
-        room_silent=coordinator._room_silent(job.room_key, state=updated_data.get(job.room_key)),
+        room_silent=room_silent,
     )
 
     # _async_execute_job swallows transport errors to keep cached
@@ -258,9 +323,18 @@ async def _async_run_poll_job_tick(
     elif job_result.attempted:
         coordinator._on_transport_success()
 
+    # Do not piggyback optional or gateway-clock reads onto a room poll tick
+    # on multi-unit gateways while airflow jobs are already due or awaiting
+    # initial startup, keeping the shared gateway lock short for writes and
+    # airflow polls.
+    defer_optional = (
+        job.key == "flow" or len(coordinator._rooms_by_key) > 1
+    ) and coordinator._scheduler.has_due_flow_job(time.monotonic())
     optional = (
         EMPTY_OPTIONAL_READ_RESULT
-        if job_result.link_failure or coordinator._scheduler.backoff_seconds is not None
+        if defer_optional
+        or job_result.link_failure
+        or coordinator._scheduler.backoff_seconds is not None
         else await coordinator._async_read_optional_gateway_values_due()
     )
 
@@ -274,7 +348,7 @@ async def _async_run_poll_job_tick(
     coordinator._startup_states = {}
     clock_gateway_updated = (
         False
-        if job_result.link_failure
+        if defer_optional or job_result.link_failure
         else await _async_refresh_gateway_clock_if_due(coordinator, now, is_binding=is_binding)
     )
     # The coordinator notifies the listeners once the new data is set.
@@ -283,7 +357,20 @@ async def _async_run_poll_job_tick(
     coordinator._pending_gateway_diagnostics_push = (
         optional.gateway_updated or clock_gateway_updated
     )
-    coordinator._limit_next_update_to({job.room_key, *optional.room_keys})
+    room_topics: dict[str, set[FrontendUpdateTopic]] = {
+        job.room_key: _topics_for_poll_job(
+            job.key,
+            previous_state=previous_state,
+            updated_state=updated_state,
+            previous_failures=previous_failures,
+            updated_failures=updated_failures,
+            was_silent=was_silent,
+            room_silent=room_silent,
+        )
+    }
+    for opt_room_key in optional.room_keys:
+        room_topics.setdefault(opt_room_key, set()).add(FRONTEND_TOPIC_SETTINGS)
+    coordinator._limit_next_update_to(room_topics, room_topics=room_topics)
     return updated_data
 
 
@@ -533,9 +620,9 @@ async def read_balanced_target_if_pending(
 async def async_wait_for_read_slot(coordinator: MeltemDataUpdateCoordinator) -> None:
     """Wait until the job-start rate cap allows the next read, then claim it.
 
-    ``TransportPolicy`` separately spaces individual Modbus read telegrams
-    from completion to start; because ``last_read_started <= _last_read_finished``,
-    the two windows overlap rather than stacking additively.
+    ``TransportPolicy`` separately paces individual Modbus telegrams
+    start-to-start with a ``REQUEST_GAP_SECONDS`` completion-to-start floor,
+    so the two start-to-start windows overlap rather than stacking additively.
     """
     from . import async_sleep
 

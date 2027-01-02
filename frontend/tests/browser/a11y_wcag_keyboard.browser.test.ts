@@ -11,6 +11,7 @@ import type { MeltemClimateChartCard } from "../../src/cards/climate_chart/clima
 import type { MeltemCrossVentilationCard } from "../../src/cards/cross_vent/cross-vent-card.ts";
 import type { MeltemHouseControlCard } from "../../src/cards/house/house-card.ts";
 import { houseCrossVentFavoritesStorageKey } from "../../src/cards/house/house-logic.ts";
+import { CARD_METAS } from "../../src/cards/meta.ts";
 import type { MeltemRoomCard } from "../../src/cards/room/room-card.ts";
 import type { MeltemSystemHealthCard } from "../../src/cards/system_health/system-health-card.ts";
 import type { MeltemUnitSettingsCard } from "../../src/cards/unit_settings/unit-settings-card.ts";
@@ -32,7 +33,8 @@ import {
   withMountedCard,
 } from "./a11y_wcag_helpers.ts";
 import {
-  buildAllElevenCardSpecs,
+  assertCoversAllRegisteredCards,
+  buildAllCardSpecs,
   buildSecondaryVariantSpecs,
   makeSampleChartHistory,
 } from "./a11y_wcag_specs.ts";
@@ -64,7 +66,9 @@ describe("WCAG 2.2 AA — Keyboard Operability & Focus Visibility (2.1.1 / 2.4.7
     { label: "desktop Light (1280px)", width: 1280, hostWidth: 960, dark: false },
     { label: "mobile Dark (360px)", width: 360, hostWidth: 344, dark: true },
   ] as const) {
-    it(`tabs cleanly through all 11 cards and expanded self-test states at ${scenario.label} with >= 2px high-contrast :focus-visible outline, unobscured focus, and zero keyboard trap`, async () => {
+    it(`tabs cleanly through all ${CARD_METAS.length} cards and expanded self-test states at ${scenario.label} with >= 2px high-contrast :focus-visible outline, unobscured focus, and zero keyboard trap`, async () => {
+      const primarySpecs = buildAllCardSpecs();
+      assertCoversAllRegisteredCards(primarySpecs);
       const extraInteractiveSpecs = buildSecondaryVariantSpecs().filter(
         (s) =>
           s.id === "system_health_selftest_running" ||
@@ -73,7 +77,7 @@ describe("WCAG 2.2 AA — Keyboard Operability & Focus Visibility (2.1.1 / 2.4.7
           s.id === "room_mold_risk_and_ach" ||
           s.id === "filter_maintenance_expanded",
       );
-      const specs = [...buildAllElevenCardSpecs(), ...extraInteractiveSpecs];
+      const specs = [...primarySpecs, ...extraInteractiveSpecs];
       const focusViolations: string[] = [];
 
       for (const spec of specs) {

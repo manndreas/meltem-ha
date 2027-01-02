@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextvars
+import heapq
 import logging
 import time
 from collections import deque
@@ -45,12 +46,16 @@ from ..const import (
     REGISTER_SCHEDULE_COMMAND,
     REGISTER_TAG_READ_SELECTOR,
     REGISTER_TAG_WRITE_ID,
+    REQUEST_GAP_SECONDS,
     TRANSPORT_READ_RECOVERY_SECONDS,
 )
 
 __all__ = [
     "COMMUNICATION_WINDOW_SECONDS",
     "NO_ANSWER_ERRORS",
+    "PRIORITY_LOW",
+    "PRIORITY_NORMAL",
+    "PRIORITY_WRITE",
     "PolicyUnit",
     "ReadQuarantinedError",
     "RequestOutcome",
@@ -61,6 +66,11 @@ __all__ = [
 _LOGGER = logging.getLogger(__name__)
 
 async_sleep = asyncio.sleep
+
+# Request scheduling priorities on the shared gateway link (lower runs first).
+PRIORITY_WRITE: Final = 0
+PRIORITY_NORMAL: Final = 1
+PRIORITY_LOW: Final = 2
 
 # The gateway answered for a unit behind it that did not.
 _GATEWAY_TARGET_ERRORS = (GatewayTargetError, GatewayPathUnavailableError)
@@ -106,6 +116,52 @@ class ReadQuarantinedError(ModbusProtocolError):
     """A read was not sent because an earlier response may still arrive."""
 
 
+class _PriorityGate:
+    """Async mutual-exclusion gate waking the highest-priority waiter first.
+
+    Ties within the same priority preserve FIFO arrival order. Cancelled
+    waiters never lose wake-ups or leak ownership.
+    """
+
+    __slots__ = ("_locked", "_seq", "_waiters")
+
+    def __init__(self) -> None:
+        self._locked = False
+        self._seq = 0
+        self._waiters: list[tuple[int, int, asyncio.Future[None]]] = []
+
+    def _has_live_waiters(self) -> bool:
+        while self._waiters and self._waiters[0][2].done():
+            heapq.heappop(self._waiters)
+        return bool(self._waiters)
+
+    async def acquire(self, priority: int) -> None:
+        if not self._locked and not self._has_live_waiters():
+            self._locked = True
+            return
+        loop = asyncio.get_running_loop()
+        fut: asyncio.Future[None] = loop.create_future()
+        self._seq += 1
+        heapq.heappush(self._waiters, (priority, self._seq, fut))
+        try:
+            await fut
+        except BaseException:
+            if not fut.done():
+                fut.cancel()
+            elif not fut.cancelled():
+                # Ownership was handed over before cancellation arrived.
+                self.release()
+            raise
+
+    def release(self) -> None:
+        while self._waiters:
+            _, _, fut = heapq.heappop(self._waiters)
+            if not fut.done():
+                fut.set_result(None)
+                return
+        self._locked = False
+
+
 class TransportPolicy:
     """Quarantine uncertain reads and retry eligible requests once.
 
@@ -136,14 +192,18 @@ class TransportPolicy:
         self._answered_requests = 0
         self._last_read_answer: dict[int, float] = {}
         self._link_recycles = 0
-        self._operation_lock = asyncio.Lock()
+        self._operation_lock = _PriorityGate()
         self._unanswered_reads: dict[int, float] = {}
         self._read_interval = 0.0
+        self._last_read_started: float | None = None
         self._last_read_finished: float | None = None
         self._closed_event = asyncio.Event()
         self._request_samples: deque[tuple[float, float | None]] = deque(maxlen=10000)
         self._selector_write_depth: contextvars.ContextVar[int] = contextvars.ContextVar(
             f"meltem_selector_write_depth_{id(self)}", default=0
+        )
+        self._optional_read_depth: contextvars.ContextVar[int] = contextvars.ContextVar(
+            f"meltem_optional_read_depth_{id(self)}", default=0
         )
 
     def update_request_rate(self, max_requests_per_second: float) -> None:
@@ -232,6 +292,22 @@ class TransportPolicy:
 
         return self._selector_write_depth.get() > 0
 
+    @contextmanager
+    def optional_reads(self) -> Iterator[None]:
+        """Run optional/background requests at low priority behind writes and airflow polls."""
+
+        token = self._optional_read_depth.set(self._optional_read_depth.get() + 1)
+        try:
+            yield
+        finally:
+            self._optional_read_depth.reset(token)
+
+    @property
+    def in_optional_reads(self) -> bool:
+        """Return whether requests currently execute at low optional-read priority."""
+
+        return self._optional_read_depth.get() > 0
+
     @property
     def answered_requests(self) -> int:
         """Return the number of requests that received a valid response."""
@@ -264,14 +340,22 @@ class TransportPolicy:
         self._last_read_answer.pop(unit_id, None)
 
     async def _wait_for_read_slot(self) -> None:
-        """Space individual Modbus read telegrams from completion to start.
+        """Space paced Modbus telegrams start-to-start with a completion-to-start floor.
 
-        Complements the coordinator's start-to-start job pacing by throttling
-        multi-block room reads, retries, and raw tool reads on the wire.
+        Targets ``1 / max_requests_per_second`` between consecutive request
+        starts while always preserving at least ``REQUEST_GAP_SECONDS`` of
+        quiet wire time after the previous request finishes.
         """
 
         while self._last_read_finished is not None and self._read_interval > 0 and not self.closed:
-            remaining = self._last_read_finished + self._read_interval - time.monotonic()
+            now = time.monotonic()
+            start_interval_wait = (
+                self._last_read_started + self._read_interval - now
+                if self._last_read_started is not None
+                else 0.0
+            )
+            completion_floor_wait = self._last_read_finished + REQUEST_GAP_SECONDS - now
+            remaining = max(start_interval_wait, completion_floor_wait)
             if remaining <= 0:
                 return
             await self._sleep_until_closed(remaining)
@@ -351,69 +435,97 @@ class TransportPolicy:
         check_quarantine: bool = False,
         pace: bool = False,
         no_retry: bool = False,
+        priority: int | None = None,
     ) -> T:
         """Run one request under the shared policy and quarantine unanswered reads."""
 
         enforce_quarantine = is_read or check_quarantine
         enforce_pace = is_read or pace
+        effective_priority = self._resolve_priority(
+            priority=priority,
+            is_read=is_read,
+            check_quarantine=check_quarantine,
+        )
         self._ensure_open()
-        async with self._operation_lock:
+        await self._operation_lock.acquire(effective_priority)
+        try:
             self._ensure_open()
             if enforce_quarantine and self.read_delayed(unit_id):
                 raise ReadQuarantinedError(
                     f"Unit {unit_id} is quarantined after an unanswered register read"
                 )
-            try:
-                result = await self._attempt(
-                    unit,
-                    unit_id,
-                    operation,
-                    *args,
-                    pace=enforce_pace,
-                    quarantine_on_failure=enforce_quarantine,
-                )
-            except ClientClosedError:
-                raise
-            except ModbusConnectionError:
-                if enforce_quarantine or no_retry:
-                    raise
-                await self._sleep_until_closed(self._connection_retry_delay)
-                result = await self._attempt(
-                    unit,
-                    unit_id,
-                    operation,
-                    *args,
-                    pace=enforce_pace,
-                    quarantine_on_failure=enforce_quarantine,
-                )
-            except _GATEWAY_TARGET_ERRORS:
-                if no_retry:
-                    raise
-                result = await self._attempt(
-                    unit,
-                    unit_id,
-                    operation,
-                    *args,
-                    pace=enforce_pace,
-                    quarantine_on_failure=enforce_quarantine,
-                )
-            except NO_ANSWER_ERRORS:
-                if enforce_quarantine or no_retry:
-                    raise
-                result = await self._attempt(
-                    unit,
-                    unit_id,
-                    operation,
-                    *args,
-                    pace=enforce_pace,
-                    quarantine_on_failure=enforce_quarantine,
-                )
+            result = await self._run_with_retries(
+                unit,
+                unit_id,
+                operation,
+                *args,
+                enforce_pace=enforce_pace,
+                enforce_quarantine=enforce_quarantine,
+                no_retry=no_retry,
+            )
 
             # Bridge-local 401xx RF registers are answered by the gateway, not the unit.
             if is_read and (not args or args[0] not in BRIDGE_RF_REGISTERS):
                 self._unanswered_reads.pop(unit_id, None)
                 self._last_read_answer[unit_id] = time.monotonic()
             return result
+        finally:
+            self._operation_lock.release()
+
+    def _resolve_priority(
+        self,
+        *,
+        priority: int | None,
+        is_read: bool,
+        check_quarantine: bool,
+    ) -> int:
+        if priority is not None:
+            return priority
+        if self.in_optional_reads:
+            return PRIORITY_LOW
+        if not is_read and not check_quarantine:
+            return PRIORITY_WRITE
+        return PRIORITY_NORMAL
+
+    async def _run_with_retries[T](
+        self,
+        unit: ModbusUnit,
+        unit_id: int,
+        operation: Callable[..., Awaitable[T]],
+        *args: Any,
+        enforce_pace: bool,
+        enforce_quarantine: bool,
+        no_retry: bool,
+    ) -> T:
+        try:
+            return await self._attempt(
+                unit,
+                unit_id,
+                operation,
+                *args,
+                pace=enforce_pace,
+                quarantine_on_failure=enforce_quarantine,
+            )
+        except ClientClosedError:
+            raise
+        except ModbusConnectionError:
+            if enforce_quarantine or no_retry:
+                raise
+            await self._sleep_until_closed(self._connection_retry_delay)
+        except _GATEWAY_TARGET_ERRORS:
+            if no_retry:
+                raise
+        except NO_ANSWER_ERRORS:
+            if enforce_quarantine or no_retry:
+                raise
+        return await self._attempt(
+            unit,
+            unit_id,
+            operation,
+            *args,
+            pace=enforce_pace,
+            quarantine_on_failure=enforce_quarantine,
+        )
 
     def _quarantine_read(self, unit_id: int, now: float) -> None:
         self._unanswered_reads[unit_id] = now + TRANSPORT_READ_RECOVERY_SECONDS
@@ -452,6 +564,8 @@ class TransportPolicy:
             await self._wait_for_read_slot()
         self._ensure_open()
         started_at = time.monotonic()
+        if pace:
+            self._last_read_started = started_at
         try:
             result = await operation(*args)
         except asyncio.CancelledError:
@@ -477,8 +591,8 @@ class TransportPolicy:
             return result
         finally:
             if pace:
-                # Completion-based spacing also covers a slow connect
-                # or time spent waiting inside the underlying link.
+                # Record completion time to enforce the inter-frame quiet floor
+                # even after slow connects or long wire responses.
                 self._last_read_finished = time.monotonic()
 
     def _link_answered(self, now: float) -> None:

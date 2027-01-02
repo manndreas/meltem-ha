@@ -31,6 +31,7 @@ from custom_components.meltem_ventilation.const import (
     REGISTER_SCHEDULE_COMMAND,
     REGISTER_TAG_READ_SELECTOR,
     REGISTER_TAG_WRITE_ID,
+    REQUEST_GAP_SECONDS,
     SCHEDULE_COMMAND_ADD,
     SCHEDULE_COMMAND_DELETE,
     TAG_ID_AVAILABLE_SENSORS,
@@ -39,6 +40,9 @@ from custom_components.meltem_ventilation.const import (
 from custom_components.meltem_ventilation.device import PolicyUnit, TransportPolicy
 from custom_components.meltem_ventilation.device.transport import (
     COMMUNICATION_WINDOW_SECONDS,
+    PRIORITY_LOW,
+    PRIORITY_NORMAL,
+    PRIORITY_WRITE,
     ReadQuarantinedError,
 )
 
@@ -560,7 +564,7 @@ class TestCommunicationMetrics:
             return [1]
 
         assert await _run(policy, async_unit, read) == [1]
-        assert sleeps == [2.0]
+        assert sleeps == pytest.approx([1.8])
         diagnostics = policy.diagnostics()
         assert diagnostics["request_sample_count"] == 2
         assert diagnostics["request_success_rate"] == 50.0
@@ -719,7 +723,143 @@ class TestReadRequestRate:
         await policy.run(async_unit, 2, _read, 41020, 1, is_read=True)
         await policy.run(async_unit, 3, _read, 41020, 1, is_read=True)
 
-        assert completions == pytest.approx([101.0, 102.5])
+        assert completions == pytest.approx([101.0, 102.0 + REQUEST_GAP_SECONDS])
+
+    async def test_start_to_start_pacing_preserves_hardware_quiet_floor(
+        self,
+        policy: TransportPolicy,
+        async_unit: AsyncMock,
+        clock: SimpleNamespace,
+        sleeps: list[float],
+    ) -> None:
+        # At 4.0 req/s (250 ms interval) with a 115 ms wire reply, start-to-start
+        # pacing waits only 135 ms (above the 100 ms hardware floor).
+        policy.update_request_rate(4.0)
+        starts: list[float] = []
+
+        async def _slow_reply(*_args: object) -> list[int]:
+            starts.append(clock.now)
+            clock.now += 0.115
+            return [1]
+
+        await policy.run(async_unit, 2, _slow_reply, 41100, 7, is_read=True)
+        await policy.run(async_unit, 3, _slow_reply, 41100, 7, is_read=True)
+
+        assert starts == pytest.approx([100.0, 100.25])
+        assert sleeps == pytest.approx([0.135])
+
+        # At 8.0 req/s (125 ms interval) with a 115 ms wire reply, start-to-start
+        # would leave only 10 ms quiet time; the 100 ms hardware floor wins.
+        sleeps.clear()
+        starts.clear()
+        policy.update_request_rate(8.0)
+        clock.now = 200.0
+        await policy.run(async_unit, 2, _slow_reply, 41100, 7, is_read=True)
+        await policy.run(async_unit, 3, _slow_reply, 41100, 7, is_read=True)
+
+        assert starts == pytest.approx([200.0, 200.115 + REQUEST_GAP_SECONDS])
+        assert sleeps == pytest.approx([REQUEST_GAP_SECONDS])
+
+    async def test_priority_gate_runs_writes_and_reads_ahead_of_optional_bursts(
+        self,
+        policy: TransportPolicy,
+        async_unit: AsyncMock,
+    ) -> None:
+        holder_entered = asyncio.Event()
+        release_holder = asyncio.Event()
+        order: list[str] = []
+
+        async def _holder(*_args: object) -> list[int]:
+            holder_entered.set()
+            await release_holder.wait()
+            order.append("holder")
+            return [0]
+
+        async def _record(label: str) -> Callable[..., Awaitable[list[int]]]:
+            async def _op(*_args: object) -> list[int]:
+                order.append(label)
+                return [1]
+
+            return _op
+
+        async def _run_optional(label: str) -> list[int]:
+            with policy.optional_reads():
+                assert policy.in_optional_reads
+                op = await _record(label)
+                return await policy.run(async_unit, 2, op, 41027, 1, is_read=True)
+
+        holder_task = asyncio.create_task(
+            policy.run(async_unit, 2, _holder, 41020, 2, is_read=True)
+        )
+        await asyncio.wait_for(holder_entered.wait(), 5)
+
+        opt_1 = asyncio.create_task(_run_optional("optional_1"))
+        opt_2 = asyncio.create_task(_run_optional("optional_2"))
+        await asyncio.sleep(0)
+        flow_read = asyncio.create_task(
+            policy.run(
+                async_unit,
+                2,
+                await _record("airflow"),
+                41020,
+                2,
+                is_read=True,
+                priority=PRIORITY_NORMAL,
+            )
+        )
+        user_write = asyncio.create_task(
+            policy.run(
+                async_unit,
+                2,
+                await _record("write"),
+                41120,
+                3,
+                is_read=False,
+                priority=PRIORITY_WRITE,
+            )
+        )
+        explicit_low = asyncio.create_task(
+            policy.run(
+                async_unit,
+                2,
+                await _record("optional_3"),
+                41027,
+                1,
+                is_read=True,
+                priority=PRIORITY_LOW,
+            )
+        )
+        await asyncio.sleep(0)
+
+        release_holder.set()
+        await asyncio.gather(holder_task, opt_1, opt_2, flow_read, user_write, explicit_low)
+        assert not policy.in_optional_reads
+        assert order == ["holder", "write", "airflow", "optional_1", "optional_2", "optional_3"]
+
+    async def test_priority_gate_cancelled_waiter_passes_ownership_cleanly(
+        self,
+        policy: TransportPolicy,
+    ) -> None:
+        gate = policy._operation_lock
+        await gate.acquire(PRIORITY_NORMAL)
+
+        cancelled_while_queued = asyncio.create_task(gate.acquire(PRIORITY_NORMAL))
+        cancelled_at_wake = asyncio.create_task(gate.acquire(PRIORITY_WRITE))
+        survivor = asyncio.create_task(gate.acquire(PRIORITY_LOW))
+        await asyncio.sleep(0)
+
+        # Cancel one waiter while queued; cancel the write waiter right after ownership transfers.
+        cancelled_while_queued.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await cancelled_while_queued
+
+        gate.release()
+        cancelled_at_wake.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await cancelled_at_wake
+
+        await asyncio.wait_for(survivor, 5)
+        gate.release()
 
     async def test_concurrent_reads_do_not_claim_the_same_slot(
         self, policy: TransportPolicy, async_unit: AsyncMock, clock: SimpleNamespace

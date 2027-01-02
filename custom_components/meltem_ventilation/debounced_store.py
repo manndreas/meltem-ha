@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
+import inspect
 import logging
 import time
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from typing import Any, ClassVar, Self
 
 from homeassistant.core import HomeAssistant
@@ -12,7 +14,41 @@ from homeassistant.helpers.storage import Store
 
 __all__ = [
     "DebouncedJsonStore",
+    "StorageMigrationHook",
 ]
+
+type StorageMigrationHook = Callable[
+    [int, int, dict[str, Any]],
+    Awaitable[dict[str, Any]] | dict[str, Any],
+]
+
+
+class _MigratingStore(Store[dict[str, Any]]):
+    """Home Assistant ``Store`` subclass delegating version upgrades to an optional hook."""
+
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        version: int,
+        key: str,
+        *,
+        migration_hook: StorageMigrationHook | None = None,
+    ) -> None:
+        super().__init__(hass, version, key)
+        self._migration_hook = migration_hook
+
+    async def _async_migrate_func(
+        self,
+        old_major_version: int,
+        old_minor_version: int,
+        old_data: dict[str, Any],
+    ) -> dict[str, Any]:
+        if self._migration_hook is None:
+            raise NotImplementedError
+        migrated = self._migration_hook(old_major_version, old_minor_version, old_data)
+        if inspect.isawaitable(migrated):
+            return await migrated
+        return migrated
 
 
 class DebouncedJsonStore:
@@ -25,6 +61,7 @@ class DebouncedJsonStore:
     _STORE_LOG_LABEL: ClassVar[str]
     _STORE_LOGGER: ClassVar[logging.Logger]
     _FLUSH_ONLY_IF_DIRTY: ClassVar[bool] = True
+    _MIGRATION_HOOK: ClassVar[StorageMigrationHook | None] = None
 
     def __init__(
         self,
@@ -33,20 +70,40 @@ class DebouncedJsonStore:
     ) -> None:
         del stored
         self._store = store
+        self._flush_lock = asyncio.Lock()
         self._last_save_scheduled_at: float | None = None
         self._save_pending = False
         self._dirty = False
         self._closed = False
+        self._close_flushed = False
 
     @classmethod
-    def _create_store(cls, hass: HomeAssistant, entry_id: str) -> Store[dict[str, Any]]:
-        return Store(hass, cls._STORAGE_VERSION, f"{cls._STORAGE_KEY_PREFIX}_{entry_id}")
+    def _create_store(
+        cls,
+        hass: HomeAssistant,
+        entry_id: str,
+        *,
+        migration_hook: StorageMigrationHook | None = None,
+    ) -> Store[dict[str, Any]]:
+        effective_hook = migration_hook if migration_hook is not None else cls._MIGRATION_HOOK
+        return _MigratingStore(
+            hass,
+            cls._STORAGE_VERSION,
+            f"{cls._STORAGE_KEY_PREFIX}_{entry_id}",
+            migration_hook=effective_hook,
+        )
 
     @classmethod
-    async def async_create(cls, hass: HomeAssistant, entry_id: str) -> Self:
+    async def async_create(
+        cls,
+        hass: HomeAssistant,
+        entry_id: str,
+        *,
+        migration_hook: StorageMigrationHook | None = None,
+    ) -> Self:
         """Load persisted store data, tolerating missing or malformed storage."""
 
-        store = cls._create_store(hass, entry_id)
+        store = cls._create_store(hass, entry_id, migration_hook=migration_hook)
         try:
             stored = await store.async_load()
         except Exception:
@@ -73,10 +130,18 @@ class DebouncedJsonStore:
         self._dirty = False
         return self._serialize_data()
 
-    async def async_flush(self) -> None:
-        """Persist pending changes immediately, restoring ``_dirty`` if saving fails."""
+    async def _async_flush_locked(self, *, include_pending: bool = False) -> None:
+        """Run one serialized save while caller holds ``self._flush_lock``."""
 
-        if self._store is None or (self._FLUSH_ONLY_IF_DIRTY and not self._dirty):
+        if self._store is None:
+            self._dirty = False
+            self._save_pending = False
+            return
+        if (
+            self._FLUSH_ONLY_IF_DIRTY
+            and not self._dirty
+            and not (include_pending and self._save_pending)
+        ):
             self._dirty = False
             return
         self._last_save_scheduled_at = time.monotonic()
@@ -85,7 +150,24 @@ class DebouncedJsonStore:
             await self._store.async_save(data)
         except BaseException:
             self._dirty = True
+            self._save_pending = False
             raise
+
+    async def async_flush(self) -> None:
+        """Persist pending changes immediately, serializing concurrent flushes."""
+
+        async with self._flush_lock:
+            await self._async_flush_locked()
+
+    async def async_close(self) -> None:
+        """Stop accepting further writes and flush any pending updates atomically."""
+
+        async with self._flush_lock:
+            self._closed = True
+            if self._close_flushed and not self._dirty and not self._save_pending:
+                return
+            await self._async_flush_locked(include_pending=True)
+            self._close_flushed = True
 
     def _schedule_save(self) -> None:
         if self._closed or self._store is None:

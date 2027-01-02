@@ -14,7 +14,7 @@ from ..filter_maintenance import (
     is_filter_check_recommended,
     is_heating_season_hint_active,
 )
-from ..frontend.subscriptions import FRONTEND_TOPIC_ROOM
+from ..frontend.subscriptions import FRONTEND_TOPIC_FILTERS
 from ..models import EMPTY_ROOM_STATE
 
 if TYPE_CHECKING:
@@ -66,7 +66,7 @@ def on_filter_maintenance_store_changed(
         coordinator.hass,
         entry_id=coordinator._entry_id,
         room_key=room_key,
-        topic=FRONTEND_TOPIC_ROOM,
+        topic=FRONTEND_TOPIC_FILTERS,
     )
 
 

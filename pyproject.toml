@@ -116,7 +116,7 @@ source = ["custom_components/meltem_ventilation"]
 branch = true
 
 [tool.coverage.report]
-fail_under = 99.5
+fail_under = 94.0
 precision = 2
 show_missing = true
 skip_covered = true

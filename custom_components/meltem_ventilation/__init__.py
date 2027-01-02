@@ -17,7 +17,7 @@ import contextlib
 import logging
 import math
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import replace
 from functools import partial
 
@@ -493,17 +493,26 @@ async def async_setup_entry(hass: HomeAssistant, entry: MeltemIntegrationConfigE
         entry.async_on_unload(entry.add_update_listener(_async_reload_on_change))
 
         stop_shutdown_started = False
+        unsub_stop: Callable[[], None] | None = None
 
         async def _async_shutdown_on_stop(_event: Event) -> None:
-            nonlocal stop_shutdown_started
+            nonlocal stop_shutdown_started, unsub_stop
+            unsub_stop = None
             if stop_shutdown_started or coordinator_stopping(coordinator):
                 return
             stop_shutdown_started = True
             await _async_shutdown_coordinator_and_client(coordinator, client)
 
-        entry.async_on_unload(
-            hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, _async_shutdown_on_stop)
-        )
+        unsub_stop = hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, _async_shutdown_on_stop)
+
+        def _unsubscribe_stop_listener() -> None:
+            nonlocal unsub_stop
+            if unsub_stop is not None:
+                callback = unsub_stop
+                unsub_stop = None
+                callback()
+
+        entry.async_on_unload(_unsubscribe_stop_listener)
         setup_completed = True
     finally:
         if not setup_completed:

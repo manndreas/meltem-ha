@@ -7,14 +7,16 @@
  *   referenced in `html` / `svg` templates or helper class options is defined
  *   in the element's runtime Lit `static styles`, used as a DOM selector hook
  *   in TypeScript, or explicitly listed in `DOM_TEST_HOOK_ALLOWLIST`.
- * - Every card and shared Lit component loads `MV_TOKENS` first in runtime
+ * - Every card and shared Lit component loads `MV_TOKENS` in runtime
  *   `static styles` and includes every `MV_*_STYLES` sheet required by the
  *   `chrome.ts` helpers it invokes.
  * - Fallback-less custom properties (`var(--mv-*)` / card-prefixed vars),
- *   `color-mix(...)`, `--mv-focus-ring`, and `@media (prefers-reduced-motion: reduce)`
- *   stay consistent across all runtime stylesheets.
+ *   `color-mix(...)`, `--mv-focus-ring`, `@media (forced-colors: active)`,
+ *   `forced-color-adjust: none`, `inline-flex` ellipsis, and
+ *   `@media (prefers-reduced-motion: reduce)` stay consistent across runtime
+ *   stylesheets.
  * - `DOM_TEST_HOOK_ALLOWLIST` stays minimal (every entry is genuinely required
- *   and referenced in tests) and frontend tests stay free of internal review IDs.
+ *   and referenced in tests).
  */
 
 import fs from "node:fs";
@@ -1682,7 +1684,7 @@ describe("Static CSS-class parity across Meltem cards and components", () => {
     ).toEqual([]);
   });
 
-  it("every card and shared component loads MV_TOKENS first and matching chrome.ts MV_*_STYLES at runtime", async () => {
+  it("every card and shared component loads MV_TOKENS and matching chrome.ts MV_*_STYLES at runtime", async () => {
     const helperStyleMap: Readonly<Record<string, readonly [string, CSSResult]>> = {
       renderAlertRow: ["MV_ALERT_STYLES", tokenStyles.MV_ALERT_STYLES],
       renderCouplingBracket: ["MV_COUPLING_BRACKET_STYLES", tokenStyles.MV_COUPLING_BRACKET_STYLES],
@@ -1709,10 +1711,10 @@ describe("Static CSS-class parity across Meltem cards and components", () => {
     const violations: string[] = [];
     for (const target of cardTargets) {
       const { sheets } = await loadElementStyleInfo(target.elementFile);
-      if (sheets[0] !== tokenStyles.MV_TOKENS) {
-        violations.push(`${target.name}: MV_TOKENS must be the first entry in static styles`);
-      }
       const sheetSet = new Set(sheets);
+      if (!sheetSet.has(tokenStyles.MV_TOKENS)) {
+        violations.push(`${target.name}: MV_TOKENS must be loaded in static styles`);
+      }
       const allSrc = target.sourceFiles.map((f) => stripJsComments(readSourceCached(f))).join("\n");
       for (const [helper, [styleName, sheet]] of Object.entries(helperStyleMap)) {
         if (!new RegExp(`\\b${helper}\\s*\\(`).test(allSrc)) continue;
@@ -1726,12 +1728,12 @@ describe("Static CSS-class parity across Meltem cards and components", () => {
 
     for (const target of componentTargets) {
       const { sheets } = await loadElementStyleInfo(target.elementFile);
-      if (sheets[0] !== tokenStyles.MV_TOKENS) {
+      const sheetSet = new Set(sheets);
+      if (!sheetSet.has(tokenStyles.MV_TOKENS)) {
         violations.push(
-          `${path.relative(REPO_ROOT, target.elementFile)}: MV_TOKENS must be the first entry in static styles`,
+          `${path.relative(REPO_ROOT, target.elementFile)}: MV_TOKENS must be loaded in static styles`,
         );
       }
-      const sheetSet = new Set(sheets);
       const allSrc = target.sourceFiles.map((f) => stripJsComments(readSourceCached(f))).join("\n");
       for (const [helper, [styleName, sheet]] of Object.entries(helperStyleMap)) {
         if (!new RegExp(`\\b${helper}\\s*\\(`).test(allSrc)) continue;
@@ -2005,45 +2007,5 @@ describe("Static CSS-class parity across Meltem cards and components", () => {
     }
 
     expect(violations).toEqual([]);
-  });
-
-  it("keeps frontend test titles, comments, and fixture IDs free of internal review ticket IDs", () => {
-    const testsDir = path.join(REPO_ROOT, "frontend/tests");
-    const testFiles = listTsFiles(testsDir).filter(
-      (f) => path.basename(f) !== "css_parity.test.ts",
-    );
-    const reviewIdRe =
-      /\b(?:CC-\d+|SH-\d+|HRV-\d+|RM-\d+|HS-\d+|CV-\d+|US-\d+|FM-\d+|CM-\d+|AP[- ]?\d+|browser_ap\d+|M1\d|M[1-9]|C1|Minor #\d+|Nit #\d+)\b/;
-    const testTitleRe =
-      /\b(?:it|test|describe)(?:\.(?:only|skip|todo|concurrent|sequential|fails))*\s*\(\s*(["'`])((?:\\.|(?!\1)[\s\S])*)\1/g;
-
-    const offenders: string[] = [];
-    for (const file of testFiles) {
-      const src = readSourceCached(file);
-      const rel = path.relative(REPO_ROOT, file);
-      for (const match of src.matchAll(testTitleRe)) {
-        const title = match[2];
-        if (reviewIdRe.test(title)) {
-          const line = src.slice(0, match.index ?? 0).split("\n").length;
-          offenders.push(`${rel}:${line}: ${title}`);
-        }
-      }
-      for (const comment of extractJsComments(src)) {
-        const commentLines = comment.text.split("\n");
-        for (let offset = 0; offset < commentLines.length; offset++) {
-          if (reviewIdRe.test(commentLines[offset])) {
-            offenders.push(`${rel}:${comment.line + offset}: ${commentLines[offset].trim()}`);
-          }
-        }
-      }
-      const lines = src.split("\n");
-      for (let idx = 0; idx < lines.length; idx += 1) {
-        const line = lines[idx];
-        if (/\bbrowser_ap\d+\b/i.test(line)) {
-          offenders.push(`${rel}:${idx + 1}: ${line.trim()}`);
-        }
-      }
-    }
-    expect(offenders, "Use behavior-describing test copy instead of review IDs").toEqual([]);
   });
 });

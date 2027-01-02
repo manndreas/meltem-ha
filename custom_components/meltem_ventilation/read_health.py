@@ -45,6 +45,7 @@ __all__ = [
     "read_too_old",
     "record_read_failures",
     "rf_last_seen_stale",
+    "stale_after_for_group",
 ]
 
 _ENTITY_READ_GROUP: Final[dict[str, str]] = {
@@ -65,7 +66,23 @@ def read_group_for_entity(entity_key: str) -> str | None:
     return _ENTITY_READ_GROUP.get(entity_key)
 
 
-def read_too_old(group_key: str, health: ReadHealth) -> bool:
+def stale_after_for_group(
+    group_key: str,
+    stale_after_overrides: Mapping[str, float] | None = None,
+) -> float:
+    """Return the staleness threshold in seconds for ``group_key``."""
+
+    if stale_after_overrides is not None and group_key in stale_after_overrides:
+        return stale_after_overrides[group_key]
+    return float(_READ_GROUP_STALE_AFTER_SECONDS[group_key])
+
+
+def read_too_old(
+    group_key: str,
+    health: ReadHealth,
+    *,
+    stale_after_overrides: Mapping[str, float] | None = None,
+) -> bool:
     """Return whether a group's last successful read is past its stale limit.
 
     The age comes from the monotonic clock, so a wall-clock jump, for example
@@ -74,7 +91,7 @@ def read_too_old(group_key: str, health: ReadHealth) -> bool:
     to the wall clock.
     """
 
-    stale_after = _READ_GROUP_STALE_AFTER_SECONDS[group_key]
+    stale_after = stale_after_for_group(group_key, stale_after_overrides)
     if health.last_successful_read is None:
         return True
     if health.last_success_monotonic is not None:
@@ -93,20 +110,32 @@ def _last_attempt_succeeded(health: ReadHealth) -> bool:
     )
 
 
-def group_fresh(state: RoomState, group_key: str) -> bool:
+def group_fresh(
+    state: RoomState,
+    group_key: str,
+    *,
+    stale_after_overrides: Mapping[str, float] | None = None,
+) -> bool:
     """Return whether the group's most recent attempt succeeded recently."""
 
     health = state.read_health_for(group_key)
-    return _last_attempt_succeeded(health) and not read_too_old(group_key, health)
+    return _last_attempt_succeeded(health) and not read_too_old(
+        group_key, health, stale_after_overrides=stale_after_overrides
+    )
 
 
-def group_available(state: RoomState, group_key: str) -> bool:
+def group_available(
+    state: RoomState,
+    group_key: str,
+    *,
+    stale_after_overrides: Mapping[str, float] | None = None,
+) -> bool:
     """Return whether a group's values are recent and have recovered."""
 
     health = state.read_health_for(group_key)
     if health.last_successful_read is None or health.consecutive_failures >= READ_FAILURE_THRESHOLD:
         return False
-    return not read_too_old(group_key, health)
+    return not read_too_old(group_key, health, stale_after_overrides=stale_after_overrides)
 
 
 def _unsupported_optional_group(group_key: str, health: ReadHealth) -> bool:
@@ -118,7 +147,12 @@ def _unsupported_optional_group(group_key: str, health: ReadHealth) -> bool:
     )
 
 
-def _health_stale(group_key: str, health: ReadHealth) -> bool | None:
+def _health_stale(
+    group_key: str,
+    health: ReadHealth,
+    *,
+    stale_after_overrides: Mapping[str, float] | None = None,
+) -> bool | None:
     if health.last_attempt is None or _unsupported_optional_group(group_key, health):
         return None
     if health.consecutive_failures >= READ_FAILURE_THRESHOLD:
@@ -128,7 +162,7 @@ def _health_stale(group_key: str, health: ReadHealth) -> bool | None:
         # after a backoff, while its entities are already unavailable. A
         # timeout says nothing about the unit and waits for the threshold.
         return True if health.last_error is not None and not health.last_error_timed_out else None
-    return read_too_old(group_key, health)
+    return read_too_old(group_key, health, stale_after_overrides=stale_after_overrides)
 
 
 def rf_last_seen_stale(state: RoomState) -> bool:
@@ -140,23 +174,44 @@ def rf_last_seen_stale(state: RoomState) -> bool:
     )
 
 
-def _group_stale(state: RoomState, group_key: str, health: ReadHealth) -> bool | None:
+def _group_stale(
+    state: RoomState,
+    group_key: str,
+    health: ReadHealth,
+    *,
+    stale_after_overrides: Mapping[str, float] | None = None,
+) -> bool | None:
     if group_key == "rf_last_seen" and rf_last_seen_stale(state):
         return True
-    return _health_stale(group_key, health)
+    return _health_stale(group_key, health, stale_after_overrides=stale_after_overrides)
 
 
-def group_stale(state: RoomState, group_key: str) -> bool | None:
+def group_stale(
+    state: RoomState,
+    group_key: str,
+    *,
+    stale_after_overrides: Mapping[str, float] | None = None,
+) -> bool | None:
     """Return whether a group's last successful read is stale, or ``None`` if unknown."""
 
-    return _group_stale(state, group_key, state.read_health_for(group_key))
+    return _group_stale(
+        state,
+        group_key,
+        state.read_health_for(group_key),
+        stale_after_overrides=stale_after_overrides,
+    )
 
 
-def any_group_stale(state: RoomState) -> bool:
+def any_group_stale(
+    state: RoomState,
+    *,
+    stale_after_overrides: Mapping[str, float] | None = None,
+) -> bool:
     """Return whether any recorded read group of ``state`` is stale."""
 
     return rf_last_seen_stale(state) or any(
-        _health_stale(group_key, health) is True for group_key, health in state.group_read_health
+        _health_stale(group_key, health, stale_after_overrides=stale_after_overrides) is True
+        for group_key, health in state.group_read_health
     )
 
 
@@ -194,14 +249,20 @@ def mode_read_since(state: RoomState, baseline: ReadHealth) -> bool:
     return _last_attempt_succeeded(health) and health != baseline
 
 
-def read_since(state: RoomState, group_key: str, baseline: ReadHealth) -> bool:
+def read_since(
+    state: RoomState,
+    group_key: str,
+    baseline: ReadHealth,
+    *,
+    stale_after_overrides: Mapping[str, float] | None = None,
+) -> bool:
     """Return whether a group has a fresh successful read made after ``baseline``."""
 
     health = state.read_health_for(group_key)
     return (
         health != baseline
         and _last_attempt_succeeded(health)
-        and not read_too_old(group_key, health)
+        and not read_too_old(group_key, health, stale_after_overrides=stale_after_overrides)
     )
 
 
@@ -278,7 +339,11 @@ def _job_read_groups(room: RoomConfig, refresh_plan: RefreshPlan) -> tuple[str, 
 
 
 def data_health_stale(
-    state: RoomState | None, *, writes_unhealthy: bool, has_writes: bool
+    state: RoomState | None,
+    *,
+    writes_unhealthy: bool,
+    has_writes: bool,
+    stale_after_overrides: Mapping[str, float] | None = None,
 ) -> bool | None:
     """Return whether any read group or write confirmation is unhealthy."""
 
@@ -288,7 +353,7 @@ def data_health_stale(
         return True
     has_fresh_group = False
     for group_key, health in state.group_read_health:
-        stale = _health_stale(group_key, health)
+        stale = _health_stale(group_key, health, stale_after_overrides=stale_after_overrides)
         if stale is True:
             return True
         if stale is False:
@@ -302,6 +367,7 @@ def data_health_attributes(
     write_attributes: Mapping[str, object],
     *,
     redact_error: Callable[[str | None], str | None] | None = None,
+    stale_after_overrides: Mapping[str, float] | None = None,
 ) -> dict[str, dict[str, object]]:
     """Return per-group read health and write outcomes for one room."""
 
@@ -319,7 +385,9 @@ def data_health_attributes(
             else None,
             "consecutive_failures": health.consecutive_failures,
             "last_error": last_error,
-            "stale": _group_stale(state, group_key, health),
+            "stale": _group_stale(
+                state, group_key, health, stale_after_overrides=stale_after_overrides
+            ),
         }
     attributes["writes"] = dict(write_attributes)
     return attributes

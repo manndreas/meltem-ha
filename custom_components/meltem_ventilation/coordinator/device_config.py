@@ -28,6 +28,11 @@ from ..device_settings import (
     get_device_setting_by_key,
 )
 from ..diagnostics import connection_secrets
+from ..frontend.subscriptions import (
+    FRONTEND_TOPIC_SCHEDULE,
+    FRONTEND_TOPIC_SETTINGS,
+    FrontendUpdateTopic,
+)
 from ..modbus_helpers import (
     MeltemConnectionError,
     MeltemModbusError,
@@ -140,7 +145,14 @@ class DeviceConfigManager:
         self._startup_finished_at: float | None = None
         self._starvation_since: float | None = None
         self._consecutive_regular_jobs = 0
+        self._last_background_topic: FrontendUpdateTopic = FRONTEND_TOPIC_SETTINGS
         self._init_due_times()
+
+    @property
+    def last_background_topic(self) -> FrontendUpdateTopic:
+        """Return the frontend topic for the most recent background trickle step."""
+
+        return self._last_background_topic
 
     @property
     def store(self) -> DeviceConfigStore:
@@ -283,7 +295,7 @@ class DeviceConfigManager:
                 value = await self._coordinator.client.read_device_setting(room, spec.tag_id)
             except MeltemUnsupportedSettingError:
                 self.mark_tag_unsupported(room.key, spec.key)
-                self._coordinator._notify_room_listeners(room.key)
+                self._coordinator._notify_room_listeners(room.key, topic=FRONTEND_TOPIC_SETTINGS)
                 raise
             except MeltemModbusError as err:
                 self._last_errors[room.key] = str(err)
@@ -295,7 +307,7 @@ class DeviceConfigManager:
         self._next_due[_SyncTarget(room.key, spec.key)] = (
             time.monotonic() + DEVICE_SETTINGS_REFRESH_SECONDS
         )
-        self._coordinator._notify_room_listeners(room.key)
+        self._coordinator._notify_room_listeners(room.key, topic=FRONTEND_TOPIC_SETTINGS)
         return value
 
     async def async_probe_schedule_non_empty(self, room_key: str) -> bool:
@@ -329,7 +341,7 @@ class DeviceConfigManager:
                     time.monotonic() + DEVICE_SETTINGS_REFRESH_SECONDS
                 )
                 await self._store.async_save_now()
-                self._coordinator._notify_room_listeners(room.key)
+                self._coordinator._notify_room_listeners(room.key, topic=FRONTEND_TOPIC_SCHEDULE)
                 return False
 
             self._enqueue_target(_SyncTarget(room.key, None))
@@ -455,8 +467,11 @@ class DeviceConfigManager:
         )
         if now - elapsed_ref < floor:
             return False
+        overdue_floor = coord._scheduler.flow_overdue_floor_seconds(
+            floor_seconds=FLOW_OVERDUE_FLOOR_SECONDS
+        )
         if any(
-            job.key == "flow" and (now - job.next_due) > FLOW_OVERDUE_FLOOR_SECONDS
+            job.key == "flow" and (now - job.next_due) > overdue_floor
             for job in coord._scheduler.jobs
         ):
             return False
@@ -604,7 +619,9 @@ class DeviceConfigManager:
         self._discard_priority(target)
         room = self._coordinator._rooms_by_key[target.room_key]
         if target.key is None:
+            self._last_background_topic = FRONTEND_TOPIC_SCHEDULE
             return await self._async_trickle_schedule_slot(room, now)
+        self._last_background_topic = FRONTEND_TOPIC_SETTINGS
         if target.key == _DIAG_BUILD_DATE_KEY:
             return await self._async_trickle_software_build_date(room, now)
         if target.key == _DIAG_TAG33_KEY:
@@ -1110,7 +1127,7 @@ class DeviceConfigManager:
             time.monotonic() + DEVICE_SETTINGS_REFRESH_SECONDS
         )
         await self._store.async_save_now()
-        self._coordinator._notify_room_listeners(room_key)
+        self._coordinator._notify_room_listeners(room_key, topic=FRONTEND_TOPIC_SCHEDULE)
 
     # --- Bus-protected bulk copy ---
 

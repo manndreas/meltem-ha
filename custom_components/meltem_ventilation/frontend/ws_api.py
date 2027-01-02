@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Any, Final, Literal, overload
 import probatio as vol
 from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.exceptions import HomeAssistantError, ServiceValidationError, Unauthorized
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.util import dt as dt_util
 
 from ..coercion import is_finite_number, is_strict_int, opt_str
@@ -107,9 +107,18 @@ from .const import (
 from .dashboard import build_dashboard_config, build_section_config, build_view_config
 from .subscriptions import (
     ALL_SUBSCRIPTION_TOPICS,
+    FRONTEND_TOPIC_CLIMATE,
     FRONTEND_TOPIC_CONFIG,
     FRONTEND_TOPIC_DIAGNOSTICS,
+    FRONTEND_TOPIC_FILTERS,
+    FRONTEND_TOPIC_FLOW,
+    FRONTEND_TOPIC_GATEWAY,
+    FRONTEND_TOPIC_HEALTH,
+    FRONTEND_TOPIC_ROOM,
+    FRONTEND_TOPIC_SCHEDULE,
+    FRONTEND_TOPIC_SETTINGS,
     FrontendUpdateTopic,
+    SharedStreamKey,
     subscribe_widget_payload,
 )
 from .widgets import (
@@ -582,13 +591,115 @@ class WidgetCommandSpec:
     topics: frozenset[FrontendUpdateTopic] = ALL_SUBSCRIPTION_TOPICS
 
 
+_HOUSE_OVERVIEW_TOPICS: Final[frozenset[FrontendUpdateTopic]] = frozenset(
+    {
+        FRONTEND_TOPIC_FLOW,
+        FRONTEND_TOPIC_CLIMATE,
+        FRONTEND_TOPIC_FILTERS,
+        FRONTEND_TOPIC_GATEWAY,
+        FRONTEND_TOPIC_HEALTH,
+        FRONTEND_TOPIC_ROOM,
+        FRONTEND_TOPIC_DIAGNOSTICS,
+    }
+)
+_ROOM_OVERVIEW_TOPICS: Final[frozenset[FrontendUpdateTopic]] = frozenset(
+    {
+        FRONTEND_TOPIC_FLOW,
+        FRONTEND_TOPIC_CLIMATE,
+        FRONTEND_TOPIC_FILTERS,
+        FRONTEND_TOPIC_SETTINGS,
+        FRONTEND_TOPIC_SCHEDULE,
+        FRONTEND_TOPIC_GATEWAY,
+        FRONTEND_TOPIC_HEALTH,
+        FRONTEND_TOPIC_ROOM,
+        FRONTEND_TOPIC_DIAGNOSTICS,
+    }
+)
+_CROSS_VENTILATION_TOPICS: Final[frozenset[FrontendUpdateTopic]] = frozenset(
+    {
+        FRONTEND_TOPIC_FLOW,
+        FRONTEND_TOPIC_GATEWAY,
+        FRONTEND_TOPIC_HEALTH,
+        FRONTEND_TOPIC_ROOM,
+        FRONTEND_TOPIC_DIAGNOSTICS,
+    }
+)
+_CLIMATE_HISTORY_META_TOPICS: Final[frozenset[FrontendUpdateTopic]] = frozenset(
+    {
+        FRONTEND_TOPIC_FLOW,
+        FRONTEND_TOPIC_CLIMATE,
+        FRONTEND_TOPIC_SETTINGS,
+        FRONTEND_TOPIC_GATEWAY,
+        FRONTEND_TOPIC_ROOM,
+        FRONTEND_TOPIC_DIAGNOSTICS,
+    }
+)
+_CLIMATE_MATRIX_TOPICS: Final[frozenset[FrontendUpdateTopic]] = frozenset(
+    {
+        FRONTEND_TOPIC_FLOW,
+        FRONTEND_TOPIC_CLIMATE,
+        FRONTEND_TOPIC_GATEWAY,
+        FRONTEND_TOPIC_ROOM,
+        FRONTEND_TOPIC_DIAGNOSTICS,
+    }
+)
+_UNIT_SETTINGS_TOPICS: Final[frozenset[FrontendUpdateTopic]] = frozenset(
+    {
+        FRONTEND_TOPIC_SETTINGS,
+        FRONTEND_TOPIC_GATEWAY,
+        FRONTEND_TOPIC_ROOM,
+        FRONTEND_TOPIC_DIAGNOSTICS,
+    }
+)
+_UNIT_SCHEDULE_TOPICS: Final[frozenset[FrontendUpdateTopic]] = frozenset(
+    {
+        FRONTEND_TOPIC_SCHEDULE,
+        FRONTEND_TOPIC_GATEWAY,
+        FRONTEND_TOPIC_ROOM,
+        FRONTEND_TOPIC_DIAGNOSTICS,
+    }
+)
+_DEVICE_CONFIG_HUB_TOPICS: Final[frozenset[FrontendUpdateTopic]] = frozenset(
+    {
+        FRONTEND_TOPIC_SETTINGS,
+        FRONTEND_TOPIC_SCHEDULE,
+        FRONTEND_TOPIC_GATEWAY,
+        FRONTEND_TOPIC_ROOM,
+        FRONTEND_TOPIC_DIAGNOSTICS,
+    }
+)
+_INTEGRATION_SETTINGS_TOPICS: Final[frozenset[FrontendUpdateTopic]] = frozenset(
+    {
+        FRONTEND_TOPIC_CONFIG,
+        FRONTEND_TOPIC_GATEWAY,
+        FRONTEND_TOPIC_HEALTH,
+        FRONTEND_TOPIC_DIAGNOSTICS,
+    }
+)
+_FILTER_MAINTENANCE_TOPICS: Final[frozenset[FrontendUpdateTopic]] = frozenset(
+    {
+        FRONTEND_TOPIC_FILTERS,
+        FRONTEND_TOPIC_GATEWAY,
+        FRONTEND_TOPIC_ROOM,
+        FRONTEND_TOPIC_DIAGNOSTICS,
+    }
+)
+_SYSTEM_HEALTH_TOPICS: Final[frozenset[FrontendUpdateTopic]] = frozenset(
+    {
+        FRONTEND_TOPIC_HEALTH,
+        FRONTEND_TOPIC_GATEWAY,
+        FRONTEND_TOPIC_DIAGNOSTICS,
+    }
+)
+
+
 WIDGET_COMMAND_SPECS: Final[tuple[WidgetCommandSpec, ...]] = (
     WidgetCommandSpec(
         ws_type=WS_TYPE_HOUSE_OVERVIEW,
         subscribe_type=WS_TYPE_SUBSCRIBE_HOUSE_OVERVIEW,
         builder=build_house_overview_response,
         pass_is_admin=True,
-        topics=ALL_SUBSCRIPTION_TOPICS,
+        topics=_HOUSE_OVERVIEW_TOPICS,
     ),
     WidgetCommandSpec(
         ws_type=WS_TYPE_ROOM_OVERVIEW,
@@ -598,14 +709,14 @@ WIDGET_COMMAND_SPECS: Final[tuple[WidgetCommandSpec, ...]] = (
         include_entity_id=True,
         pass_is_admin=True,
         scope_to_room=True,
-        topics=ALL_SUBSCRIPTION_TOPICS,
+        topics=_ROOM_OVERVIEW_TOPICS,
     ),
     WidgetCommandSpec(
         ws_type=WS_TYPE_CROSS_VENTILATION,
         subscribe_type=WS_TYPE_SUBSCRIBE_CROSS_VENTILATION,
         builder=build_cross_ventilation_response,
         pass_is_admin=True,
-        topics=ALL_SUBSCRIPTION_TOPICS,
+        topics=_CROSS_VENTILATION_TOPICS,
     ),
     WidgetCommandSpec(
         ws_type=WS_TYPE_CLIMATE_HISTORY_META,
@@ -616,13 +727,13 @@ WIDGET_COMMAND_SPECS: Final[tuple[WidgetCommandSpec, ...]] = (
         include_scope=True,
         # Must stay unscoped even in scope="room" so available_units tracks all rooms.
         scope_to_room=False,
-        topics=ALL_SUBSCRIPTION_TOPICS,
+        topics=_CLIMATE_HISTORY_META_TOPICS,
     ),
     WidgetCommandSpec(
         ws_type=WS_TYPE_CLIMATE_MATRIX,
         subscribe_type=WS_TYPE_SUBSCRIBE_CLIMATE_MATRIX,
         builder=build_climate_matrix_response,
-        topics=ALL_SUBSCRIPTION_TOPICS,
+        topics=_CLIMATE_MATRIX_TOPICS,
     ),
     WidgetCommandSpec(
         ws_type=WS_TYPE_UNIT_SETTINGS,
@@ -632,7 +743,7 @@ WIDGET_COMMAND_SPECS: Final[tuple[WidgetCommandSpec, ...]] = (
         include_entity_id=True,
         pass_is_admin=True,
         scope_to_room=True,
-        topics=ALL_SUBSCRIPTION_TOPICS,
+        topics=_UNIT_SETTINGS_TOPICS,
     ),
     WidgetCommandSpec(
         ws_type=WS_TYPE_UNIT_SCHEDULE,
@@ -642,7 +753,7 @@ WIDGET_COMMAND_SPECS: Final[tuple[WidgetCommandSpec, ...]] = (
         include_entity_id=True,
         pass_is_admin=True,
         scope_to_room=True,
-        topics=ALL_SUBSCRIPTION_TOPICS,
+        topics=_UNIT_SCHEDULE_TOPICS,
     ),
     WidgetCommandSpec(
         ws_type=WS_TYPE_DEVICE_CONFIG_HUB,
@@ -650,7 +761,7 @@ WIDGET_COMMAND_SPECS: Final[tuple[WidgetCommandSpec, ...]] = (
         builder=build_device_config_hub_response,
         pass_is_admin=True,
         scope_to_room=False,
-        topics=ALL_SUBSCRIPTION_TOPICS,
+        topics=_DEVICE_CONFIG_HUB_TOPICS,
     ),
     WidgetCommandSpec(
         ws_type=WS_TYPE_INTEGRATION_SETTINGS,
@@ -659,21 +770,21 @@ WIDGET_COMMAND_SPECS: Final[tuple[WidgetCommandSpec, ...]] = (
         pass_is_admin=True,
         require_admin=True,
         scope_to_room=False,
-        topics=frozenset({FRONTEND_TOPIC_CONFIG, FRONTEND_TOPIC_DIAGNOSTICS}),
+        topics=_INTEGRATION_SETTINGS_TOPICS,
     ),
     WidgetCommandSpec(
         ws_type=WS_TYPE_FILTER_MAINTENANCE,
         subscribe_type=WS_TYPE_SUBSCRIBE_FILTER_MAINTENANCE,
         builder=build_filter_maintenance_response,
         pass_is_admin=True,
-        topics=ALL_SUBSCRIPTION_TOPICS,
+        topics=_FILTER_MAINTENANCE_TOPICS,
     ),
     WidgetCommandSpec(
         ws_type=WS_TYPE_SYSTEM_HEALTH,
         subscribe_type=WS_TYPE_SUBSCRIBE_SYSTEM_HEALTH,
         builder=build_system_health_response,
         pass_is_admin=True,
-        topics=ALL_SUBSCRIPTION_TOPICS,
+        topics=_SYSTEM_HEALTH_TOPICS,
     ),
 )
 
@@ -800,6 +911,21 @@ def _make_oneshot_handler(
     return _handler
 
 
+def _subscription_scope_key(
+    spec: WidgetCommandSpec,
+    kwargs: Mapping[str, str | None],
+    initial: Mapping[str, Any],
+) -> str | None:
+    resolved_unit = (
+        opt_str(initial.get("unit_key")) or kwargs.get("unit") or kwargs.get("entity_id")
+    )
+    if spec.include_scope:
+        return f"scope={kwargs.get('scope') or ''}|unit={resolved_unit or ''}"
+    if spec.include_unit:
+        return resolved_unit
+    return None
+
+
 def _make_subscribe_handler(
     spec: WidgetCommandSpec,
 ) -> websocket_api.WebSocketCommandHandler:
@@ -819,16 +945,42 @@ def _make_subscribe_handler(
             )
             return
         kwargs = _extract_widget_kwargs(spec, msg)
+        canonical_kwargs: dict[str, str | None] = dict(kwargs)
         msg_id: int = msg["id"]
+        is_admin = _connection_is_admin(connection) if spec.pass_is_admin else False
+        resolved_lang = _resolve_ws_language(hass, msg)
+
+        @callback
+        def _build_for_admin(admin_flag: bool) -> Mapping[str, Any]:
+            if spec.pass_is_admin:
+                return spec.builder(hass, **canonical_kwargs, is_admin=admin_flag)
+            return spec.builder(hass, **canonical_kwargs)
 
         @callback
         def _build_payload() -> Mapping[str, Any]:
-            if spec.require_admin and not _connection_is_admin(connection):
-                prior = connection.subscriptions.pop(msg_id, None)
-                if prior is not None:
-                    prior()
-                raise Unauthorized
-            return _build_widget_payload(spec, hass, connection, kwargs)
+            return _build_for_admin(is_admin)
+
+        @callback
+        def _resolve_share_key(initial: Mapping[str, Any]) -> SharedStreamKey:
+            resolved_entry_id = opt_str(initial.get("entry_id")) or kwargs.get("entry_id")
+            resolved_language = opt_str(initial.get("language")) or resolved_lang
+            if resolved_entry_id is not None:
+                canonical_kwargs["entry_id"] = resolved_entry_id
+            canonical_kwargs["language"] = resolved_language
+            if (
+                spec.include_unit
+                and (resolved_unit := opt_str(initial.get("unit_key"))) is not None
+            ):
+                canonical_kwargs["unit"] = resolved_unit
+                if spec.include_entity_id:
+                    canonical_kwargs["entity_id"] = None
+            return SharedStreamKey(
+                widget_type=spec.ws_type,
+                entry_id=resolved_entry_id,
+                scope_key=_subscription_scope_key(spec, kwargs, initial),
+                is_admin=is_admin,
+                language=resolved_language,
+            )
 
         subscribe_widget_payload(
             hass,
@@ -838,6 +990,15 @@ def _make_subscribe_handler(
             topics=spec.topics,
             scope_to_room=spec.scope_to_room,
             language=kwargs.get("language"),
+            share_key=_resolve_share_key,
+            is_admin=is_admin,
+            check_is_admin=(
+                (lambda: _connection_is_admin(connection))
+                if (spec.pass_is_admin or spec.require_admin)
+                else None
+            ),
+            require_admin=spec.require_admin,
+            build_for_admin=_build_for_admin if spec.pass_is_admin else None,
         )
 
     if spec.require_admin:

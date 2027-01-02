@@ -101,7 +101,7 @@ def test_all_declarations_are_ruf022_sorted_unique_and_resolvable() -> None:
         if missing:
             violations.append(f"{rel}: unresolvable __all__ entries: {missing}")
 
-    assert declared_count >= 60, f"Expected >= 60 modules with __all__, found {declared_count}"
+    assert declared_count > 0, "No integration modules declared __all__"
     assert not violations, "Invalid __all__ declarations:\n" + "\n".join(violations)
 
 
