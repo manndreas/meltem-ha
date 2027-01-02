@@ -1230,6 +1230,51 @@ function _groupFitsBalancedTotal(capacities: readonly number[], total: number): 
   return true;
 }
 
+function _collectFrostedUnitKeys(data: Readonly<HouseOverviewPayload>): Set<string> {
+  const frostedKeys = new Set<string>();
+  for (const alert of data.alerts) {
+    if (alert.code === "unit_frost" && alert.unit_key) {
+      frostedKeys.add(alert.unit_key);
+    }
+  }
+  return frostedKeys;
+}
+
+function _isHouseUnitFrosted(
+  unit: Readonly<HouseUnitSummaryPayload>,
+  frostedKeys: ReadonlySet<string>,
+): boolean {
+  const explicitFrost = (unit as { readonly frost_protection_active?: boolean | null })
+    .frost_protection_active;
+  return explicitFrost === true || frostedKeys.has(unit.key);
+}
+
+/**
+ * Return true when at least one online house unit currently has active frost
+ * protection (via `unit_frost` alert or explicit unit flag), matching single-room
+ * split airflow guard behavior.
+ */
+export function hasHouseFrostProtectionActive(data: Readonly<HouseOverviewPayload>): boolean {
+  if (data.gateway_connected === false) return false;
+  const frostedKeys = _collectFrostedUnitKeys(data);
+  if (data.alerts.some((alert) => alert.code === "unit_frost" && !alert.unit_key)) {
+    return data.available_unit_count > 0 || data.units.some((unit) => unit.available);
+  }
+  return data.units.some((unit) => unit.available && _isHouseUnitFrosted(unit, frostedKeys));
+}
+
+/**
+ * Return true when a whole-house split airflow write (`supply !== extract`)
+ * must be blocked because active frost protection applies to an online unit.
+ */
+export function isHouseFrostSplitBlocked(
+  data: Readonly<HouseOverviewPayload>,
+  supplyAirflow: number,
+  extractAirflow: number,
+): boolean {
+  return supplyAirflow !== extractAirflow && hasHouseFrostProtectionActive(data);
+}
+
 /**
  * Resolve a saved browser-local favorite against live house units and verify
  * whether 1-tap `meltem_ventilation.set_cross_ventilation` is safe (all
@@ -1248,12 +1293,7 @@ export function resolveHouseCrossVentFavorite(
   };
   if (data.gateway_connected === false) return empty;
 
-  const frostedKeys = new Set<string>();
-  for (const alert of data.alerts) {
-    if (alert.code === "unit_frost" && alert.unit_key) {
-      frostedKeys.add(alert.unit_key);
-    }
-  }
+  const frostedKeys = _collectFrostedUnitKeys(data);
 
   const resolveSide = (
     refs: readonly string[],
@@ -1285,7 +1325,7 @@ export function resolveHouseCrossVentFavorite(
   const extractDevices: string[] = [];
   for (const unit of allParticipants) {
     const deviceId = _cleanId(unit.device_id);
-    if (!unit.available || !deviceId || frostedKeys.has(unit.key)) {
+    if (!unit.available || !deviceId || _isHouseUnitFrosted(unit, frostedKeys)) {
       return {
         canInvoke: false,
         supplyDevices: [],

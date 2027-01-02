@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Any, Final, Literal, overload
 import probatio as vol
 from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError, Unauthorized
 from homeassistant.util import dt as dt_util
 
 from ..coercion import is_finite_number, is_strict_int, opt_str
@@ -577,6 +577,7 @@ class WidgetCommandSpec:
     include_entity_id: bool = False
     include_scope: bool = False
     pass_is_admin: bool = False
+    require_admin: bool = False
     scope_to_room: bool = False
     topics: frozenset[FrontendUpdateTopic] = ALL_SUBSCRIPTION_TOPICS
 
@@ -656,6 +657,7 @@ WIDGET_COMMAND_SPECS: Final[tuple[WidgetCommandSpec, ...]] = (
         subscribe_type=WS_TYPE_SUBSCRIBE_INTEGRATION_SETTINGS,
         builder=build_integration_settings_response,
         pass_is_admin=True,
+        require_admin=True,
         scope_to_room=False,
         topics=frozenset({FRONTEND_TOPIC_CONFIG, FRONTEND_TOPIC_DIAGNOSTICS}),
     ),
@@ -692,7 +694,8 @@ def _widget_command_schema(ws_type: str, spec: WidgetCommandSpec) -> vol.Schema:
 
 
 def _connection_is_admin(connection: websocket_api.ActiveConnection) -> bool:
-    return getattr(getattr(connection, "user", None), "is_admin", False) is True
+    user = getattr(connection, "user", None)
+    return getattr(user, "is_admin", False) is True and getattr(user, "is_active", True) is True
 
 
 def _resolve_ws_language(hass: HomeAssistant, msg: Mapping[str, Any]) -> str:
@@ -780,9 +783,20 @@ def _make_oneshot_handler(
         connection: websocket_api.ActiveConnection,
         msg: dict[str, Any],
     ) -> None:
+        if spec.require_admin and not _connection_is_admin(connection):
+            _send_ws_action_error(
+                hass,
+                connection,
+                msg,
+                websocket_api.ERR_UNAUTHORIZED,
+                command=spec.ws_type,
+            )
+            return
         kwargs = _extract_widget_kwargs(spec, msg)
         connection.send_result(msg["id"], _build_widget_payload(spec, hass, connection, kwargs))
 
+    if spec.require_admin:
+        return websocket_api.require_admin(_handler)
     return _handler
 
 
@@ -795,22 +809,39 @@ def _make_subscribe_handler(
         connection: websocket_api.ActiveConnection,
         msg: dict[str, Any],
     ) -> None:
+        if spec.require_admin and not _connection_is_admin(connection):
+            _send_ws_action_error(
+                hass,
+                connection,
+                msg,
+                websocket_api.ERR_UNAUTHORIZED,
+                command=spec.subscribe_type,
+            )
+            return
         kwargs = _extract_widget_kwargs(spec, msg)
+        msg_id: int = msg["id"]
 
         @callback
         def _build_payload() -> Mapping[str, Any]:
+            if spec.require_admin and not _connection_is_admin(connection):
+                prior = connection.subscriptions.pop(msg_id, None)
+                if prior is not None:
+                    prior()
+                raise Unauthorized
             return _build_widget_payload(spec, hass, connection, kwargs)
 
         subscribe_widget_payload(
             hass,
             connection,
-            msg["id"],
+            msg_id,
             build_payload=_build_payload,
             topics=spec.topics,
             scope_to_room=spec.scope_to_room,
             language=kwargs.get("language"),
         )
 
+    if spec.require_admin:
+        return websocket_api.require_admin(_handler)
     return _handler
 
 

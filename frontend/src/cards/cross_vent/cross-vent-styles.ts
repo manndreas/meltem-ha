@@ -1001,9 +1001,11 @@ export const CROSS_VENT_CARD_STYLES = css`
     .mv-cv-preset-btn.is-selected,
     .mv-cv-role-btn.role-supply.is-active,
     .mv-cv-role-btn.role-extract.is-active {
+      forced-color-adjust: none;
       background: Highlight;
       color: HighlightText;
       border-color: Highlight;
+      box-shadow: none;
     }
 
     .mv-cv-suggestion-btn.is-selected ha-icon,

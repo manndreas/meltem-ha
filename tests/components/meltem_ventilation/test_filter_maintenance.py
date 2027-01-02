@@ -443,6 +443,8 @@ async def test_persistence_roundtrip_and_remove(hass: HomeAssistant) -> None:
     assert store.is_check_acknowledged("living_room", threshold_days=182, current_days=120) is True
 
     reset_time = datetime(2026, 9, 1, 9, 15, tzinfo=_CET_PLUS_2)
+    assert store.observe_days("living_room", 365, now=reset_time) is False
+    assert store.is_check_acknowledged("living_room", threshold_days=182, current_days=120) is True
     assert store.observe_days("living_room", 365, now=reset_time) is True
     assert store.is_check_acknowledged("living_room") is False
     await store.async_flush()
@@ -641,7 +643,10 @@ def test_observe_days_debouncing_glitch_rejection_reset_trimming_and_closed_guar
     assert mock_store.async_delay_save.call_count == 2
     assert events == []
 
-    # Reset jump records history, clears acknowledgement, notifies listener
+    # Reset jump requires two consecutive confirmed samples before recording history.
+    assert store.observe_days("room", 365) is False
+    assert store.history("room") == ()
+    assert events == []
     assert store.observe_days("room", 365) is True
     assert events == ["room"]
     latest = store.last_change("room")
@@ -651,10 +656,11 @@ def test_observe_days_debouncing_glitch_rejection_reset_trimming_and_closed_guar
         new_remaining_days=365,
     )
 
-    # Repeated resets trim history to MAX_HISTORY_PER_UNIT
+    # Repeated confirmed resets trim history to MAX_HISTORY_PER_UNIT
     for index in range(MAX_HISTORY_PER_UNIT + 3):
         assert store.observe_days("room", 50) is False
         naive_ts = datetime(2026, 10, 1, 0, index)
+        assert store.observe_days("room", 365, now=naive_ts) is False
         assert store.observe_days("room", 365, now=naive_ts) is True
     assert len(store.history("room")) == MAX_HISTORY_PER_UNIT
     assert store.history("room")[0].changed_at == (
@@ -847,6 +853,7 @@ async def test_diagnostics_filtering_pruning_and_detachment() -> None:
     store.observe_days("empty_history_room", 200)
     store.observe_days("living_room", 100)
     store.observe_days("living_room", 365, now=datetime(2026, 8, 1, 12, 0, tzinfo=UTC))
+    store.observe_days("living_room", 365, now=datetime(2026, 8, 1, 12, 0, tzinfo=UTC))
     ack_iso = await store.async_acknowledge_check(
         "living_room",
         current_days=180,
@@ -923,3 +930,94 @@ async def test_coordinator_acknowledge_filter_check_error_and_offline_paths(
         assert store.unit_lifecycle("unit_1").check_acknowledged_days is None
     finally:
         await coordinator.async_shutdown()
+
+
+async def test_two_sample_confirmation_blocks_single_sample_zero_and_spike_glitches() -> None:
+    """Single-sample 0->240 or upward glitches must never log fake filter replacements."""
+    store = FilterMaintenanceStore(_make_store(), None)
+    events: list[str | None] = []
+    store.add_listener(events.append)
+
+    # Cold-boot cache glitch: 0 -> 240 -> 240 must NOT log a replacement.
+    assert store.observe_days("cold_boot", 0) is False
+    assert store.unit_lifecycle("cold_boot").last_observed_days is None
+    assert store.observe_days("cold_boot", 240) is False
+    assert store.observe_days("cold_boot", 240) is False
+    assert store.unit_lifecycle("cold_boot").last_observed_days == 240
+    assert store.history("cold_boot") == ()
+
+    # Mid-lifecycle transient zero glitch: 240 -> 0 -> 240 -> 240 must NOT log a replacement.
+    assert store.observe_days("mid_zero", 240) is False
+    assert store.observe_days("mid_zero", 0) is False
+    assert store.unit_lifecycle("mid_zero").last_observed_days == 240
+    assert store.observe_days("mid_zero", 240) is False
+    assert store.observe_days("mid_zero", 240) is False
+    assert store.history("mid_zero") == ()
+
+    # Single-sample upward spike glitch: 120 -> 365 -> 120 keeps ack and logs no history.
+    assert store.observe_days("spike", 120) is False
+    await store.async_acknowledge_check("spike", current_days=120)
+    assert store.observe_days("spike", 365) is False
+    assert store.unit_lifecycle("spike").last_observed_days == 120
+    assert store.is_check_acknowledged("spike", threshold_days=182, current_days=120) is True
+    assert store.observe_days("spike", 120) is False
+    assert store.history("spike") == ()
+    assert store.is_check_acknowledged("spike", threshold_days=182, current_days=120) is True
+
+    # Wild inconsistent jump (120 -> 365 -> 210) does not confirm 365; requires consistent pair.
+    assert store.observe_days("noisy", 120) is False
+    assert store.observe_days("noisy", 365) is False
+    assert store.observe_days("noisy", 210) is False
+    assert store.history("noisy") == ()
+    assert store.observe_days("noisy", 210) is True
+    latest_noisy = store.last_change("noisy")
+    assert latest_noisy is not None
+    assert latest_noisy.new_remaining_days == 210
+
+    # Midnight crossover during real reset (120 -> 365 -> 364) confirms cleanly.
+    assert store.observe_days("midnight", 120) is False
+    assert store.observe_days("midnight", 365) is False
+    assert store.observe_days("midnight", 364) is True
+    latest_midnight = store.last_change("midnight")
+    assert latest_midnight is not None
+    assert latest_midnight.previous_remaining_days == 120
+    assert latest_midnight.new_remaining_days == 364
+
+    # Natural 1 -> 0 countdown and confirmed 0 -> 0 allow subsequent confirmed reset.
+    assert store.observe_days("natural_zero", 1) is False
+    assert store.observe_days("natural_zero", 0) is False
+    assert store.unit_lifecycle("natural_zero").last_observed_days == 0
+    assert store.observe_days("natural_zero", 365) is False
+    assert store.observe_days("natural_zero", 365) is True
+
+    assert store.observe_days("due_zero", 0) is False
+    assert store.observe_days("due_zero", 0) is False
+    assert store.unit_lifecycle("due_zero").last_observed_days == 0
+    assert store.observe_days("due_zero", 365) is False
+    assert store.observe_days("due_zero", 365) is True
+
+    # Explicit filter_change_due plausibility check on 0-day readings.
+    assert store.observe_days("flag_check", 150) is False
+    assert store.observe_days("flag_check", 0, filter_change_due=False) is False
+    assert store.observe_days("flag_check", 0, filter_change_due=False) is False
+    assert store.unit_lifecycle("flag_check").last_observed_days == 150
+    assert store.observe_days("flag_check", 0, filter_change_due=True) is False
+    assert store.unit_lifecycle("flag_check").last_observed_days == 0
+
+    # Pending glitch trackers are pruned with unknown rooms.
+    assert store.observe_days("orphan", 100) is False
+    assert store.observe_days("orphan", 365) is False
+    assert store.observe_days("orphan_zero", 0) is False
+    assert store.prune_unknown_rooms(("cold_boot",)) is True
+    assert "orphan" not in store._pending_reset_days
+    assert "orphan_zero" not in store._pending_zero_rooms
+
+
+async def test_offline_acknowledge_falls_back_to_last_observed_days() -> None:
+    """Offline ack after a prior observation retains last_observed_days for invalidation."""
+    store = FilterMaintenanceStore(_make_store(), None)
+    store.observe_days("living", 160)
+    await store.async_acknowledge_check("living", current_days=None, threshold_days=182)
+    assert store.unit_lifecycle("living").check_acknowledged_days == 160
+    assert store.is_check_acknowledged("living", threshold_days=182, current_days=150) is True
+    assert store.is_check_acknowledged("living", threshold_days=90, current_days=85) is False

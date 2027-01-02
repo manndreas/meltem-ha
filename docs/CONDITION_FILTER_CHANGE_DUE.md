@@ -31,7 +31,12 @@ are ignored.
 
 Sensors that are disabled, `unavailable`, or `unknown` are skipped during
 evaluation. If no enabled filter sensors with a known state remain in the
-target, `any` fails and `all` passes.
+target, both `any` and `all` fail (`False`).
+
+The integration also provides the sibling **Filter check recommended**
+condition (`meltem_ventilation.filter_check_recommended`), which evaluates each
+targeted unit's **Filter check recommended** binary sensor (enabled by default)
+with the same `behavior`, `for`, and empty-target (`False`) semantics.
 
 ## YAML example
 

@@ -28,7 +28,7 @@ import {
   renderMenuPanel,
   renderPostLoadErrorBanner,
 } from "../chrome.ts";
-import { canNavigateRoom, handleSpaLinkClick, navigateToLovelacePath } from "../shared.ts";
+import { handleSpaLinkClick, navigateToLovelacePath } from "../shared.ts";
 import {
   type GatewayPairingBadge,
   renderReloadBanner,
@@ -37,11 +37,13 @@ import {
 import {
   INTEGRATION_SETTINGS_SECTIONS,
   type IntegrationSettingsSectionId,
+  isUnauthorizedSettingsError,
   orderedDraftRooms,
 } from "./integration-settings-logic.ts";
 import {
   type IntegrationSettingsSectionContext,
   renderIntegrationSettingsSectionBody,
+  safeInternalUrl,
   sectionIcon,
   sectionTitleKey,
 } from "./integration-settings-sections.ts";
@@ -233,6 +235,7 @@ function _renderWorkspaceHeader(
 ): TemplateResult | typeof nothing {
   if (!ctx.showHeader) return nothing;
   const { payload, dirtyCount, lang, t } = ctx;
+  const integrationUrl = safeInternalUrl(payload.integration_url);
   const subtitle =
     roomCount === 0
       ? t("workspace_subtitle_zero")
@@ -258,9 +261,13 @@ function _renderWorkspaceHeader(
             : nothing
         }
         ${
-          payload.integration_url
+          integrationUrl
             ? html`
-                <a class="mv-btn-secondary ig-toolbar-btn" href=${payload.integration_url}>
+                <a
+                  class="mv-btn-secondary ig-toolbar-btn"
+                  href=${integrationUrl}
+                  @click=${(ev: MouseEvent) => handleSpaLinkClick(ev, integrationUrl)}
+                >
                   <span>${t("workspace_ha_integration_short")}</span>
                   <ha-icon icon="mdi:open-in-new" aria-hidden="true"></ha-icon>
                 </a>
@@ -712,7 +719,7 @@ function _renderRoomDetailPane(
   };
   if (entryId) scheduleConfig.entry_id = entryId;
 
-  const deviceUrl = canNavigateRoom(room.device_url, false) ? room.device_url.trim() : null;
+  const deviceUrl = safeInternalUrl(room.device_url);
   const showOpenRoom = Boolean(canOpenRoom && hubUnit?.room_path);
   const isSettingsSubpage = resolvedSubpage !== "schedule";
   const unitAvailable = hubUnit ? hubUnit.available : true;
@@ -857,7 +864,49 @@ function _renderRoomDetailPane(
   `;
 }
 
+export interface AdminRequiredCardOptions {
+  readonly showHeader: boolean;
+  readonly title: string;
+  readonly message: string;
+}
+
+/** Render a calm administrator-required notice without exposing settings or a futile retry loop. */
+export function renderAdminRequiredCard(opts: AdminRequiredCardOptions): TemplateResult {
+  return html`
+    <ha-card class="is-chrome-state">
+      <div class="mv-stack">
+        ${
+          opts.showHeader
+            ? html`
+                <div class="mv-card-header">
+                  <div class="mv-card-header-start">
+                    <span class="mv-icon-badge is-primary" aria-hidden="true">
+                      <ha-icon icon="mdi:cog-outline" aria-hidden="true"></ha-icon>
+                    </span>
+                    <h2 class="mv-card-title">${opts.title}</h2>
+                  </div>
+                </div>
+              `
+            : nothing
+        }
+        ${renderAlertRow({
+          severity: "info",
+          icon: "mdi:lock-outline",
+          title: opts.message,
+        })}
+      </div>
+    </ha-card>
+  `;
+}
+
 export function renderSettingsWorkspace(ctx: SettingsWorkspaceRenderContext): TemplateResult {
+  if (isUnauthorizedSettingsError(ctx.widgetError, ctx.hass)) {
+    return renderAdminRequiredCard({
+      showHeader: ctx.showHeader,
+      title: ctx.t("workspace_title"),
+      message: ctx.t("readonly_admin_hint"),
+    });
+  }
   const orderedRooms = orderedDraftRooms(ctx.payload, ctx.draft);
   const resolvedNode = resolveWorkspaceNode(ctx.activeNode, orderedRooms);
   const hubByKey = new Map<string, DeviceConfigHubUnitPayload>();

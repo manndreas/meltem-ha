@@ -607,6 +607,9 @@ class TestDescriptionMetadata:
     def test_entity_category(self, key: str, entity_category: EntityCategory | None) -> None:
         assert _DESCRIPTIONS[key].entity_category is entity_category
 
+    def test_filter_check_recommended_is_enabled_by_default(self) -> None:
+        assert FILTER_CHECK_RECOMMENDED_DESCRIPTION.entity_registry_enabled_default is True
+
     def test_removed_sensors_are_absent(self) -> None:
         removed = {"current_level", "average_air_flow", "software_version"}
         assert removed.isdisjoint(_DESCRIPTIONS)

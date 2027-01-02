@@ -1016,9 +1016,11 @@ export const MV_BUTTON_STYLES = css`
     }
 
     .mv-btn-primary {
+      forced-color-adjust: none;
       background: Highlight;
       color: HighlightText;
       border-color: Highlight;
+      box-shadow: none;
     }
 
     .mv-btn-primary ha-icon {
@@ -1031,9 +1033,11 @@ export const MV_BUTTON_STYLES = css`
     button.mv-btn-secondary[aria-pressed="true"],
     button.mv-icon-btn.is-active,
     button.mv-icon-btn[aria-pressed="true"] {
+      forced-color-adjust: none;
       background: Highlight;
       color: HighlightText;
       border-color: Highlight;
+      box-shadow: none;
     }
 
     button.mv-btn-tonal.is-active ha-icon,
@@ -1046,12 +1050,24 @@ export const MV_BUTTON_STYLES = css`
     }
 
     .mv-btn-primary:disabled,
+    button.mv-btn-tonal:disabled,
+    button.mv-btn-secondary:disabled,
+    button.mv-icon-btn:disabled,
     .mv-btn-tonal:disabled,
     .mv-btn-secondary:disabled,
     .mv-icon-btn:disabled {
+      forced-color-adjust: auto;
+      background: ButtonFace;
       border-color: GrayText;
       color: GrayText;
       opacity: 1;
+    }
+
+    .mv-btn-primary:disabled ha-icon,
+    button.mv-btn-tonal:disabled ha-icon,
+    button.mv-btn-secondary:disabled ha-icon,
+    button.mv-icon-btn:disabled ha-icon {
+      color: GrayText;
     }
   }
 
@@ -1162,9 +1178,11 @@ export const MV_SEGMENTED_STYLES = css`
     button.mv-seg-btn.is-active,
     button.mv-seg-btn[aria-selected="true"],
     button.mv-seg-btn[aria-pressed="true"] {
+      forced-color-adjust: none;
       background: Highlight;
       color: HighlightText;
       border-color: Highlight;
+      box-shadow: none;
     }
 
     button.mv-seg-btn.is-active ha-icon,
@@ -1173,9 +1191,17 @@ export const MV_SEGMENTED_STYLES = css`
       color: HighlightText;
     }
 
+    button.mv-seg-btn:disabled,
     .mv-seg-btn:disabled {
+      forced-color-adjust: auto;
+      background: ButtonFace;
+      border-color: GrayText;
       color: GrayText;
       opacity: 1;
+    }
+
+    button.mv-seg-btn:disabled ha-icon {
+      color: GrayText;
     }
   }
 
@@ -1419,6 +1445,7 @@ export const MV_CHIP_STYLES = css`
   }
 
   .mv-chip-truncate {
+    display: block;
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -1623,9 +1650,11 @@ export const MV_CHIP_STYLES = css`
     }
 
     .mv-chip.is-active {
+      forced-color-adjust: none;
       background: Highlight;
       color: HighlightText;
       border-color: Highlight;
+      box-shadow: none;
     }
 
     .mv-chip.is-active ha-icon {
@@ -1634,9 +1663,16 @@ export const MV_CHIP_STYLES = css`
 
     button.mv-chip:disabled,
     .mv-chip-main:disabled {
+      forced-color-adjust: auto;
+      background: ButtonFace;
       border-color: GrayText;
       color: GrayText;
       opacity: 1;
+    }
+
+    button.mv-chip:disabled ha-icon,
+    .mv-chip-main:disabled ha-icon {
+      color: GrayText;
     }
   }
 
@@ -1819,9 +1855,11 @@ export const MV_MENU_STYLES = css`
 
     .mv-menu-item.is-active,
     .mv-menu-item[aria-checked="true"] {
+      forced-color-adjust: none;
       background: Highlight;
       color: HighlightText;
       border: 1px solid Highlight;
+      box-shadow: none;
     }
 
     .mv-menu-item.is-active ha-icon,
@@ -1833,8 +1871,17 @@ export const MV_MENU_STYLES = css`
 
     .mv-menu-item:disabled,
     .mv-menu-item[aria-disabled="true"] {
+      forced-color-adjust: auto;
+      background: Canvas;
       color: GrayText;
       opacity: 1;
+    }
+
+    .mv-menu-item:disabled ha-icon,
+    .mv-menu-item[aria-disabled="true"] ha-icon,
+    .mv-menu-item:disabled .mv-menu-item-meta,
+    .mv-menu-item[aria-disabled="true"] .mv-menu-item-meta {
+      color: GrayText;
     }
 
     .mv-menu-divider {
@@ -2395,9 +2442,11 @@ export const MV_COUPLING_BRACKET_STYLES = css`
     }
 
     .mv-coupling-bracket.is-linked .mv-coupling-bracket-node {
+      forced-color-adjust: none;
       background: Highlight;
       border-color: Highlight;
       color: HighlightText;
+      box-shadow: none;
     }
 
     .mv-coupling-bracket:disabled,
@@ -2407,6 +2456,8 @@ export const MV_COUPLING_BRACKET_STYLES = css`
 
     .mv-coupling-bracket:disabled .mv-coupling-bracket-node,
     .mv-coupling-bracket.is-locked .mv-coupling-bracket-node {
+      forced-color-adjust: auto;
+      background: ButtonFace;
       border-color: GrayText;
       color: GrayText;
     }

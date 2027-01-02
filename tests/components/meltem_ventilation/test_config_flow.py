@@ -812,7 +812,7 @@ class TestConfigFlowProfiles:
         entry = _flow_entry(result)
         (unit,) = _units(entry)
         assert unit.subentry_type == SUBENTRY_TYPE_UNIT
-        assert (unit.title, unit.unique_id) == ("Meltem M-WRG-II (R000001)", "2")
+        assert (unit.title, unit.unique_id) == ("Meltem M-WRG-II", "2")
         assert dict(unit.data) == {
             "key": "slave_2",
             "slave": 2,
@@ -869,9 +869,7 @@ class TestConfigFlowProfiles:
         assert result.get("type") == FlowResultType.CREATE_ENTRY
         (unit,) = _units(_flow_entry(result))
         assert unit.data["profile"] == ("ii_f" if action == "correct" else "s_f")
-        assert unit.title == (
-            "Meltem M-WRG-II (R000001)" if action == "correct" else "Meltem M-WRG-S (R000001)"
-        )
+        assert unit.title == ("Meltem M-WRG-II" if action == "correct" else "Meltem M-WRG-S")
 
     async def test_setup_warns_when_default_conflicts_with_older_family(
         self, hass: HomeAssistant

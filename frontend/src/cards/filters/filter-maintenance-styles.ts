@@ -999,6 +999,7 @@ export const FILTER_MAINTENANCE_CARD_STYLES = css`
 
     .fm-bar-fill,
     .fm-bar-fill.due {
+      forced-color-adjust: none;
       background: Highlight;
     }
 

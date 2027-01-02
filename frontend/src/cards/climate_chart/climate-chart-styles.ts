@@ -1097,9 +1097,11 @@ export const CLIMATE_CHART_STYLES = css`
     }
 
     .mc-tab.is-active {
+      forced-color-adjust: none;
       background: Highlight;
       color: HighlightText;
       border-color: Highlight;
+      box-shadow: none;
     }
 
     .mc-tab.is-active .mc-tab-label,

@@ -711,10 +711,11 @@ def default_room_name(
 ) -> str:
     """Return a distinct initial device name based on the selected model family."""
 
+    # Never embed app_setup_code (Rxxxxxx) in user-visible default names: setup codes are
+    # pairing credentials and must not propagate into entity IDs or non-admin WS payloads.
+    del app_setup_code
     family = profile_label(profile).split(" (", 1)[0]
     base = f"Meltem {family}"
-    if (setup_code := opt_str(app_setup_code)) is not None:
-        base = f"{base} ({setup_code})"
     name = base
     number = 2
     while name in used_names:

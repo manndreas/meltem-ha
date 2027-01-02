@@ -422,6 +422,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Scoped IPv6 diagnostics redaction:** Fixed a Python 3.14.4
   `AddressValueError` when redacting link-local IPv6 gateway hosts with zone
   IDs (such as `fe80::1%eth0`) in diagnostics downloads.
+- **Schedule, self-test, soft-reboot & shutdown safety:** Prevented automatic
+  retries on non-idempotent schedule and gateway node commands, switched
+  schedule switchpoint edits to add-before-delete with rollback on failure,
+  added clean Home Assistant shutdown handling for active self-tests and
+  uncommitted unit pairing, shielded gateway soft-reboot disconnect and
+  self-test airflow restoration against cancellation, and blocked unbalanced
+  airflow or cross-ventilation commands when units are offline or in frost
+  protection.
+- **Access control & privacy hardening:** Restricted integration-settings
+  WebSocket queries and subscriptions to administrators, hid administrator
+  gateway and unit metadata from non-admin System Health views, removed unit
+  setup codes from default device names, validated internal settings links, and
+  fixed saving integration settings when custom filter reminder days are
+  disabled.
+- **Heat-recovery physics, filter history & blueprints:** Accounted for cold
+  outdoor infiltration air in heat-loss and heat-recovery efficiency during
+  unbalanced frost-protection operation, preserved last valid absolute humidity
+  during partial poll errors, required two consecutive readings before logging
+  an automatic filter replacement, enabled **Filter check recommended** by
+  default so the built-in filter check trigger works immediately, fixed
+  contradictory filter-check acknowledgement attributes, and hardened all four
+  automation blueprints against Home Assistant restarts and temporary sensor
+  outages.
+- **High-contrast visibility, theme reactivity & layout fixes:** Fixed
+  black-on-black active controls and weekly schedule blocks in Windows High
+  Contrast mode, ensured dashboard cards react to in-place theme and locale
+  updates, restored multi-unit Card Picker previews for single-room cards, and
+  fixed mid-letter text clipping and unnecessary room-name truncation in
+  climate and settings cards.
 
 ## [6.0.2] - 2026-12-18
 

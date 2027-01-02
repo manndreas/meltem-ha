@@ -158,13 +158,13 @@ _DEVICE_SWITCH_ROOM = RoomConfig(key="unit_1", name="Unit 1", profile="ii_fc_voc
 # Exact default-enabled and default-disabled entity counts per profile.
 # Updating these budgets requires an intentional review of recorder impact.
 _EXPECTED_PROFILE_COUNTS: dict[str, tuple[int, int]] = {
-    "s_plain": (15, 39),
-    "s_f": (21, 54),
-    "s_fc": (22, 57),
-    "ii_plain": (15, 44),
-    "ii_f": (21, 59),
-    "ii_fc": (22, 62),
-    "ii_fc_voc": (23, 68),
+    "s_plain": (16, 38),
+    "s_f": (22, 53),
+    "s_fc": (23, 56),
+    "ii_plain": (16, 43),
+    "ii_f": (22, 58),
+    "ii_fc": (23, 61),
+    "ii_fc_voc": (24, 67),
 }
 _EXPECTED_GATEWAY_COUNTS_PLAIN: tuple[int, int] = (4, 19)
 _EXPECTED_GATEWAY_COUNTS_WITH_HUMIDITY: tuple[int, int] = (4, 23)
@@ -178,8 +178,8 @@ _REFERENCE_SIX_UNIT_PROFILES: tuple[tuple[str, str, str, int], ...] = (
     ("unit_5", "Living Room", "ii_fc", 6),
     ("unit_6", "Bedroom", "ii_fc", 7),
 )
-_REFERENCE_SIX_UNIT_ENABLED_TOTAL = 120
-_REFERENCE_SIX_UNIT_DISABLED_TOTAL = 353
+_REFERENCE_SIX_UNIT_ENABLED_TOTAL = 126
+_REFERENCE_SIX_UNIT_DISABLED_TOTAL = 347
 _ACTIVE_24H_STATE_WRITE_BUDGET = 6_500
 
 # High-churn, secondary config, derived, or optional entities that stay disabled by default.
@@ -205,7 +205,6 @@ _MUST_BE_DISABLED_BY_DEFAULT: frozenset[str] = frozenset(
         "rf_signal_strength",
         "last_successful_update",
         "last_filter_change",
-        "filter_check_recommended",
         "modbus_slave_id",
         "app_setup_code",
         "rf_comm_status",

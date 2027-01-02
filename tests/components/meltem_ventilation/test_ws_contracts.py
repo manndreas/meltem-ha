@@ -1282,8 +1282,10 @@ async def _setup_rich_meltem_entry(
     filter_store = await FilterMaintenanceStore.async_create(hass, entry.entry_id)
     filter_store.observe_days("slave_2", 10, now=ts)
     filter_store.observe_days("slave_2", 365, now=ts)
+    filter_store.observe_days("slave_2", 365, now=ts)
     await filter_store.async_acknowledge_check("slave_2", current_days=14, now=ts)
     filter_store.observe_days("slave_3", 5, now=ts)
+    filter_store.observe_days("slave_3", 360, now=ts)
     filter_store.observe_days("slave_3", 360, now=ts)
     coord.filter_maintenance = filter_store
     _attach_rich_self_test_runner(coord, ts_iso=ts.isoformat())

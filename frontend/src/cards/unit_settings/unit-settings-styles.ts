@@ -1335,6 +1335,7 @@ export const UNIT_SETTINGS_STYLES = css`
     }
 
     .us-temp-fill {
+      forced-color-adjust: none;
       background: Highlight;
     }
 
@@ -1353,6 +1354,7 @@ export const UNIT_SETTINGS_STYLES = css`
 
     .us-live-dot.is-active,
     .us-dirty-dot {
+      forced-color-adjust: none;
       border-color: Highlight;
       background: Highlight;
     }

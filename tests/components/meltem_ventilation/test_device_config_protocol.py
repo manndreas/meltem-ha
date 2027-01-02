@@ -1156,7 +1156,7 @@ class TestScheduleProtocolClient:
             (REGISTER_SCHEDULE_COMMAND, SCHEDULE_COMMAND_EDIT),
         ]
 
-        # 3) EDIT with changed timestamp executes DELETE (2) + ADD (4).
+        # 3) EDIT with changed timestamp executes ADD (4) BEFORE verifying and deleting old slot.
         writes.clear()
         await client.edit_schedule_point(
             _II_PLAIN,
@@ -1168,10 +1168,7 @@ class TestScheduleProtocolClient:
             # Pre-mutation 1-slot READ
             (49011, 0),
             (REGISTER_SCHEDULE_COMMAND, SCHEDULE_COMMAND_READ),
-            # DELETE old slot
-            (49011, 0),
-            (REGISTER_SCHEDULE_COMMAND, SCHEDULE_COMMAND_DELETE),
-            # ADD new switchpoint
+            # ADD new switchpoint first (original remains intact if ADD fails)
             (49011, 0),
             (49012, 2),
             (49013, 19),
@@ -1180,6 +1177,12 @@ class TestScheduleProtocolClient:
             (49016, 229),
             (49017, 0),
             (REGISTER_SCHEDULE_COMMAND, SCHEDULE_COMMAND_ADD),
+            # Re-verify old slot still holds original timestamp before DELETE
+            (49011, 0),
+            (REGISTER_SCHEDULE_COMMAND, SCHEDULE_COMMAND_READ),
+            # DELETE old slot
+            (49011, 0),
+            (REGISTER_SCHEDULE_COMMAND, SCHEDULE_COMMAND_DELETE),
         ]
 
         # 4) EDIT / DELETE reject expected_timestamp mismatch without mutating.
@@ -1271,7 +1274,93 @@ class TestScheduleProtocolClient:
         with pytest.raises(MeltemUnsupportedSettingError, match="rejected"):
             await client.delete_schedule_point(_II_PLAIN, 0)
 
-    async def test_edit_schedule_timestamp_move_rolls_back_on_add_failure(
+    async def test_edit_schedule_timestamp_move_prefers_add_before_delete_and_handles_shift(
+        self,
+        client: MeltemModbusClient,
+        unit: MockModbusUnit,
+        writes: list[WriteEvent],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        # Moving to an EARLIER timestamp shifts the original slot from slot -> slot + 1.
+        schedule_rows: dict[int, list[int]] = {
+            0: [0, 0, 7, 0, 3, 228, 0],
+            1: [1, 2, 14, 0, 3, 229, 0],
+        }
+        selected_slot = 0
+        last_cmd = SCHEDULE_COMMAND_READ
+        staged_fields: dict[int, int] = {}
+        original_write = unit.write_register
+
+        async def _write(addr: int, value: int) -> None:
+            nonlocal selected_slot, last_cmd
+            await original_write(addr, value)
+            if addr == REGISTER_SCHEDULE_SLOT:
+                selected_slot = value
+            if 49011 <= addr <= 49017:
+                staged_fields[addr] = value
+            if addr == REGISTER_SCHEDULE_COMMAND:
+                last_cmd = value
+                if value == SCHEDULE_COMMAND_ADD:
+                    items = [(r[1], r[2], r[3], r[4], r[5], r[6]) for r in schedule_rows.values()]
+                    items.append(
+                        (
+                            staged_fields[49012],
+                            staged_fields[49013],
+                            staged_fields[49014],
+                            staged_fields[49015],
+                            staged_fields[49016],
+                            staged_fields[49017],
+                        )
+                    )
+                    items.sort(key=lambda item: (item[0], item[1], item[2]))
+                    schedule_rows.clear()
+                    for idx, item in enumerate(items):
+                        schedule_rows[idx] = [idx, *item]
+                elif value == SCHEDULE_COMMAND_DELETE:
+                    remaining = [
+                        row for idx, row in sorted(schedule_rows.items()) if idx != selected_slot
+                    ]
+                    schedule_rows.clear()
+                    for idx, row in enumerate(remaining):
+                        schedule_rows[idx] = [idx, *row[1:]]
+
+        async def _read(addr: int, count: int) -> list[int]:
+            if addr == REGISTER_SCHEDULE_COMMAND and count == 3:
+                return [last_cmd, 3, 0]
+            if addr == REGISTER_SCHEDULE_SLOT and count == 7:
+                return list(schedule_rows[selected_slot])
+            raise AssertionError(f"Unexpected read {(addr, count)}")
+
+        monkeypatch.setattr(unit, "write_register", _write)
+        monkeypatch.setattr(unit, "read_holding_registers", _read)
+
+        # Move slot 1 (Wed 14:00) -> Mon 06:00 (earlier than both slots, shifts old slot to 2).
+        await client.edit_schedule_point(
+            _II_PLAIN,
+            1,
+            ScheduleSwitchPoint(1, 0, 6, 0, "high"),
+            expected_timestamp=(2, 14, 0),
+        )
+        assert schedule_rows == {
+            0: [0, 0, 6, 0, 3, 230, 0],
+            1: [1, 0, 7, 0, 3, 228, 0],
+        }
+        cmd_writes = [
+            val for addr, val in _holding_writes(writes) if addr == REGISTER_SCHEDULE_COMMAND
+        ]
+        assert cmd_writes == [
+            SCHEDULE_COMMAND_READ,
+            SCHEDULE_COMMAND_ADD,
+            SCHEDULE_COMMAND_READ,
+            SCHEDULE_COMMAND_DELETE,
+        ]
+        # Verify the post-ADD DELETE targeted shifted slot 2.
+        slot_writes = [
+            val for addr, val in _holding_writes(writes) if addr == REGISTER_SCHEDULE_SLOT
+        ]
+        assert slot_writes[-1] == 2
+
+    async def test_edit_schedule_add_failure_or_cancel_never_deletes_original_slot(
         self,
         client: MeltemModbusClient,
         unit: MockModbusUnit,
@@ -1279,18 +1368,7 @@ class TestScheduleProtocolClient:
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         last_cmd = SCHEDULE_COMMAND_READ
-        add_attempts = 0
         original_write = unit.write_register
-
-        async def _write_with_add_fail(addr: int, value: int) -> None:
-            nonlocal last_cmd, add_attempts
-            await original_write(addr, value)
-            if addr == REGISTER_SCHEDULE_COMMAND:
-                last_cmd = value
-                if value == SCHEDULE_COMMAND_ADD:
-                    add_attempts += 1
-                    if add_attempts == 1:
-                        raise IllegalDataValueError()
 
         async def _read(addr: int, count: int) -> list[int]:
             if addr == REGISTER_SCHEDULE_COMMAND and count == 3:
@@ -1299,41 +1377,162 @@ class TestScheduleProtocolClient:
                 return [0, 0, 8, 0, 3, 228, 0]
             raise AssertionError(f"Unexpected read {(addr, count)}")
 
-        monkeypatch.setattr(unit, "write_register", _write_with_add_fail)
         monkeypatch.setattr(unit, "read_holding_registers", _read)
 
-        # First ADD fails -> rollback ADD re-inserts original point (Mon 08:00 LOW) before re-raising.
-        with pytest.raises(MeltemUnsupportedSettingError):
-            await client.edit_schedule_point(
+        for failure in (
+            IllegalDataValueError(),
+            ModbusTimeoutError("silent"),
+            asyncio.CancelledError(),
+        ):
+            writes.clear()
+
+            async def _fail_on_add(addr: int, value: int, *, _err: BaseException = failure) -> None:
+                nonlocal last_cmd
+                await original_write(addr, value)
+                if addr == REGISTER_SCHEDULE_COMMAND:
+                    last_cmd = value
+                    if value == SCHEDULE_COMMAND_ADD:
+                        raise _err
+
+            monkeypatch.setattr(unit, "write_register", _fail_on_add)
+            expected_exc: type[BaseException] = (
+                asyncio.CancelledError
+                if isinstance(failure, asyncio.CancelledError)
+                else MeltemModbusError
+            )
+            with pytest.raises(expected_exc):
+                await client.edit_schedule_point(
+                    _II_PLAIN,
+                    0,
+                    ScheduleSwitchPoint(0, 2, 18, 30, "high"),
+                    expected_timestamp=(0, 8, 0),
+                )
+            cmd_writes = [
+                val for addr, val in _holding_writes(writes) if addr == REGISTER_SCHEDULE_COMMAND
+            ]
+            assert SCHEDULE_COMMAND_DELETE not in cmd_writes
+            assert cmd_writes == [SCHEDULE_COMMAND_READ, SCHEDULE_COMMAND_ADD]
+
+    async def test_edit_schedule_shields_post_add_delete_from_cancellation(
+        self,
+        client: MeltemModbusClient,
+        unit: MockModbusUnit,
+        writes: list[WriteEvent],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        last_cmd = SCHEDULE_COMMAND_READ
+        delete_started = asyncio.Event()
+        release_delete = asyncio.Event()
+        original_write = unit.write_register
+
+        async def _write(addr: int, value: int) -> None:
+            nonlocal last_cmd
+            await original_write(addr, value)
+            if addr == REGISTER_SCHEDULE_COMMAND:
+                last_cmd = value
+                if value == SCHEDULE_COMMAND_DELETE:
+                    delete_started.set()
+                    await release_delete.wait()
+
+        async def _read(addr: int, count: int) -> list[int]:
+            if addr == REGISTER_SCHEDULE_COMMAND and count == 3:
+                return [last_cmd, 3, 0]
+            if addr == REGISTER_SCHEDULE_SLOT and count == 7:
+                return [0, 0, 8, 0, 3, 228, 0]
+            raise AssertionError(f"Unexpected read {(addr, count)}")
+
+        monkeypatch.setattr(unit, "write_register", _write)
+        monkeypatch.setattr(unit, "read_holding_registers", _read)
+
+        task = asyncio.create_task(
+            client.edit_schedule_point(
                 _II_PLAIN,
                 0,
                 ScheduleSwitchPoint(0, 2, 18, 30, "high"),
                 expected_timestamp=(0, 8, 0),
             )
-        assert add_attempts == 2
-        # Rollback wrote original weekday=0, hour=8, minute=0, value_1=228 before second ADD.
+        )
+        await asyncio.wait_for(delete_started.wait(), 5)
+        task.cancel()
+        await asyncio.sleep(0)
+        release_delete.set()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(task, 5)
         cmd_writes = [
             val for addr, val in _holding_writes(writes) if addr == REGISTER_SCHEDULE_COMMAND
         ]
         assert cmd_writes == [
             SCHEDULE_COMMAND_READ,
+            SCHEDULE_COMMAND_ADD,
+            SCHEDULE_COMMAND_READ,
             SCHEDULE_COMMAND_DELETE,
-            SCHEDULE_COMMAND_ADD,
-            SCHEDULE_COMMAND_ADD,
         ]
-        # Original error still propagates even when rollback ADD also fails.
-        add_attempts = 0
 
-        async def _fail_both_adds(addr: int, value: int) -> None:
-            nonlocal last_cmd, add_attempts
+    async def test_edit_schedule_capacity_fallback_succeeds_and_rolls_back_on_error(
+        self,
+        client: MeltemModbusClient,
+        unit: MockModbusUnit,
+        writes: list[WriteEvent],
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        state = SimpleNamespace(last_cmd=SCHEDULE_COMMAND_READ, add_calls=0, deleted=False)
+        original_write = unit.write_register
+        fail_add_from: list[int] = []
+
+        async def _write(addr: int, value: int) -> None:
             await original_write(addr, value)
-            if addr == REGISTER_SCHEDULE_COMMAND:
-                last_cmd = value
-                if value == SCHEDULE_COMMAND_ADD:
-                    add_attempts += 1
+            if addr != REGISTER_SCHEDULE_COMMAND:
+                return
+            state.last_cmd = value
+            if value == SCHEDULE_COMMAND_DELETE:
+                state.deleted = True
+            elif value == SCHEDULE_COMMAND_ADD:
+                state.add_calls += 1
+                if fail_add_from and state.add_calls >= fail_add_from[0]:
                     raise IllegalDataValueError()
 
-        monkeypatch.setattr(unit, "write_register", _fail_both_adds)
+        async def _read(addr: int, count: int) -> list[int]:
+            if addr == REGISTER_SCHEDULE_COMMAND and count == 3:
+                result = 1 if (state.last_cmd == SCHEDULE_COMMAND_ADD and not state.deleted) else 0
+                return [state.last_cmd, 3, result]
+            if addr == REGISTER_SCHEDULE_SLOT and count == 7:
+                return [0, 0, 8, 0, 3, 228, 0]
+            raise AssertionError(f"Unexpected read {(addr, count)}")
+
+        monkeypatch.setattr(unit, "write_register", _write)
+        monkeypatch.setattr(unit, "read_holding_registers", _read)
+
+        # 1) Initial ADD rejected with result=1 -> falls back to DELETE + ADD and succeeds.
+        await client.edit_schedule_point(
+            _II_PLAIN,
+            0,
+            ScheduleSwitchPoint(0, 2, 18, 30, "high"),
+            expected_timestamp=(0, 8, 0),
+        )
+        assert state.add_calls == 2
+        assert [
+            val for addr, val in _holding_writes(writes) if addr == REGISTER_SCHEDULE_COMMAND
+        ] == [
+            SCHEDULE_COMMAND_READ,
+            SCHEDULE_COMMAND_ADD,
+            SCHEDULE_COMMAND_DELETE,
+            SCHEDULE_COMMAND_ADD,
+        ]
+
+        # 2) Fallback ADD failure rolls back original switchpoint and propagates error.
+        writes.clear()
+        state.add_calls = 0
+        state.deleted = False
+        fail_add_from[:] = [2]
+        orig_write_hook = _write
+
+        async def _fail_only_second_add(addr: int, value: int) -> None:
+            if addr == REGISTER_SCHEDULE_COMMAND and value == SCHEDULE_COMMAND_ADD:
+                fail_add_from[:] = [2] if state.add_calls == 1 else []
+            await orig_write_hook(addr, value)
+
+        monkeypatch.setattr(unit, "write_register", _fail_only_second_add)
         with pytest.raises(MeltemUnsupportedSettingError):
             await client.edit_schedule_point(
                 _II_PLAIN,
@@ -1341,7 +1540,161 @@ class TestScheduleProtocolClient:
                 ScheduleSwitchPoint(0, 2, 18, 30, "high"),
                 expected_timestamp=(0, 8, 0),
             )
-        assert add_attempts == 2
+        assert state.add_calls == 3
+
+        # 3) Rollback failure logs a warning and still propagates the original error.
+        writes.clear()
+        state.add_calls = 0
+        state.deleted = False
+        fail_add_from[:] = [2]
+        monkeypatch.setattr(unit, "write_register", _write)
+        with caplog.at_level("WARNING"), pytest.raises(MeltemUnsupportedSettingError):
+            await client.edit_schedule_point(
+                _II_PLAIN,
+                0,
+                ScheduleSwitchPoint(0, 2, 18, 30, "high"),
+                expected_timestamp=(0, 8, 0),
+            )
+        assert "Failed to roll back schedule switchpoint" in caplog.text
+
+    async def test_edit_schedule_capacity_fallback_shields_rollback_on_cancel(
+        self,
+        client: MeltemModbusClient,
+        unit: MockModbusUnit,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        state = SimpleNamespace(last_cmd=SCHEDULE_COMMAND_READ, add_calls=0, deleted=False)
+        rollback_started = asyncio.Event()
+        release_rollback = asyncio.Event()
+        original_write = unit.write_register
+
+        async def _write(addr: int, value: int) -> None:
+            await original_write(addr, value)
+            if addr != REGISTER_SCHEDULE_COMMAND:
+                return
+            state.last_cmd = value
+            if value == SCHEDULE_COMMAND_DELETE:
+                state.deleted = True
+            elif value == SCHEDULE_COMMAND_ADD:
+                state.add_calls += 1
+                if state.add_calls == 2:
+                    raise asyncio.CancelledError()
+                if state.add_calls == 3:
+                    rollback_started.set()
+                    await release_rollback.wait()
+
+        async def _read(addr: int, count: int) -> list[int]:
+            if addr == REGISTER_SCHEDULE_COMMAND and count == 3:
+                result = 1 if (state.last_cmd == SCHEDULE_COMMAND_ADD and not state.deleted) else 0
+                return [state.last_cmd, 3, result]
+            if addr == REGISTER_SCHEDULE_SLOT and count == 7:
+                return [0, 0, 8, 0, 3, 228, 0]
+            raise AssertionError(f"Unexpected read {(addr, count)}")
+
+        monkeypatch.setattr(unit, "write_register", _write)
+        monkeypatch.setattr(unit, "read_holding_registers", _read)
+
+        edit_task = asyncio.create_task(
+            client.edit_schedule_point(
+                _II_PLAIN,
+                0,
+                ScheduleSwitchPoint(0, 2, 18, 30, "high"),
+                expected_timestamp=(0, 8, 0),
+            )
+        )
+        await asyncio.wait_for(rollback_started.wait(), 5)
+        edit_task.cancel()
+        await asyncio.sleep(0)
+        release_rollback.set()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(edit_task, 5)
+        assert state.add_calls == 3
+
+    async def test_edit_schedule_capacity_fallback_skips_rollback_when_unreachable_or_not_deleted(
+        self,
+        client: MeltemModbusClient,
+        unit: MockModbusUnit,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        state = SimpleNamespace(
+            last_cmd=SCHEDULE_COMMAND_READ,
+            add_calls=0,
+            deleted=False,
+            slot_writes=0,
+            mode="drop",
+        )
+        original_write = unit.write_register
+
+        async def _write(addr: int, value: int) -> None:
+            if state.mode == "pre_delete_slot_fail" and addr == REGISTER_SCHEDULE_SLOT:
+                state.slot_writes += 1
+                if state.slot_writes == 3:
+                    raise IllegalDataAddressError()
+            await original_write(addr, value)
+            if addr != REGISTER_SCHEDULE_COMMAND:
+                return
+            state.last_cmd = value
+            if value == SCHEDULE_COMMAND_DELETE:
+                state.deleted = True
+            elif value == SCHEDULE_COMMAND_ADD:
+                state.add_calls += 1
+                if state.add_calls == 2 and state.mode == "drop":
+                    raise ModbusConnectionError("lost")
+                if state.add_calls == 2 and state.mode == "quarantine":
+                    client._policy._quarantine_read(_II_PLAIN.slave, 1e12)
+                    raise ModbusTimeoutError("silent")
+
+        async def _read(addr: int, count: int) -> list[int]:
+            if addr == REGISTER_SCHEDULE_COMMAND and count == 3:
+                result = 1 if (state.last_cmd == SCHEDULE_COMMAND_ADD and not state.deleted) else 0
+                return [state.last_cmd, 3, result]
+            if addr == REGISTER_SCHEDULE_SLOT and count == 7:
+                return [0, 0, 8, 0, 3, 228, 0]
+            raise AssertionError(f"Unexpected read {(addr, count)}")
+
+        monkeypatch.setattr(unit, "write_register", _write)
+        monkeypatch.setattr(unit, "read_holding_registers", _read)
+
+        # 1) Connection loss skips rollback without retrying ADD.
+        with caplog.at_level("WARNING"), pytest.raises(MeltemConnectionError):
+            await client.edit_schedule_point(
+                _II_PLAIN,
+                0,
+                ScheduleSwitchPoint(0, 2, 18, 30, "high"),
+                expected_timestamp=(0, 8, 0),
+            )
+        assert state.add_calls == 2
+        assert "gateway link is unavailable" in caplog.text
+
+        # 2) Read-quarantined unit skips rollback cleanly.
+        state.mode = "quarantine"
+        state.add_calls = 0
+        state.deleted = False
+        with caplog.at_level("WARNING"), pytest.raises(MeltemModbusError):
+            await client.edit_schedule_point(
+                _II_PLAIN,
+                0,
+                ScheduleSwitchPoint(0, 2, 18, 30, "high"),
+                expected_timestamp=(0, 8, 0),
+            )
+        client._policy.clear_read_quarantine()
+        assert state.add_calls == 2
+        assert "unit reads are quarantined" in caplog.text
+
+        # 3) Failure writing 49011 before DELETE dispatch does not trigger rollback.
+        state.mode = "pre_delete_slot_fail"
+        state.add_calls = 0
+        state.deleted = False
+        state.slot_writes = 0
+        with pytest.raises(MeltemUnsupportedSettingError):
+            await client.edit_schedule_point(
+                _II_PLAIN,
+                0,
+                ScheduleSwitchPoint(0, 2, 18, 30, "high"),
+                expected_timestamp=(0, 8, 0),
+            )
+        assert state.add_calls == 1
 
 
 class TestTimeProgramAndStickySchedulerWrites:

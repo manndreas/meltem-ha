@@ -2,15 +2,23 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import logging
 from collections.abc import Iterable, Mapping
 from typing import TYPE_CHECKING, Any
+from weakref import WeakSet
 
 from homeassistant.config_entries import ConfigSubentry
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.util import dt as dt_util
+from modbus_connection import (
+    ModbusConnectionError,
+    ModbusExceptionError,
+    ModbusProtocolError,
+    ModbusTimeoutError,
+)
 
 from ..coercion import is_strict_int
 from ..const import (
@@ -26,6 +34,7 @@ from ..const import (
     S_PROFILES,
     profile_label,
 )
+from ..device.transport import ReadQuarantinedError
 from ..flow_helpers import new_unit, schedule_reload_if_unmanaged
 from ..gateway_pairing import (
     PairingCodeError,
@@ -37,7 +46,13 @@ from ..gateway_pairing import (
     resolve_gateway_time_settings,
 )
 from ..identifiers import room_identifier, room_identifiers
-from ..modbus_helpers import MeltemModbusError
+from ..modbus_helpers import (
+    MeltemConnectionError,
+    MeltemModbusError,
+    MeltemReadQuarantinedError,
+    MeltemSettingBusyError,
+    MeltemUnsupportedSettingError,
+)
 from ..models import GatewayClockStatus, GatewayIdentityInfo, UnitProbeResult
 from ..units import room_config, unit_rooms, unit_subentries, unit_subentry
 from ..ventilation_concept import CONF_ROOM_VOLUMES, CONF_SURFACE_TEMPERATURE_ENTITIES
@@ -54,6 +69,7 @@ __all__ = [
     "async_start_unit_pairing",
     "async_sync_gateway_time_settings",
     "async_unbind_unit",
+    "is_soft_reboot_in_progress",
     "prepare_unit_pairing_completion",
     "schedule_gateway_clock_refresh",
     "store_gateway_clock_status",
@@ -61,6 +77,16 @@ __all__ = [
 ]
 
 _LOGGER = logging.getLogger(__name__)
+_REBOOTING_COORDINATORS: WeakSet[MeltemDataUpdateCoordinator] = WeakSet()
+
+
+def is_soft_reboot_in_progress(coordinator: object) -> bool:
+    """Return whether a gateway soft-reboot is currently active for ``coordinator``."""
+
+    try:
+        return coordinator in _REBOOTING_COORDINATORS
+    except TypeError:
+        return False
 
 
 def schedule_gateway_clock_refresh(
@@ -115,15 +141,28 @@ async def async_read_gateway_clock_status(
     return status
 
 
-def ensure_no_exclusive_operation(coordinator: MeltemDataUpdateCoordinator) -> None:
-    """Reject gateway maintenance operations while a self-test or pairing session is active."""
+def ensure_no_exclusive_operation(
+    coordinator: MeltemDataUpdateCoordinator,
+    *,
+    allow_awaiting_completion: bool = False,
+    ignore_soft_reboot: bool = False,
+) -> None:
+    """Reject gateway maintenance operations while an exclusive operation is active."""
 
+    if not ignore_soft_reboot and is_soft_reboot_in_progress(coordinator):
+        raise HomeAssistantError(
+            translation_domain=DOMAIN,
+            translation_key="gateway_communication_failed",
+        )
     if coordinator.self_test.is_running:
         raise HomeAssistantError(
             translation_domain=DOMAIN,
             translation_key="self_test_already_running",
         )
-    if coordinator.pairing.is_running:
+    if coordinator.pairing.is_running or (
+        not allow_awaiting_completion
+        and coordinator.pairing.snapshot.status == "awaiting_completion"
+    ):
         raise HomeAssistantError(
             translation_domain=DOMAIN,
             translation_key="pairing_already_running",
@@ -164,20 +203,71 @@ async def async_sync_gateway_time_settings(
     return status
 
 
+def _is_expected_reboot_disconnect(err: MeltemModbusError) -> bool:
+    """Return whether ``err`` reflects an immediate USB/TCP reset during soft-reboot.
+
+    Modbus exception responses (such as 0x02 Illegal Data Address, 0x03 Illegal
+    Data Value, or 0x05 Acknowledge) prove the gateway rejected or did not
+    execute the reset command and must not be treated as success.
+    """
+
+    if isinstance(err, MeltemConnectionError):
+        return True
+    if isinstance(
+        err,
+        (MeltemReadQuarantinedError, MeltemSettingBusyError, MeltemUnsupportedSettingError),
+    ):
+        return False
+    cause = err.__cause__
+    if isinstance(cause, (ModbusExceptionError, ReadQuarantinedError)):
+        return False
+    return isinstance(cause, (ModbusConnectionError, ModbusTimeoutError, ModbusProtocolError))
+
+
+async def _async_shielded_reboot_cleanup(
+    coordinator: MeltemDataUpdateCoordinator,
+    *,
+    needs_disconnect: bool,
+    needs_clear: bool,
+) -> None:
+    """Release the serial FD and clear reboot state even if the caller is cancelled."""
+
+    async def _cleanup() -> None:
+        if needs_disconnect:
+            with contextlib.suppress(MeltemModbusError):
+                await coordinator.client.async_disconnect_gateway()
+        if needs_clear:
+            coordinator.client.clear_after_gateway_reboot()
+
+    cleanup_task: asyncio.Task[None] = asyncio.create_task(_cleanup())
+    cancelled = False
+    while not cleanup_task.done():
+        try:
+            await asyncio.wait({cleanup_task})
+        except asyncio.CancelledError:
+            cancelled = True
+    if cancelled:
+        if not cleanup_task.cancelled():
+            cleanup_task.exception()
+        raise asyncio.CancelledError
+    cleanup_task.result()
+
+
 async def _async_probe_gateway_after_reboot(
     coordinator: MeltemDataUpdateCoordinator,
     *,
     probe_attempts: int,
     probe_interval: float,
-) -> bool | None:
+) -> tuple[bool | None, int | None]:
     """Wait for the gateway to answer uptime after a soft-reboot.
 
-    Returns ``True`` when ready, ``False`` on timeout, or ``None`` if unloading/stopping.
+    Returns ``(True, uptime)`` when ready, ``(False, None)`` on timeout, or
+    ``(None, None)`` if unloading/stopping.
     """
 
     for attempt in range(probe_attempts):
         if coordinator._unloading or coordinator._polling_stopped:
-            return None
+            return None, None
         try:
             uptime = await coordinator.client.async_read_gateway_uptime()
         except MeltemModbusError:
@@ -189,8 +279,40 @@ async def _async_probe_gateway_after_reboot(
             uptime_read = coordinator.optional_gateway_reads.get("uptime")
             if uptime_read is not None and uptime_read.enabled:
                 uptime_read.store_value(uptime)
-            return True
-    return False
+            return True, uptime
+    return False, None
+
+
+async def _async_refresh_after_reboot(
+    coordinator: MeltemDataUpdateCoordinator,
+    *,
+    pre_uptime: int | None,
+    post_uptime: int | None,
+) -> None:
+    """Refresh clock and optional gateway reads once post-reboot readiness is confirmed."""
+
+    if (
+        pre_uptime is not None
+        and post_uptime is not None
+        and post_uptime >= pre_uptime
+        and post_uptime > 30
+    ):
+        _LOGGER.warning(
+            "Meltem gateway uptime did not reset after soft-reboot (before=%ss, after=%ss)",
+            pre_uptime,
+            post_uptime,
+        )
+    coordinator._on_transport_success()
+    try:
+        store_gateway_clock_status(
+            coordinator,
+            await coordinator.client.async_read_gateway_clock_status(),
+        )
+    except MeltemModbusError:
+        schedule_gateway_clock_refresh(coordinator, retry=True)
+    for read in coordinator.optional_gateway_reads.values():
+        read.schedule_retry(0.0)
+    await coordinator._async_read_optional_gateway_values_due()
 
 
 async def async_soft_reboot_gateway(coordinator: MeltemDataUpdateCoordinator) -> None:
@@ -203,44 +325,69 @@ async def async_soft_reboot_gateway(coordinator: MeltemDataUpdateCoordinator) ->
     )
 
     ensure_no_exclusive_operation(coordinator)
+    # Claim the exclusive soft-reboot slot synchronously before awaiting the gateway lock.
+    _REBOOTING_COORDINATORS.add(coordinator)
+    pre_uptime = (
+        coordinator._gateway_clock_status.uptime_seconds
+        if coordinator._gateway_clock_status is not None
+        else None
+    )
     ready = False
-    async with coordinator._gateway_lock:
-        try:
-            await coordinator.client.async_soft_reboot_gateway()
-        except MeltemModbusError as err:
-            _LOGGER.debug(
-                "Gateway soft-reboot write returned %s (expected if USB reset immediately)",
-                err,
-            )
-        with contextlib.suppress(MeltemModbusError):
-            await coordinator.client.async_disconnect_gateway()
-
-        await coordinator._async_sleep(GATEWAY_REBOOT_WAIT_SECONDS)
-        if coordinator._unloading or coordinator._polling_stopped:
-            return
-
-        probe_result = await _async_probe_gateway_after_reboot(
-            coordinator,
-            probe_attempts=GATEWAY_REBOOT_PROBE_ATTEMPTS,
-            probe_interval=GATEWAY_REBOOT_PROBE_INTERVAL_SECONDS,
-        )
-        if probe_result is None:
-            return
-        ready = probe_result
-
-        coordinator.client.clear_after_gateway_reboot()
-        if ready:
-            coordinator._on_transport_success()
+    try:
+        async with coordinator._gateway_lock:
+            ensure_no_exclusive_operation(coordinator, ignore_soft_reboot=True)
+            reboot_sent = False
+            disconnected = False
+            cleared = False
             try:
-                store_gateway_clock_status(
-                    coordinator,
-                    await coordinator.client.async_read_gateway_clock_status(),
+                reboot_sent = True
+                try:
+                    await coordinator.client.async_soft_reboot_gateway()
+                except MeltemModbusError as err:
+                    if not _is_expected_reboot_disconnect(err):
+                        reboot_sent = False
+                        raise HomeAssistantError(
+                            translation_domain=DOMAIN,
+                            translation_key="gateway_communication_failed",
+                        ) from err
+                    _LOGGER.debug(
+                        "Gateway soft-reboot write returned %s (expected if USB reset immediately)",
+                        err,
+                    )
+
+                await _async_shielded_reboot_cleanup(
+                    coordinator, needs_disconnect=True, needs_clear=False
                 )
-            except MeltemModbusError:
-                schedule_gateway_clock_refresh(coordinator, retry=True)
-            for read in coordinator.optional_gateway_reads.values():
-                read.schedule_retry(0.0)
-            await coordinator._async_read_optional_gateway_values_due()
+                disconnected = True
+
+                await coordinator._async_sleep(GATEWAY_REBOOT_WAIT_SECONDS)
+                if coordinator._unloading or coordinator._polling_stopped:
+                    return
+
+                probe_result, post_uptime = await _async_probe_gateway_after_reboot(
+                    coordinator,
+                    probe_attempts=GATEWAY_REBOOT_PROBE_ATTEMPTS,
+                    probe_interval=GATEWAY_REBOOT_PROBE_INTERVAL_SECONDS,
+                )
+                if probe_result is None:
+                    return
+                ready = probe_result
+
+                coordinator.client.clear_after_gateway_reboot()
+                cleared = True
+                if ready:
+                    await _async_refresh_after_reboot(
+                        coordinator, pre_uptime=pre_uptime, post_uptime=post_uptime
+                    )
+            finally:
+                if reboot_sent and (not disconnected or not cleared):
+                    await _async_shielded_reboot_cleanup(
+                        coordinator,
+                        needs_disconnect=not disconnected,
+                        needs_clear=not cleared,
+                    )
+    finally:
+        _REBOOTING_COORDINATORS.discard(coordinator)
 
     coordinator._notify_frontend_diagnostics()
     if not ready:
@@ -277,19 +424,7 @@ async def async_start_unit_pairing(
 ) -> PairingSnapshot:
     """Validate inputs and launch a background RF pairing session."""
 
-    if coordinator.self_test.is_running:
-        raise HomeAssistantError(
-            translation_domain=DOMAIN,
-            translation_key="self_test_already_running",
-        )
-    if (
-        coordinator.pairing.is_running
-        or coordinator.pairing.snapshot.status == "awaiting_completion"
-    ):
-        raise HomeAssistantError(
-            translation_domain=DOMAIN,
-            translation_key="pairing_already_running",
-        )
+    ensure_no_exclusive_operation(coordinator)
 
     effective_series: PairingSeriesChoice = series
     serial_int: int | None = None
@@ -525,7 +660,7 @@ async def async_unbind_unit(
             translation_key="invalid_slave_address",
             translation_placeholders={"slave": str(slave)},
         )
-    ensure_no_exclusive_operation(coordinator)
+    ensure_no_exclusive_operation(coordinator, allow_awaiting_completion=True)
     if coordinator.pairing.snapshot.status == "awaiting_completion":
         if coordinator.pairing.active_or_pending_slave == slave:
             await coordinator.pairing.cancel()

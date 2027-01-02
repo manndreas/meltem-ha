@@ -119,8 +119,10 @@ export const MV_SWITCH_STYLES = css`
     .mv-switch.is-checked,
     .mv-switch.is-compact[aria-checked="true"],
     .mv-switch.is-compact.is-checked {
+      forced-color-adjust: none;
       border-color: Highlight;
       background: Highlight;
+      box-shadow: none;
     }
 
     .mv-switch-thumb,
@@ -135,9 +137,17 @@ export const MV_SWITCH_STYLES = css`
       background: HighlightText;
     }
 
-    .mv-switch:disabled {
+    .mv-switch:disabled,
+    .mv-switch.is-compact:disabled {
+      forced-color-adjust: auto;
+      background: ButtonFace;
       border-color: GrayText;
       opacity: 1;
+    }
+
+    .mv-switch:disabled .mv-switch-thumb,
+    .mv-switch.is-compact:disabled .mv-switch-thumb {
+      background: GrayText;
     }
   }
 

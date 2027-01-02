@@ -730,14 +730,14 @@ class TestUnitMatchingAndRoomBuilders:
         ]
 
     def test_default_room_name(self) -> None:
-        assert default_room_name("ii_fc_voc", "R000001", set()) == "Meltem M-WRG-II (R000001)"
-        assert default_room_name("ii_fc_voc", " R000001 ", set()) == "Meltem M-WRG-II (R000001)"
+        # Setup codes (Rxxxxxx) are never embedded in user-visible default names.
+        assert default_room_name("ii_fc_voc", "R000001", set()) == "Meltem M-WRG-II"
+        assert default_room_name("ii_fc_voc", " R000001 ", set()) == "Meltem M-WRG-II"
         assert default_room_name("s_fc", None, set()) == "Meltem M-WRG-S"
         assert default_room_name("s_fc", "   ", set()) == "Meltem M-WRG-S"
         assert default_room_name("ii_plain", None, {"Meltem M-WRG-II"}) == "Meltem M-WRG-II (2)"
         assert (
-            default_room_name("ii_plain", "R000001", {"Meltem M-WRG-II (R000001)"})
-            == "Meltem M-WRG-II (R000001) (2)"
+            default_room_name("ii_plain", "R000001", {"Meltem M-WRG-II"}) == "Meltem M-WRG-II (2)"
         )
 
     def test_new_unit_assigns_unique_key_and_name(self) -> None:
@@ -803,8 +803,8 @@ class TestUnitMatchingAndRoomBuilders:
         )
 
         assert [room["name"] for room in rooms] == [
-            "Meltem M-WRG-II (R000001)",
-            "Meltem M-WRG-II (R000001) (2)",
+            "Meltem M-WRG-II",
+            "Meltem M-WRG-II (2)",
         ]
 
     def test_build_rooms_from_profiles_generates_unique_keys_for_new_rooms(self) -> None:
@@ -849,7 +849,7 @@ class TestUnitMatchingAndRoomBuilders:
         )
 
         assert [(room["key"], room["slave"], room["name"]) for room in rooms] == [
-            ("slave_2_2", 2, "Meltem M-WRG-II (R0000CC)"),
+            ("slave_2_2", 2, "Meltem M-WRG-II"),
             ("slave_2", 3, "Unit 1"),
         ]
         assert [room["app_setup_code"] for room in rooms] == ["R0000CC", "R0000AA"]

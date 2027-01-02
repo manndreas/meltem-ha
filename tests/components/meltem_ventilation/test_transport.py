@@ -6,7 +6,7 @@ import asyncio
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from modbus_connection import (
@@ -17,12 +17,23 @@ from modbus_connection import (
     ModbusConnectionError,
     ModbusProtocolError,
     ModbusTimeoutError,
+    ModbusUnit,
     ServerDeviceBusyError,
 )
 from modbus_connection.mock import MockModbusConnection
 
 from custom_components.meltem_ventilation.const import (
+    GATEWAY_SOFT_RESET_CODE,
+    REGISTER_GATEWAY_CREATE_NODE,
+    REGISTER_GATEWAY_REMOVE_NODE,
+    REGISTER_GATEWAY_SOFT_RESET,
     REGISTER_RF_COMM_STATUS,
+    REGISTER_SCHEDULE_COMMAND,
+    REGISTER_TAG_READ_SELECTOR,
+    REGISTER_TAG_WRITE_ID,
+    SCHEDULE_COMMAND_ADD,
+    SCHEDULE_COMMAND_DELETE,
+    TAG_ID_AVAILABLE_SENSORS,
     TRANSPORT_READ_RECOVERY_SECONDS,
 )
 from custom_components.meltem_ventilation.device import PolicyUnit, TransportPolicy
@@ -1029,15 +1040,142 @@ class TestPolicyUnit:
         assert policy.answered_requests == 3
         assert policy.seconds_since_read_answer(2) == 0.0
 
-    async def test_everything_else_is_passed_through(self, policy: TransportPolicy) -> None:
-        mock_unit = MockModbusConnection().for_unit(4)
-        unit = PolicyUnit(mock_unit, 4, policy)
+    async def test_allowlisted_lifecycle_and_timing_methods_are_delegated(
+        self, policy: TransportPolicy
+    ) -> None:
+        raw_unit = MagicMock(spec=ModbusUnit)
+        raw_unit.connected = True
+        raw_unit.disconnect = AsyncMock()
+
+        def _unsub() -> None:
+            return None
+
+        raw_unit.on_connection_lost.return_value = _unsub
+        unit = PolicyUnit(raw_unit, 4, policy)
 
         unit.set_message_spacing(0.1)
+        unit.require_timeout(2.5)
+        unit.require_connect_delay(0.5)
+        returned_unsub = unit.on_connection_lost(_unsub)
+        await unit.disconnect()
 
         assert unit.unit_id == 4
-        assert mock_unit.message_spacing == 0.1
-        assert unit.connected is False
+        assert unit.connected is True
+        raw_unit.set_message_spacing.assert_called_once_with(0.1)
+        raw_unit.require_timeout.assert_called_once_with(2.5)
+        raw_unit.require_connect_delay.assert_called_once_with(0.5)
+        raw_unit.on_connection_lost.assert_called_once_with(_unsub)
+        assert returned_unsub is _unsub
+        raw_unit.disconnect.assert_awaited_once()
+
+    @pytest.mark.parametrize(
+        ("unit_id", "register", "value"),
+        [
+            (2, REGISTER_SCHEDULE_COMMAND, SCHEDULE_COMMAND_DELETE),
+            (2, REGISTER_SCHEDULE_COMMAND, SCHEDULE_COMMAND_ADD),
+            (1, REGISTER_GATEWAY_CREATE_NODE, 3),
+            (1, REGISTER_GATEWAY_REMOVE_NODE, 3),
+            (1, REGISTER_GATEWAY_SOFT_RESET, GATEWAY_SOFT_RESET_CODE),
+        ],
+        ids=[
+            "schedule-delete",
+            "schedule-add",
+            "gateway-create-node",
+            "gateway-remove-node",
+            "gateway-soft-reset",
+        ],
+    )
+    @pytest.mark.parametrize(
+        "error",
+        [
+            ModbusTimeoutError("silent"),
+            ModbusProtocolError("garbled"),
+            ModbusConnectionError("gone"),
+            GatewayTargetError(),
+        ],
+        ids=["timeout", "protocol", "connection", "gateway-target"],
+    )
+    async def test_non_idempotent_command_writes_never_retry(
+        self,
+        policy: TransportPolicy,
+        async_unit: AsyncMock,
+        sleeps: list[float],
+        unit_id: int,
+        register: int,
+        value: int,
+        error: Exception,
+    ) -> None:
+        async_unit.write_register = AsyncMock(side_effect=error)
+        policy_unit = PolicyUnit(async_unit, unit_id, policy)
+
+        with pytest.raises(type(error)):
+            await policy_unit.write_register(register, value)
+
+        assert async_unit.write_register.await_count == 1
+        assert sleeps == []
+
+    async def test_multi_register_write_touching_non_idempotent_command_never_retries(
+        self,
+        policy: TransportPolicy,
+        async_unit: AsyncMock,
+        sleeps: list[float],
+    ) -> None:
+        async_unit.write_registers = AsyncMock(side_effect=ModbusTimeoutError("silent"))
+        unit = PolicyUnit(async_unit, 2, policy)
+
+        with pytest.raises(ModbusTimeoutError):
+            await unit.write_registers(REGISTER_SCHEDULE_COMMAND, [SCHEDULE_COMMAND_DELETE])
+
+        assert async_unit.write_registers.await_count == 1
+        assert sleeps == []
+
+    async def test_run_shielded_completes_cleanup_despite_caller_cancellation(
+        self, policy: TransportPolicy
+    ) -> None:
+        assert await policy.run_shielded(AsyncMock(return_value="ok")) == "ok"
+
+        started = asyncio.Event()
+        release = asyncio.Event()
+        finished = False
+
+        async def _cleanup() -> str:
+            nonlocal finished
+            started.set()
+            await release.wait()
+            finished = True
+            return "cleaned"
+
+        caller = asyncio.create_task(policy.run_shielded(_cleanup))
+        await asyncio.wait_for(started.wait(), 5)
+        caller.cancel()
+        await asyncio.sleep(0)
+        caller.cancel()
+        assert finished is False
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(caller, 5)
+        assert finished is True
+
+        # A cancelled shielded operation whose inner coroutine fails still re-raises CancelledError.
+        started2 = asyncio.Event()
+        release2 = asyncio.Event()
+
+        async def _failing_cleanup() -> None:
+            started2.set()
+            await release2.wait()
+            raise RuntimeError("cleanup boom")
+
+        caller2 = asyncio.create_task(policy.run_shielded(_failing_cleanup))
+        await asyncio.wait_for(started2.wait(), 5)
+        caller2.cancel()
+        await asyncio.sleep(0)
+        release2.set()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(caller2, 5)
+
+        # Without caller cancellation, inner exceptions propagate normally.
+        with pytest.raises(RuntimeError, match="uncancelled boom"):
+            await policy.run_shielded(AsyncMock(side_effect=RuntimeError("uncancelled boom")))
 
     @pytest.mark.parametrize(
         "error",
@@ -1121,7 +1259,7 @@ class TestPolicyUnit:
             PolicyUnit(raw_unit, bad_unit_id, policy)  # type: ignore[arg-type]
 
     @pytest.mark.parametrize(
-        "method_name",
+        "attr_name",
         [
             "mask_write_register",
             "read_write_registers",
@@ -1139,15 +1277,24 @@ class TestPolicyUnit:
             "report_server_id",
             "read_device_identification",
             "diagnostics",
+            "_client",
+            "_conn",
+            "client",
+            "connection",
+            "execute_pdu",
         ],
     )
-    async def test_policy_unit_rejects_unguarded_raw_modbus_methods(
-        self, policy: TransportPolicy, method_name: str
+    def test_policy_unit_blocks_non_allowlisted_attributes_fail_closed(
+        self, policy: TransportPolicy, attr_name: str
     ) -> None:
-        gw_unit = PolicyUnit(MockModbusConnection().for_unit(1), 1, policy)
-        method = getattr(gw_unit, method_name)
-        with pytest.raises(ValueError, match="Raw Modbus operation"):
-            await method()
+        raw_unit = MockModbusConnection().for_unit(1)
+        setattr(raw_unit, "_client", object())
+        setattr(raw_unit, "_conn", object())
+        setattr(raw_unit, "execute_pdu", lambda *_args: None)
+        gw_unit = PolicyUnit(raw_unit, 1, policy)
+        assert not hasattr(gw_unit, attr_name)
+        with pytest.raises(AttributeError):
+            getattr(gw_unit, attr_name)
 
     async def test_policy_unit_slave_1_bounds_and_type_guards(
         self, policy: TransportPolicy
@@ -1168,19 +1315,24 @@ class TestPolicyUnit:
             with pytest.raises(ValueError):
                 await gw_unit.read_holding_registers(bad_addr, bad_count)
 
-        # Single write guard: non-strict-int address/value, out-of-range u16, non-allowlist, bad reset.
+        # Single write guard: non-strict-int, out-of-range u16, non-allowlist, bad reset/DST/node.
         for bad_addr, bad_val in (
             (True, 0),
             (41000, 0),
             (41021, True),
             (41021, -1),
             (41021, 0x10000),
+            (41021, 99),
             (41107, 56789),
+            (REGISTER_GATEWAY_CREATE_NODE, 1),
+            (REGISTER_GATEWAY_CREATE_NODE, 17),
+            (REGISTER_GATEWAY_REMOVE_NODE, 1),
+            (REGISTER_GATEWAY_REMOVE_NODE, 17),
         ):
             with pytest.raises(ValueError):
                 await gw_unit.write_register(bad_addr, bad_val)
 
-        # Multi-write guard: non-strict-int address, empty, overflow/negative, bad value, reset/non-allowlist.
+        # Multi-write guard: non-strict-int, empty, overflow, bad value, reset/non-allowlist/DST.
         bad_multi: tuple[tuple[int, list[int]], ...] = (
             (True, [0]),
             (43000, []),
@@ -1191,7 +1343,31 @@ class TestPolicyUnit:
             (43000, [0x10000]),
             (41107, [12345]),
             (43000, [0, 0, 0, 0, 0, 0, 0]),
+            (41021, [99, 60]),
+            (REGISTER_GATEWAY_CREATE_NODE, [1]),
         )
         for bad_addr, bad_vals in bad_multi:
             with pytest.raises(ValueError):
                 await gw_unit.write_registers(bad_addr, bad_vals)
+
+    async def test_policy_unit_enforces_unit_tag_allowlist_on_slaves_2_to_16(
+        self, policy: TransportPolicy
+    ) -> None:
+        link = MockModbusConnection()
+        unit = PolicyUnit(link.for_unit(2), 2, policy)
+
+        # Readable tag selector allows user tags and Tag 33, rejects forbidden/bool tag IDs.
+        await unit.write_register(REGISTER_TAG_READ_SELECTOR, 11)
+        await unit.write_register(REGISTER_TAG_READ_SELECTOR, TAG_ID_AVAILABLE_SENSORS)
+        for bad_tag in (0, 60110, True):
+            with pytest.raises(ValueError, match="readable tag allowlist"):
+                await unit.write_register(REGISTER_TAG_READ_SELECTOR, bad_tag)
+
+        # Writable tag ID allows user tags only, rejects Tag 33 and forbidden/bool tag IDs.
+        await unit.write_register(REGISTER_TAG_WRITE_ID, 11)
+        await unit.write_registers(REGISTER_TAG_WRITE_ID, [11, 0, 30, 0])
+        for bad_write_tag in (TAG_ID_AVAILABLE_SENSORS, 0, 60110, True):
+            with pytest.raises(ValueError, match="writable user tag allowlist"):
+                await unit.write_register(REGISTER_TAG_WRITE_ID, bad_write_tag)
+            with pytest.raises(ValueError, match="writable user tag allowlist"):
+                await unit.write_registers(REGISTER_TAG_WRITE_ID, [bad_write_tag, 0, 0, 0])

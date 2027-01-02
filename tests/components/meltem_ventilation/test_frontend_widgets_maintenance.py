@@ -458,7 +458,14 @@ class TestFilterMaintenanceSystemHealthAndOptInGating:
         }
 
         # Zero uptime produces canonical +0.0; offline room lowers available_unit_count;
-        # non-admin hides blank-fallback last_job_error.
+        # non-admin hides blank-fallback last_job_error and admin-only setting writes while
+        # preserving day-to-day user control write confirmations.
+        coord.write_confirmations.record_pending(
+            "slave_2", "airflow_levels", (40, 40), baseline=fresh
+        )
+        coord.write_confirmations.set_status(
+            "slave_2", "airflow_levels", WriteStatus.CONFIRMED, actual_value=(40, 40)
+        )
         coord.optional_gateway_reads["uptime"].store_value(0)
         coord.room_runtime("slave_3").read_failures = 3
         health_zero = build_system_health_response(hass, language="en", is_admin=False)
@@ -467,7 +474,12 @@ class TestFilterMaintenanceSystemHealthAndOptInGating:
         assert health_zero["gateway"]["configured_unit_count"] == 2
         assert health_zero["gateway"]["available_unit_count"] == 1
         assert health_zero["gateway"]["last_job_error"] is None
+        assert health_zero["gateway"]["free_slaves"] == []
+        assert health_zero["gateway"]["free_slot_count"] == 0
         assert _by_key(health_zero["units"], "slave_3")["available"] is False
+        plain_user_unit = _by_key(health_zero["units"], "slave_2")
+        assert plain_user_unit["slave"] == -1
+        assert [w["write_key"] for w in plain_user_unit["recent_writes"]] == ["airflow_levels"]
 
     async def test_opt_in_entities_disabled_by_integration_stay_hidden_until_enabled(
         self, hass: HomeAssistant
@@ -953,7 +965,9 @@ class TestFilterMaintenanceSystemHealthAndOptInGating:
         store = await FilterMaintenanceStore.async_create(hass, entry.entry_id)
         store.observe_days("slave_2", 15, now=ts)
         store.observe_days("slave_2", 365, now=ts)
+        store.observe_days("slave_2", 365, now=ts)
         store.observe_days("slave_3", 20, now=ts)
+        store.observe_days("slave_3", 360, now=ts)
         store.observe_days("slave_3", 360, now=ts)
         coord.filter_maintenance = store
         monkeypatch.setattr(

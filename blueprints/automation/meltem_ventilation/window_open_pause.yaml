@@ -5,8 +5,10 @@ blueprint:
     or door sensors stay open past a grace period, and restore airflow once all
     selected openings are closed again.
 
-    Uses debounce delays and `mode: single` so brief door or window openings do
-    not send unnecessary Modbus writes over the 868.3 MHz gateway link.
+    Uses separate open and close triggers with debounce delays so brief door or
+    window openings do not send unnecessary Modbus writes over the 868.3 MHz
+    gateway link, while prolonged openings still restore cleanly across Home
+    Assistant restarts and transient sensor outages.
   domain: automation
   author: Meltem Modbus
   homeassistant:
@@ -96,59 +98,94 @@ blueprint:
           selector:
             action: {}
 
-mode: single
+mode: restart
 max_exceeded: silent
+
+trigger_variables:
+  window_sensors: !input window_sensors
 
 variables:
   window_sensors: !input window_sensors
+  open_delay: !input open_delay
   open_airflow: !input open_airflow
   restore_airflow: !input restore_airflow
   custom_restore_actions: !input custom_restore_actions
 
 triggers:
-  - trigger: state
-    entity_id: !input window_sensors
-    to: "on"
+  - trigger: template
+    id: opened
+    value_template: >-
+      {{ expand(window_sensors) | selectattr('state', 'eq', 'on') | list | count > 0 }}
     for: !input open_delay
+  - trigger: template
+    id: closed
+    value_template: >-
+      {% set sensors = expand(window_sensors) | list %}
+      {{ sensors | count > 0
+         and sensors | selectattr('state', 'eq', 'off') | list | count == sensors | count }}
+    for: !input close_delay
 
 conditions: []
 
 actions:
-  - alias: Pause or lower ventilation while window is open
-    action: meltem_ventilation.set_airflow
-    target: !input target_units
-    data:
-      supply_airflow: "{{ open_airflow | int }}"
-      extract_airflow: "{{ open_airflow | int }}"
-
-  - alias: Wait until all selected windows and doors remain closed
-    repeat:
-      sequence:
-        - if:
-            - condition: template
-              value_template: >-
-                {{ expand(window_sensors) | selectattr('state', 'eq', 'on') | list | count > 0 }}
-          then:
-            - wait_for_trigger:
-                - trigger: template
-                  value_template: >-
-                    {{ expand(window_sensors) | selectattr('state', 'eq', 'on') | list | count == 0 }}
-                  for: !input close_delay
-          else:
-            - delay: !input close_delay
-      until:
-        - condition: template
-          value_template: >-
-            {{ expand(window_sensors) | selectattr('state', 'eq', 'on') | list | count == 0 }}
-
-  - alias: Restore ventilation after closing
-    if:
-      - condition: template
-        value_template: "{{ custom_restore_actions | length > 0 }}"
-    then: !input custom_restore_actions
-    else:
-      - action: meltem_ventilation.set_airflow
-        target: !input target_units
-        data:
-          supply_airflow: "{{ restore_airflow | int }}"
-          extract_airflow: "{{ restore_airflow | int }}"
+  - choose:
+      - conditions:
+          - condition: trigger
+            id: opened
+        sequence:
+          - alias: Pause or lower ventilation while window is open
+            action: meltem_ventilation.set_airflow
+            target: !input target_units
+            data:
+              supply_airflow: "{{ open_airflow | int }}"
+              extract_airflow: "{{ open_airflow | int }}"
+      - conditions:
+          - condition: trigger
+            id: closed
+          - condition: template
+            value_template: >-
+              {% set from_s = trigger.from_state %}
+              {% set to_s = trigger.to_state %}
+              {% if from_s is none or from_s.state != 'on' or to_s is none %}
+                false
+              {% else %}
+                {% set d = open_delay %}
+                {% if d is mapping %}
+                  {% set open_delay_s = (d.get('days', 0) | float(0)) * 86400
+                                      + (d.get('hours', 0) | float(0)) * 3600
+                                      + (d.get('minutes', 0) | float(0)) * 60
+                                      + (d.get('seconds', 0) | float(0))
+                                      + (d.get('milliseconds', 0) | float(0)) / 1000 %}
+                {% elif d is string and ':' in d %}
+                  {% set parts = d.split(':') %}
+                  {% set open_delay_s = (parts[0] | float(0)) * 3600
+                                      + (parts[1] | float(0)) * 60
+                                      + (parts[2] | float(0)) %}
+                {% else %}
+                  {% set open_delay_s = d | float(0) %}
+                {% endif %}
+                {% set open_secs = as_timestamp(to_s.last_changed) - as_timestamp(from_s.last_changed) %}
+                {% set auto_changed = as_timestamp(this.last_changed, none) if this is defined else none %}
+                {% set already_open_at_reload = auto_changed is not none
+                   and as_timestamp(from_s.last_changed) < auto_changed %}
+                {% set other_closed_during_open = expand(window_sensors)
+                   | rejectattr('entity_id', 'eq', to_s.entity_id)
+                   | selectattr('last_changed', 'gt', from_s.last_changed)
+                   | selectattr('last_changed', 'le', to_s.last_changed)
+                   | list | count > 0 %}
+                {{ open_secs >= (open_delay_s - 0.001)
+                   or already_open_at_reload
+                   or other_closed_during_open }}
+              {% endif %}
+        sequence:
+          - alias: Restore ventilation after closing
+            if:
+              - condition: template
+                value_template: "{{ custom_restore_actions | length > 0 }}"
+            then: !input custom_restore_actions
+            else:
+              - action: meltem_ventilation.set_airflow
+                target: !input target_units
+                data:
+                  supply_airflow: "{{ restore_airflow | int }}"
+                  extract_airflow: "{{ restore_airflow | int }}"

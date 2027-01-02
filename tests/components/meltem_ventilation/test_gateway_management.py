@@ -21,7 +21,13 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
-from modbus_connection import ModbusTimeoutError
+from modbus_connection import (
+    AcknowledgeError,
+    IllegalDataAddressError,
+    IllegalDataValueError,
+    ModbusProtocolError,
+    ModbusTimeoutError,
+)
 from modbus_connection.mock import MockModbusConnection
 from pytest_homeassistant.common import MockConfigEntry
 
@@ -1882,7 +1888,10 @@ class TestCoordinatorGatewayManagement:
             )
             assert built_slave == 4
             assert built_room["name"]
-            subentry = await coordinator.async_complete_unit_pairing(name="   ", profile="ii_plain")
+            with patch.object(hass.config_entries, "async_schedule_reload"):
+                subentry = await coordinator.async_complete_unit_pairing(
+                    name="   ", profile="ii_plain"
+                )
             assert subentry.data["slave"] == 4
 
             # 6) prune_room_options no-op when key absent, and remove_unbound_subentry with
@@ -1895,5 +1904,199 @@ class TestCoordinatorGatewayManagement:
 
             coordinator.filter_maintenance = None
             assert remove_unbound_subentry(coordinator, 2) is True
+        finally:
+            await coordinator.async_shutdown()
+
+    @pytest.mark.parametrize(
+        "write_error",
+        [
+            MeltemModbusError("illegal address"),
+            MeltemUnsupportedSettingError("0x02"),
+            MeltemSettingBusyError("0x05"),
+            IllegalDataAddressError(),
+            IllegalDataValueError(),
+            AcknowledgeError(),
+        ],
+        ids=["bare-modbus", "unsupported", "busy", "exc-0x02", "exc-0x03", "exc-0x05"],
+    )
+    async def test_soft_reboot_does_not_swallow_modbus_exceptions_as_success(
+        self,
+        hass: HomeAssistant,
+        monkeypatch: pytest.MonkeyPatch,
+        write_error: Exception,
+    ) -> None:
+        monkeypatch.setattr(coord_module, "GATEWAY_REBOOT_WAIT_SECONDS", 0.0)
+        monkeypatch.setattr(coord_module, "async_sleep", AsyncMock())
+        entry, coordinator, client = _make_loaded_entry(hass, [])
+        try:
+            if isinstance(write_error, MeltemModbusError):
+                raised_error = write_error
+            else:
+                raised_error = MeltemModbusError("gateway rejected 41107")
+                raised_error.__cause__ = write_error
+            client.soft_reboot_error = raised_error
+
+            with (
+                patch.object(
+                    client, "async_read_gateway_uptime", AsyncMock(return_value=99999)
+                ) as mock_uptime,
+                pytest.raises(HomeAssistantError) as exc_info,
+            ):
+                await coordinator.async_soft_reboot_gateway()
+
+            assert exc_info.value.translation_key == "gateway_communication_failed"
+            assert client.disconnect_calls == 0
+            mock_uptime.assert_not_awaited()
+        finally:
+            await coordinator.async_shutdown()
+
+    @pytest.mark.parametrize(
+        "cause",
+        [ModbusTimeoutError("reset before ack"), ModbusProtocolError("truncated frame")],
+        ids=["timeout-cause", "protocol-cause"],
+    )
+    async def test_soft_reboot_tolerates_disconnect_and_logs_unchanged_uptime_warning(
+        self,
+        hass: HomeAssistant,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+        cause: Exception,
+    ) -> None:
+        monkeypatch.setattr(coord_module, "GATEWAY_REBOOT_WAIT_SECONDS", 0.0)
+        monkeypatch.setattr(coord_module, "async_sleep", AsyncMock())
+        entry, coordinator, client = _make_loaded_entry(hass, [])
+        try:
+            coordinator._gateway_clock_status = GatewayClockStatus(
+                utc_timestamp=1_760_000_000,
+                local_timestamp=1_760_003_600,
+                uptime_seconds=500,
+                dst_type=4,
+                tz_offset_minutes=60,
+            )
+            err = MeltemModbusError("lost during reset")
+            err.__cause__ = cause
+            client.soft_reboot_error = err
+
+            with (
+                patch.object(client, "async_read_gateway_uptime", AsyncMock(return_value=600)),
+                caplog.at_level("WARNING"),
+            ):
+                await coordinator.async_soft_reboot_gateway()
+
+            assert client.disconnect_calls == 1
+            assert client.clear_after_reboot_calls == 1
+            assert "uptime did not reset after soft-reboot" in caplog.text
+        finally:
+            await coordinator.async_shutdown()
+
+    async def test_soft_reboot_shields_disconnect_and_clear_on_cancellation(
+        self, hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(coord_module, "GATEWAY_REBOOT_WAIT_SECONDS", 0.0)
+        monkeypatch.setattr(coord_module, "async_sleep", AsyncMock())
+        entry, coordinator, client = _make_loaded_entry(hass, [])
+        try:
+            # 1) Cancellation during soft-reboot write still runs shielded disconnect + clear.
+            write_started = asyncio.Event()
+            disconnect_started = asyncio.Event()
+            release_disconnect = asyncio.Event()
+            disconnect_finished = False
+
+            async def _cancel_write() -> None:
+                write_started.set()
+                await asyncio.sleep(10)
+
+            async def _slow_disconnect() -> None:
+                nonlocal disconnect_finished
+                client.disconnect_calls += 1
+                disconnect_started.set()
+                await release_disconnect.wait()
+                disconnect_finished = True
+
+            with (
+                patch.object(client, "async_soft_reboot_gateway", side_effect=_cancel_write),
+                patch.object(client, "async_disconnect_gateway", side_effect=_slow_disconnect),
+            ):
+                reboot_task = asyncio.create_task(coordinator.async_soft_reboot_gateway())
+                await asyncio.wait_for(write_started.wait(), 5)
+                reboot_task.cancel()
+                await asyncio.wait_for(disconnect_started.wait(), 5)
+                # Second cancellation while disconnect is in flight is still shielded.
+                reboot_task.cancel()
+                await asyncio.sleep(0)
+                assert disconnect_finished is False
+                release_disconnect.set()
+                with pytest.raises(asyncio.CancelledError):
+                    await asyncio.wait_for(reboot_task, 5)
+
+            assert disconnect_finished is True
+            assert client.disconnect_calls == 1
+            assert client.clear_after_reboot_calls == 1
+
+            # 2) Cancellation during post-reboot wait still clears reboot state without re-disconnecting.
+            sleep_started = asyncio.Event()
+
+            async def _hang_sleep(_seconds: float) -> None:
+                sleep_started.set()
+                await asyncio.sleep(10)
+
+            with patch.object(coordinator, "_async_sleep", side_effect=_hang_sleep):
+                reboot_task2 = asyncio.create_task(coordinator.async_soft_reboot_gateway())
+                await asyncio.wait_for(sleep_started.wait(), 5)
+                reboot_task2.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await asyncio.wait_for(reboot_task2, 5)
+
+            assert client.disconnect_calls == 2
+            assert client.clear_after_reboot_calls == 2
+        finally:
+            await coordinator.async_shutdown()
+
+    async def test_soft_reboot_exclusive_lockout_prevents_double_reboot_and_conflicts(
+        self, hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(coord_module, "GATEWAY_REBOOT_WAIT_SECONDS", 0.0)
+        monkeypatch.setattr(coord_module, "async_sleep", AsyncMock())
+        room = RoomConfig(key="slave_2", name="Living", profile="ii_plain", slave=2)
+        entry, coordinator, _client = _make_loaded_entry(hass, [room])
+        try:
+            # Hold _gateway_lock so reboot 1 is queued before acquiring the lock.
+            async with coordinator._gateway_lock:
+                reboot_task = asyncio.create_task(coordinator.async_soft_reboot_gateway())
+                await asyncio.sleep(0)
+
+                # Double reboot, pairing start, time sync, unbind, and self-test are all blocked.
+                with pytest.raises(HomeAssistantError) as dbl_err:
+                    await coordinator.async_soft_reboot_gateway()
+                assert dbl_err.value.translation_key == "gateway_communication_failed"
+
+                with pytest.raises(HomeAssistantError) as pair_err:
+                    await coordinator.async_start_unit_pairing(mode="broadcast")
+                assert pair_err.value.translation_key == "gateway_communication_failed"
+
+                with pytest.raises(HomeAssistantError) as time_err:
+                    await coordinator.async_sync_gateway_time_settings()
+                assert time_err.value.translation_key == "gateway_communication_failed"
+
+                with pytest.raises(HomeAssistantError) as unbind_err:
+                    await coordinator.async_unbind_unit(2)
+                assert unbind_err.value.translation_key == "gateway_communication_failed"
+
+                with pytest.raises(HomeAssistantError) as test_err:
+                    await coordinator.self_test.async_run([room.key])
+                assert test_err.value.translation_key == "gateway_communication_failed"
+
+            await asyncio.wait_for(reboot_task, 5)
+
+            # awaiting_completion pairing also blocks soft-reboot and time sync.
+            coordinator.pairing._snapshot = PairingSnapshot(status="awaiting_completion", slave=3)
+            with pytest.raises(HomeAssistantError) as wait_reboot_err:
+                await coordinator.async_soft_reboot_gateway()
+            assert wait_reboot_err.value.translation_key == "pairing_already_running"
+
+            with pytest.raises(HomeAssistantError) as wait_time_err:
+                await coordinator.async_sync_gateway_time_settings()
+            assert wait_time_err.value.translation_key == "pairing_already_running"
+            coordinator.pairing._snapshot = PairingSnapshot()
         finally:
             await coordinator.async_shutdown()

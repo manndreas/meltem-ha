@@ -1412,20 +1412,25 @@ def _apply_nan_temperatures(
     job.record_error(("temperature",), f"Invalid {nan_temperatures[0]} readback: None")
 
 
-def _update_absolute_humidities(
-    values: dict[str, Any], due: dict[str, _FieldRead], updated: set[str]
-) -> None:
-    """Derive absolute humidity from fresh paired temperature and humidity readings."""
+def _update_absolute_humidities(values: dict[str, Any]) -> None:
+    """Derive absolute humidity from fresh paired temperature and humidity readings.
+
+    When only one side of a pair updated with a valid reading (for example on a
+    partial refresh or a transient single-component read failure), keep the
+    previous derived value rather than overwriting it with ``None`` or combining
+    readings from different polls. Explicit hardware "no sensor" sentinels
+    (``None`` entries in ``values``) still clear the derived value immediately.
+    """
 
     for result_key, temperature_key, humidity_key in _ABSOLUTE_HUMIDITY_PAIRS:
-        temp_source = due.get(temperature_key)
-        hum_source = due.get(humidity_key)
-        if (temp_source is not None and temp_source.component in updated) or (
-            hum_source is not None and hum_source.component in updated
+        has_temp = temperature_key in values
+        has_hum = humidity_key in values
+        if has_temp and has_hum:
+            values[result_key] = absolute_humidity(values[temperature_key], values[humidity_key])
+        elif (has_temp and values[temperature_key] is None) or (
+            has_hum and values[humidity_key] is None
         ):
-            values[result_key] = absolute_humidity(
-                values.get(temperature_key), values.get(humidity_key)
-            )
+            values[result_key] = None
 
 
 def _fresh_values(
@@ -1466,7 +1471,7 @@ def _fresh_values(
         if coerced is not None and source.component not in _BRIDGE_RF_COMPONENTS:
             job.value_groups.add(source.group)
     _apply_nan_temperatures(values, nan_temperatures, job)
-    _update_absolute_humidities(values, due, updated)
+    _update_absolute_humidities(values)
     return values
 
 

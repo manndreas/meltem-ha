@@ -77,6 +77,7 @@ export const HRV_CARD_STYLES = css`
   }
 
   .mv-card-title {
+    display: block;
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -661,6 +662,7 @@ export const HRV_CARD_STYLES = css`
   }
 
   .mv-hrv-kpi-head-main > span {
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;

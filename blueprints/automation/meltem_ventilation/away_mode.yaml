@@ -103,7 +103,7 @@ blueprint:
           selector:
             action: {}
 
-mode: single
+mode: restart
 max_exceeded: silent
 
 trigger_variables:
@@ -143,7 +143,11 @@ triggers:
       {% endif %}
     for: !input return_delay
 
-conditions: []
+conditions:
+  - condition: template
+    value_template: >-
+      {{ trigger.from_state is not none
+         and trigger.from_state.state not in ['unknown', 'unavailable'] }}
 
 actions:
   - choose:

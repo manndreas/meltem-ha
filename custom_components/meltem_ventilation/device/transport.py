@@ -10,7 +10,7 @@ from collections import deque
 from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
-from typing import Any, Literal
+from typing import Any, Final, Literal
 
 from modbus_connection import (
     ClientClosedError,
@@ -25,10 +25,15 @@ from modbus_connection import (
 
 from ..coercion import is_finite_number, is_strict_int
 from ..const import (
+    ALLOWED_GATEWAY_DST_TYPES,
+    ALLOWED_USER_TAG_IDS,
     BRIDGE_RF_REGISTERS,
     DEFAULT_GATEWAY_DEVICE_ID,
     GATEWAY_SOFT_RESET_CODE,
+    MAX_UNIT_SLAVE,
+    MIN_UNIT_SLAVE,
     PACED_WRITE_REGISTERS,
+    READ_ONLY_DIAGNOSTIC_TAG_IDS,
     REGISTER_GATEWAY_BINDING_COMMAND,
     REGISTER_GATEWAY_BINDING_PRODUCT_ID,
     REGISTER_GATEWAY_BINDING_SERIAL,
@@ -37,6 +42,9 @@ from ..const import (
     REGISTER_GATEWAY_REMOVE_NODE,
     REGISTER_GATEWAY_SOFT_RESET,
     REGISTER_GATEWAY_TZ_OFFSET,
+    REGISTER_SCHEDULE_COMMAND,
+    REGISTER_TAG_READ_SELECTOR,
+    REGISTER_TAG_WRITE_ID,
     TRANSPORT_READ_RECOVERY_SECONDS,
 )
 
@@ -65,7 +73,7 @@ _GATEWAY_FORBIDDEN_READ_START = 41030
 _GATEWAY_FORBIDDEN_READ_END = 41098
 
 # Strict compile-time allowlist of writable holding registers on slave 1.
-_ALLOWED_GATEWAY_WRITE_REGISTERS: frozenset[int] = frozenset(
+_ALLOWED_GATEWAY_WRITE_REGISTERS: Final[frozenset[int]] = frozenset(
     {
         REGISTER_GATEWAY_DST_TYPE,
         REGISTER_GATEWAY_TZ_OFFSET,
@@ -79,6 +87,19 @@ _ALLOWED_GATEWAY_WRITE_REGISTERS: frozenset[int] = frozenset(
         REGISTER_GATEWAY_REMOVE_NODE,
     }
 )
+
+# Command registers whose writes have non-idempotent side effects on the
+# gateway or ventilation unit and must never be automatically retried after a
+# lost response (in addition to slave-1 soft reset on 41107).
+_NON_IDEMPOTENT_COMMAND_REGISTERS: Final[frozenset[int]] = frozenset(
+    {
+        REGISTER_SCHEDULE_COMMAND,
+        REGISTER_GATEWAY_CREATE_NODE,
+        REGISTER_GATEWAY_REMOVE_NODE,
+    }
+)
+
+_ALLOWED_TAG_READ_IDS: Final[frozenset[int]] = ALLOWED_USER_TAG_IDS | READ_ONLY_DIAGNOSTIC_TAG_IDS
 
 
 class ReadQuarantinedError(ModbusProtocolError):
@@ -171,6 +192,29 @@ class TransportPolicy:
         self._ensure_open()
         await self._sleep_until_closed(seconds)
         self._ensure_open()
+
+    async def run_shielded[T](self, operation: Callable[[], Awaitable[T]]) -> T:
+        """Run ``operation`` to completion even if the caller task is cancelled.
+
+        Any caller cancellation is deferred until ``operation`` finishes and
+        then re-raised so protocol cleanup cannot be cut short mid-flight.
+        """
+
+        async def _run_op() -> T:
+            return await operation()
+
+        task: asyncio.Task[T] = asyncio.create_task(_run_op())
+        cancelled = False
+        while not task.done():
+            try:
+                await asyncio.wait({task})
+            except asyncio.CancelledError:
+                cancelled = True
+        if cancelled:
+            if not task.cancelled():
+                task.exception()
+            raise asyncio.CancelledError
+        return task.result()
 
     @contextmanager
     def selector_writes(self) -> Iterator[None]:
@@ -468,7 +512,12 @@ class TransportPolicy:
 
 
 class PolicyUnit:
-    """A ``ModbusUnit`` whose register requests follow a ``TransportPolicy``."""
+    """Fail-closed ``ModbusUnit`` facade enforcing transport policy and register guardrails.
+
+    Only the explicitly allowlisted public ``ModbusUnit`` lifecycle, timing,
+    and holding-register methods are exposed; unguarded raw Modbus operations
+    and internal transport handles on the wrapped unit are never delegated.
+    """
 
     def __init__(self, unit: ModbusUnit, unit_id: int, policy: TransportPolicy) -> None:
         if not is_strict_int(unit_id) or not 1 <= unit_id <= 247:
@@ -479,62 +528,6 @@ class PolicyUnit:
         self._unit_id = unit_id
         self._policy = policy
 
-    def __getattr__(self, name: str) -> Any:
-        return getattr(self._unit, name)
-
-    def _reject_raw_operation(self, operation: str) -> Any:
-        raise ValueError(
-            f"Raw Modbus operation {operation!r} is not allowed on unit {self._unit_id}"
-        )
-
-    async def mask_write_register(self, *_args: Any, **_kwargs: Any) -> Any:
-        self._reject_raw_operation("mask_write_register")
-
-    async def read_write_registers(self, *_args: Any, **_kwargs: Any) -> Any:
-        self._reject_raw_operation("read_write_registers")
-
-    async def write_coil(self, *_args: Any, **_kwargs: Any) -> Any:
-        self._reject_raw_operation("write_coil")
-
-    async def write_coils(self, *_args: Any, **_kwargs: Any) -> Any:
-        self._reject_raw_operation("write_coils")
-
-    async def write_file_record(self, *_args: Any, **_kwargs: Any) -> Any:
-        self._reject_raw_operation("write_file_record")
-
-    async def read_input_registers(self, *_args: Any, **_kwargs: Any) -> Any:
-        self._reject_raw_operation("read_input_registers")
-
-    async def read_coils(self, *_args: Any, **_kwargs: Any) -> Any:
-        self._reject_raw_operation("read_coils")
-
-    async def read_discrete_inputs(self, *_args: Any, **_kwargs: Any) -> Any:
-        self._reject_raw_operation("read_discrete_inputs")
-
-    async def read_file_record(self, *_args: Any, **_kwargs: Any) -> Any:
-        self._reject_raw_operation("read_file_record")
-
-    async def read_fifo_queue(self, *_args: Any, **_kwargs: Any) -> Any:
-        self._reject_raw_operation("read_fifo_queue")
-
-    async def read_exception_status(self, *_args: Any, **_kwargs: Any) -> Any:
-        self._reject_raw_operation("read_exception_status")
-
-    async def get_comm_event_counter(self, *_args: Any, **_kwargs: Any) -> Any:
-        self._reject_raw_operation("get_comm_event_counter")
-
-    async def get_comm_event_log(self, *_args: Any, **_kwargs: Any) -> Any:
-        self._reject_raw_operation("get_comm_event_log")
-
-    async def report_server_id(self, *_args: Any, **_kwargs: Any) -> Any:
-        self._reject_raw_operation("report_server_id")
-
-    async def read_device_identification(self, *_args: Any, **_kwargs: Any) -> Any:
-        self._reject_raw_operation("read_device_identification")
-
-    async def diagnostics(self, *_args: Any, **_kwargs: Any) -> Any:
-        self._reject_raw_operation("diagnostics")
-
     @property
     def unit_id(self) -> int:
         """The Modbus unit ID this handle talks to."""
@@ -544,6 +537,31 @@ class PolicyUnit:
     @property
     def connected(self) -> bool:
         return self._unit.connected
+
+    async def disconnect(self) -> None:
+        """Drop the underlying link; the next request establishes a new one."""
+
+        await self._unit.disconnect()
+
+    def on_connection_lost(self, callback: Callable[[], None]) -> Callable[[], None]:
+        """Register a callback fired when the link drops; returns an unsubscribe."""
+
+        return self._unit.on_connection_lost(callback)
+
+    def require_connect_delay(self, seconds: float | None) -> None:
+        """Ask the link for a pause of at least ``seconds`` after it opens."""
+
+        self._unit.require_connect_delay(seconds)
+
+    def require_timeout(self, seconds: float | None) -> None:
+        """Ask the link for a per-request timeout of at least ``seconds``."""
+
+        self._unit.require_timeout(seconds)
+
+    def set_message_spacing(self, seconds: float) -> None:
+        """Keep the link quiet for ``seconds`` before and after this unit's requests."""
+
+        self._unit.set_message_spacing(seconds)
 
     def _guard_slave_1_read(self, address: int, count: int) -> None:
         if self._unit_id != DEFAULT_GATEWAY_DEVICE_ID:
@@ -560,8 +578,34 @@ class PolicyUnit:
                 f"Reading forbidden gateway register range {address}..{end} is blocked"
             )
 
-    def _guard_slave_1_write_single(self, address: int, value: int) -> None:
+    @staticmethod
+    def _validate_slave_1_register_value(address: int, value: int) -> None:
+        if not is_strict_int(value) or not 0 <= value <= 0xFFFF:
+            raise ValueError("Gateway register write value must be an unsigned 16-bit integer")
+        if address == REGISTER_GATEWAY_DST_TYPE and value not in ALLOWED_GATEWAY_DST_TYPES:
+            raise ValueError(f"Unsupported gateway DST type value {value!r}")
+        if address in {REGISTER_GATEWAY_CREATE_NODE, REGISTER_GATEWAY_REMOVE_NODE} and not (
+            MIN_UNIT_SLAVE <= value <= MAX_UNIT_SLAVE
+        ):
+            raise ValueError(
+                f"Gateway node slave address must be between {MIN_UNIT_SLAVE} and "
+                f"{MAX_UNIT_SLAVE}, got {value!r}"
+            )
+
+    @staticmethod
+    def _validate_unit_tag_write(address: int, value: int) -> None:
+        if address == REGISTER_TAG_READ_SELECTOR and (
+            not is_strict_int(value) or value not in _ALLOWED_TAG_READ_IDS
+        ):
+            raise ValueError(f"Tag ID {value!r} is not in the readable tag allowlist")
+        if address == REGISTER_TAG_WRITE_ID and (
+            not is_strict_int(value) or value not in ALLOWED_USER_TAG_IDS
+        ):
+            raise ValueError(f"Tag ID {value!r} is not in the writable user tag allowlist")
+
+    def _guard_write_single(self, address: int, value: int) -> None:
         if self._unit_id != DEFAULT_GATEWAY_DEVICE_ID:
+            self._validate_unit_tag_write(address, value)
             return
         if not is_strict_int(address) or address not in _ALLOWED_GATEWAY_WRITE_REGISTERS:
             raise ValueError(f"Writing gateway register {address!r} is not allowed")
@@ -571,11 +615,13 @@ class PolicyUnit:
             raise ValueError(
                 "Only the gateway soft-reboot code is permitted on the gateway reset register"
             )
-        if not is_strict_int(value) or not 0 <= value <= 0xFFFF:
-            raise ValueError("Gateway register write value must be an unsigned 16-bit integer")
+        self._validate_slave_1_register_value(address, value)
 
-    def _guard_slave_1_write_multi(self, address: int, values: list[int]) -> None:
+    def _guard_write_multi(self, address: int, values: list[int]) -> None:
         if self._unit_id != DEFAULT_GATEWAY_DEVICE_ID:
+            if is_strict_int(address):
+                for offset, value in enumerate(values):
+                    self._validate_unit_tag_write(address + offset, value)
             return
         if not is_strict_int(address):
             raise ValueError(f"Writing gateway register {address!r} is not allowed")
@@ -584,17 +630,15 @@ class PolicyUnit:
         end = address + len(values) - 1
         if address < 0 or end > 0xFFFF:
             raise ValueError(f"Gateway write range {address}..{end} is out of bounds")
-        for value in values:
-            if not is_strict_int(value) or not 0 <= value <= 0xFFFF:
-                raise ValueError("Gateway register write values must be unsigned 16-bit integers")
         if address <= REGISTER_GATEWAY_SOFT_RESET <= end:
             raise ValueError(
                 "Multi-register writes touching the gateway reset register are forbidden"
             )
-        for offset in range(len(values)):
+        for offset, value in enumerate(values):
             reg = address + offset
             if reg not in _ALLOWED_GATEWAY_WRITE_REGISTERS:
                 raise ValueError(f"Writing gateway register {reg!r} is not allowed")
+            self._validate_slave_1_register_value(reg, value)
 
     async def read_holding_registers(self, address: int, count: int) -> list[int]:
         self._guard_slave_1_read(address, count)
@@ -609,11 +653,16 @@ class PolicyUnit:
         pace: bool = False,
         no_retry: bool = False,
     ) -> None:
-        self._guard_slave_1_write_single(address, value)
+        self._guard_write_single(address, value)
         selector = check_quarantine or self._policy.in_selector_writes
         paced = pace or selector or address in PACED_WRITE_REGISTERS
-        effective_no_retry = no_retry or (
-            self._unit_id == DEFAULT_GATEWAY_DEVICE_ID and address == REGISTER_GATEWAY_SOFT_RESET
+        effective_no_retry = (
+            no_retry
+            or address in _NON_IDEMPOTENT_COMMAND_REGISTERS
+            or (
+                self._unit_id == DEFAULT_GATEWAY_DEVICE_ID
+                and address == REGISTER_GATEWAY_SOFT_RESET
+            )
         )
         await self._run(
             self._unit.write_register,
@@ -633,9 +682,11 @@ class PolicyUnit:
         pace: bool = False,
         no_retry: bool = False,
     ) -> None:
-        self._guard_slave_1_write_multi(address, values)
-        paced = pace or any(
-            reg in PACED_WRITE_REGISTERS for reg in range(address, address + len(values))
+        self._guard_write_multi(address, values)
+        regs = range(address, address + len(values))
+        paced = pace or any(reg in PACED_WRITE_REGISTERS for reg in regs)
+        effective_no_retry = no_retry or any(
+            reg in _NON_IDEMPOTENT_COMMAND_REGISTERS for reg in regs
         )
         await self._run(
             self._unit.write_registers,
@@ -643,7 +694,7 @@ class PolicyUnit:
             values,
             is_read=False,
             pace=paced,
-            no_retry=no_retry,
+            no_retry=effective_no_retry,
         )
 
     async def _run[T](

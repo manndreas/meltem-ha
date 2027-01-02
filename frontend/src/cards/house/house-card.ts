@@ -21,8 +21,9 @@ import { OutsidePointerController } from "../../controllers/outside_pointer.ts";
 import { extractHaErrorMessage } from "../../errors.ts";
 import { COMMON_UI_I18N } from "../../generated/i18n/common.ts";
 import { HOUSE_CARD_I18N } from "../../generated/i18n/house.ts";
+import { ROOM_CARD_I18N } from "../../generated/i18n/room.ts";
 import type { AlertItemPayload, HouseOverviewPayload } from "../../generated/ws_types.ts";
-import { isFiniteNumber } from "../../shared/format.ts";
+import { cleanEntityId, isFiniteNumber, resolveTemperatureUnit } from "../../shared/format.ts";
 import { WS_COMMANDS } from "../../shared/ws_commands.ts";
 import { MV_DIALOG_STYLES } from "../../styles/card_patterns.ts";
 import {
@@ -101,7 +102,9 @@ import {
   type HouseLabels,
   type HouseProgramModeId,
   type HouseQuickPresetSpec,
+  hasHouseFrostProtectionActive,
   houseCrossVentFavoritesStorageKey,
+  isHouseFrostSplitBlocked,
   loadHouseCrossVentFavorites,
   resolveHouseAirflowCap,
   resolveHouseAirflowTarget,
@@ -356,6 +359,18 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
         }
         return true;
       });
+      if (this._customOpen && !this._customCoupled && hasHouseFrostProtectionActive(payload)) {
+        const cap = resolveHouseAirflowCap(payload);
+        const synced =
+          this._customSupply > 0
+            ? clampHouseAirflow(this._customSupply, cap)
+            : clampHouseAirflow(Math.max(this._customSupply, this._customExtract), cap);
+        this._customCoupled = true;
+        this._customSupply = synced;
+        this._customExtract = synced;
+        this._customSupplyPreview = null;
+        this._customExtractPreview = null;
+      }
     }
     if (this._visibleAlerts(payload).length <= HOUSE_COLLAPSED_ALERT_LIMIT) {
       this._alertsExpanded = false;
@@ -388,6 +403,14 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
       ids.push(alert.entity_id);
     }
     return buildEntityWatchKey(this._widget.hass?.states, ids);
+  }
+
+  protected override _hassReactivitySignature(
+    hass: HomeAssistant | null | undefined,
+  ): string | null {
+    const data = this._widget.data;
+    if (!hass || !data?.found) return null;
+    return resolveTemperatureUnit(hass, cleanEntityId(data.outdoor_temperature_entity_id));
   }
 
   private _resolveStorage(): Storage | null {
@@ -612,6 +635,12 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
 
   private _toggleCustomCoupled(cap: number): void {
     if (this._busy) return;
+    const data = this._widget.data;
+    if (this._customCoupled && data?.found && hasHouseFrostProtectionActive(data)) {
+      const roomLabels = resolveCardLabels(ROOM_CARD_I18N, this._lang());
+      showToast(roomLabels.frost_split_blocked, { host: this, kind: "warning" });
+      return;
+    }
     const next = !this._customCoupled;
     this._customCoupled = next;
     this._customSupplyPreview = null;
@@ -713,6 +742,11 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
     const clampedSupply = clampHouseAirflow(supplyAirflow, cap);
     const clampedExtract = clampHouseAirflow(extractAirflow, cap);
     if (options.forbidAllZero && clampedSupply === 0 && clampedExtract === 0) {
+      return false;
+    }
+    if (isHouseFrostSplitBlocked(data, clampedSupply, clampedExtract)) {
+      const roomLabels = resolveCardLabels(ROOM_CARD_I18N, this._lang());
+      showToast(roomLabels.frost_split_blocked, { host: this, kind: "warning" });
       return false;
     }
     const gen = ++this._actionGen;

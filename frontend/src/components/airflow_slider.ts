@@ -379,16 +379,32 @@ export class MeltemAirflowSlider extends LitElement {
         }
 
         .mv-fill {
+          forced-color-adjust: none;
           background-color: Highlight;
+          background-image: none;
+        }
+
+        .mv-track-shell.is-auto .mv-fill {
+          forced-color-adjust: none;
+          background-color: Highlight;
+          background-image: repeating-linear-gradient(
+            var(--mv-hatch-angle),
+            transparent 0 6px,
+            HighlightText 6px 9px
+          );
+          border-block: 2px dashed HighlightText;
         }
 
         .mv-handle {
+          forced-color-adjust: none;
           background: HighlightText;
+          outline: 1px solid Highlight;
           box-shadow: none;
         }
 
         .mv-handle.is-at-min {
           background: CanvasText;
+          outline: none;
         }
 
         .mv-drag-bubble {

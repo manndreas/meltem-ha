@@ -978,18 +978,32 @@ class TestDeviceConfigAndScheduleWidgets:
         user_health = build_system_health_response(hass, language="en", is_admin=False)
         assert user_health["gateway"] is not None
         assert user_health["gateway"]["last_job_error"] is None
-        assert user_health["gateway"]["last_job_error_kind"] == "unit_timeout"
+        assert user_health["gateway"]["last_job_error_kind"] is None
+        assert user_health["gateway"]["model_id"] is None
+        assert user_health["gateway"]["sw_version"] is None
+        assert user_health["gateway"]["sw_build_date"] is None
+        assert user_health["gateway"]["clock_status"] == "unknown"
+        assert user_health["gateway"]["free_slaves"] == []
+        assert user_health["gateway"]["free_slot_count"] == 0
         bath_user = next(u for u in user_health["units"] if u["key"] == "slave_3")
+        assert bath_user["slave"] == -1
         assert bath_user["last_room_error"] is None
-        assert bath_user["last_room_error_kind"] == "unit_timeout"
+        assert bath_user["last_room_error_kind"] is None
 
-        # When gateway disconnects, unit timeout reclassifies as gateway_timeout.
+        # When gateway disconnects, unit timeout reclassifies as gateway_timeout for admins,
+        # while non-admin payloads keep transport error classifications hidden.
         transport_diag["seconds_since_any_answer"] = 120.0
-        offline_health = build_system_health_response(hass, language="en", is_admin=False)
-        assert offline_health["gateway"] is not None
-        assert offline_health["gateway"]["last_job_error_kind"] == "gateway_timeout"
-        bath_offline = next(u for u in offline_health["units"] if u["key"] == "slave_3")
-        assert bath_offline["last_room_error_kind"] == "gateway_timeout"
+        offline_admin = build_system_health_response(hass, language="en", is_admin=True)
+        assert offline_admin["gateway"] is not None
+        assert offline_admin["gateway"]["last_job_error_kind"] == "gateway_timeout"
+        bath_offline_admin = next(u for u in offline_admin["units"] if u["key"] == "slave_3")
+        assert bath_offline_admin["last_room_error_kind"] == "gateway_timeout"
+
+        offline_user = build_system_health_response(hass, language="en", is_admin=False)
+        assert offline_user["gateway"] is not None
+        assert offline_user["gateway"]["last_job_error_kind"] is None
+        bath_offline_user = next(u for u in offline_user["units"] if u["key"] == "slave_3")
+        assert bath_offline_user["last_room_error_kind"] is None
 
     async def test_system_health_suppresses_historical_room_error_on_recovered_unit(
         self, hass: HomeAssistant

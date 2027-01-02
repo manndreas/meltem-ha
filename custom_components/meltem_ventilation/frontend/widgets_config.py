@@ -432,7 +432,9 @@ def build_unit_settings_response(
     room = (
         None
         if coordinator is None
-        else resolve_room(hass, coordinator, unit=unit, entity_id=entity_id)
+        else resolve_room(
+            hass, coordinator, unit=unit, entity_id=entity_id, allow_first_fallback=True
+        )
     )
     if coordinator is None or room is None:
         return _empty_unit_settings(
@@ -600,7 +602,9 @@ def build_unit_schedule_response(
     room = (
         None
         if coordinator is None
-        else resolve_room(hass, coordinator, unit=unit, entity_id=entity_id)
+        else resolve_room(
+            hass, coordinator, unit=unit, entity_id=entity_id, allow_first_fallback=True
+        )
     )
     if coordinator is None or room is None:
         return _empty_unit_schedule(

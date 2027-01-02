@@ -142,9 +142,18 @@ export const ROOM_CARD_STYLES = css`
   .mv-room-status-chip {
     min-height: 28px;
     max-width: 160px;
+    justify-content: flex-start;
     white-space: nowrap;
     overflow: hidden;
+  }
+
+  .mv-room-status-chip > span {
+    display: block;
+    min-width: 0;
+    overflow: hidden;
     text-overflow: ellipsis;
+    white-space: nowrap;
+    text-box: normal;
   }
 
   .mv-mode-menu-anchor {
@@ -385,8 +394,10 @@ export const ROOM_CARD_STYLES = css`
   }
 
   .mv-hero-write-label {
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
+    white-space: nowrap;
     text-box: normal;
   }
 
@@ -961,8 +972,10 @@ export const ROOM_CARD_STYLES = css`
   }
 
   .mv-tile-mode-label {
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
+    white-space: nowrap;
     text-box: normal;
   }
 
@@ -1183,6 +1196,7 @@ export const ROOM_CARD_STYLES = css`
   @media (forced-colors: active) {
     .mv-intensive-btn.is-active,
     .mv-power-btn.is-on {
+      forced-color-adjust: none;
       background: Highlight;
       color: HighlightText;
       border: 1px solid Highlight;
@@ -1192,8 +1206,29 @@ export const ROOM_CARD_STYLES = css`
     .mv-intensive-btn.is-active ha-icon,
     .mv-power-btn.is-on ha-icon,
     .mv-mode-trigger.is-active .mv-mode-trigger-meta,
-    .mv-mode-trigger.is-active .mv-mode-schedule-badge ha-icon {
+    .mv-mode-trigger.is-active .mv-mode-chevron,
+    .mv-mode-trigger.is-active .mv-mode-schedule-badge ha-icon,
+    .mv-mode-menu .mv-menu-item[aria-checked="true"]::after {
       color: HighlightText;
+    }
+
+    .mv-schedule-menu-item[aria-checked="true"] .mv-menu-item-meta {
+      background: transparent;
+      color: HighlightText;
+    }
+
+    .mv-intensive-btn.is-active:disabled,
+    .mv-power-btn.is-on:disabled {
+      forced-color-adjust: auto;
+      background: ButtonFace;
+      border-color: GrayText;
+      color: GrayText;
+      opacity: 1;
+    }
+
+    .mv-intensive-btn.is-active:disabled ha-icon,
+    .mv-power-btn.is-on:disabled ha-icon {
+      color: GrayText;
     }
   }
 

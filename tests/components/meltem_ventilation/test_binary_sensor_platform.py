@@ -669,7 +669,7 @@ class TestFilterCheckRecommendedBinarySensor:
         assert entity.translation_key == "filter_check_recommended"
         assert entity.device_class is None
         assert entity.entity_category is EntityCategory.DIAGNOSTIC
-        assert entity.entity_registry_enabled_default is False
+        assert entity.entity_registry_enabled_default is True
         assert entity._unrecorded_attributes == frozenset(
             {"acknowledged", "threshold_days", "heating_season_hint"}
         )
@@ -710,16 +710,16 @@ class TestFilterCheckRecommendedBinarySensor:
                     "heating_season_hint": True,
                 }
 
-                # Physical filter reset (120 -> 360) auto-detects change and clears ack.
+                # Physical filter reset (120 -> 360) requires two consecutive samples
+                # before logging a change and clearing acknowledgement.
                 write_state.reset_mock()
-                coordinator.async_set_updated_data(
-                    {
-                        "unit_1": with_fresh_read_groups(
-                            RoomState(days_until_filter_change=360, filter_change_due=False),
-                            "filter",
-                        )
-                    }
+                reset_state = with_fresh_read_groups(
+                    RoomState(days_until_filter_change=360, filter_change_due=False),
+                    "filter",
                 )
+                coordinator.async_set_updated_data({"unit_1": reset_state})
+                assert store.history("unit_1") == ()
+                coordinator.async_set_updated_data({"unit_1": reset_state})
                 assert write_state.call_count >= 1
                 assert entity.is_on is False
                 assert entity.extra_state_attributes == {
@@ -773,6 +773,60 @@ class TestFilterCheckRecommendedBinarySensor:
         finally:
             while entity._on_remove:
                 entity._on_remove.pop()()
+            await coordinator.async_shutdown()
+
+    async def test_filter_check_recommended_never_reports_on_and_acknowledged_simultaneously(
+        self, hass: HomeAssistant
+    ) -> None:
+        """Lowering threshold below ack days must clear both is_on suppression and attribute."""
+        entry = MockConfigEntry(domain=DOMAIN, data={CONF_PORT: "/dev/ttyACM0"})
+        entry.add_to_hass(hass)
+        store = await FilterMaintenanceStore.async_create(hass, entry.entry_id)
+        coordinator = MeltemDataUpdateCoordinator(
+            hass,
+            config_entry=entry,
+            client=FakeCoordinatorClient(),
+            rooms=[_ROOM],
+            max_requests_per_second=4.0,
+            filter_maintenance=store,
+        )
+        entity = MeltemFilterCheckRecommendedBinarySensor(coordinator, _ROOM)
+        entity.hass = hass
+        try:
+            coordinator.async_set_updated_data(
+                {
+                    "unit_1": with_fresh_read_groups(
+                        RoomState(days_until_filter_change=180, filter_change_due=False),
+                        "filter",
+                    )
+                }
+            )
+            await coordinator.async_acknowledge_filter_check("unit_1")
+            assert entity.is_on is False
+            assert entity.extra_state_attributes["acknowledged"] is True
+
+            # Lower custom threshold to 90 days while remaining days fall to 85:
+            # ack at 180 > 90 is no longer valid, so is_on is True and acknowledged is False.
+            hass.config_entries.async_update_entry(
+                entry,
+                options={
+                    CONF_FILTER_CHECK_MODE: "custom",
+                    CONF_FILTER_CHECK_DAYS: 90,
+                    CONF_FILTER_HEATING_SEASON_HINT: False,
+                },
+            )
+            coordinator.async_set_updated_data(
+                {
+                    "unit_1": with_fresh_read_groups(
+                        RoomState(days_until_filter_change=85, filter_change_due=False),
+                        "filter",
+                    )
+                }
+            )
+            assert entity.is_on is True
+            assert entity.extra_state_attributes["acknowledged"] is False
+            assert entity.extra_state_attributes["threshold_days"] == 90
+        finally:
             await coordinator.async_shutdown()
 
 

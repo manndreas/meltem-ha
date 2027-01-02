@@ -180,6 +180,58 @@ def test_dehumidification_possible(
         pytest.param(30.0, 20.0, 19.0, 40, 40, "ok", 100.0, id="summer-overshoot-clamped"),
         pytest.param(30.0, 20.0, 31.0, 40, 40, "ok", 0.0, id="summer-undershoot-clamped"),
         pytest.param(20.0, 10.0, 20.0, 40, 40, "ok", 0.0, id="summer-zero-ratio-avoids-neg-zero"),
+        # Frost-protection / underpressure: infiltration (extract - supply) adds unrecovered load.
+        pytest.param(
+            -10.0,
+            21.0,
+            20.0,
+            20,
+            60,
+            "ok",
+            (20.0 / 60.0) * (30.0 / 31.0) * 100.0,
+            id="frost-protection-underpressure",
+        ),
+        pytest.param(
+            -10.0,
+            21.0,
+            22.0,
+            20,
+            60,
+            "ok",
+            (20.0 / 60.0) * 100.0,
+            id="frost-protection-supply-overshoot-clamped",
+        ),
+        # Overpressure: recovered fraction cannot exceed extract-to-supply flow ratio.
+        pytest.param(
+            0.0,
+            20.0,
+            6.0,
+            60,
+            20,
+            "ok",
+            30.0,
+            id="overpressure-within-extract-capacity",
+        ),
+        pytest.param(
+            0.0,
+            20.0,
+            8.0,
+            60,
+            20,
+            "ok",
+            (20.0 / 60.0) * 100.0,
+            id="overpressure-capped-at-extract-capacity",
+        ),
+        pytest.param(
+            30.0,
+            22.0,
+            24.0,
+            20,
+            60,
+            "ok",
+            25.0,
+            id="summer-cooling-underpressure",
+        ),
         # Stopped or one-sided airflow performs no heat exchange.
         pytest.param(4.0, 21.5, 19.0, 0, 0, "fans_stopped", None, id="both-fans-stopped"),
         pytest.param(4.0, 21.5, 19.0, 0, 40, "fans_stopped", None, id="supply-fan-stopped"),
@@ -312,6 +364,33 @@ def test_heat_recovery_efficiency_and_status(
             42 * VOLUMETRIC_HEAT_CAPACITY_WH_PER_M3_K * (19.0 - 4.0),
             id="winter-heating-uses-supply-flow",
         ),
+        pytest.param(
+            -10.0,
+            21.0,
+            20.0,
+            20,
+            60,
+            20 * VOLUMETRIC_HEAT_CAPACITY_WH_PER_M3_K * 30.0,
+            id="frost-protection-underpressure-recovered",
+        ),
+        pytest.param(
+            -10.0,
+            21.0,
+            22.0,
+            20,
+            60,
+            20 * VOLUMETRIC_HEAT_CAPACITY_WH_PER_M3_K * 31.0,
+            id="frost-protection-supply-overshoot-capped-at-extract-temp",
+        ),
+        pytest.param(
+            0.0,
+            20.0,
+            8.0,
+            60,
+            20,
+            20 * VOLUMETRIC_HEAT_CAPACITY_WH_PER_M3_K * 20.0,
+            id="overpressure-capped-at-extract-thermal-load",
+        ),
         # Zero or one-sided airflow recovers 0 W.
         pytest.param(4.0, 21.5, 19.0, 0, 0, 0.0, id="both-fans-stopped"),
         pytest.param(4.0, 21.5, 19.0, 50, 0, 0.0, id="extract-fan-stopped"),
@@ -356,6 +435,42 @@ def test_heat_recovery_power(
             40,
             42 * VOLUMETRIC_HEAT_CAPACITY_WH_PER_M3_K * (21.5 - 19.0),
             id="winter-heating-uses-supply-flow",
+        ),
+        pytest.param(
+            -10.0,
+            21.0,
+            20.0,
+            20,
+            60,
+            428.4,
+            id="frost-protection-includes-cold-infiltration-loss",
+        ),
+        pytest.param(
+            -10.0,
+            21.0,
+            22.0,
+            20,
+            60,
+            40 * VOLUMETRIC_HEAT_CAPACITY_WH_PER_M3_K * 31.0,
+            id="frost-protection-supply-overshoot-still-counts-infiltration-loss",
+        ),
+        pytest.param(
+            0.0,
+            20.0,
+            8.0,
+            60,
+            20,
+            272.0,
+            id="overpressure-respects-closed-energy-balance",
+        ),
+        pytest.param(
+            10.0,
+            20.0,
+            9.5,
+            40,
+            40,
+            40 * VOLUMETRIC_HEAT_CAPACITY_WH_PER_M3_K * 10.0,
+            id="supply-below-outdoor-loses-full-ventilation-load",
         ),
         # Zero in both directions has 0 W loss; one-sided airflow is unknown (None).
         pytest.param(4.0, 21.5, 19.0, 0, 0, 0.0, id="both-fans-stopped"),
@@ -414,6 +529,39 @@ def test_room_thermal_wrappers() -> None:
     assert room_heat_recovery_efficiency(empty) is None
     assert room_heat_recovery_power(empty) is None
     assert room_heat_loss_power(empty) is None
+
+
+@pytest.mark.parametrize(
+    ("outdoor", "extract", "supply", "supply_flow", "extract_flow"),
+    [
+        pytest.param(4.0, 21.5, 19.0, 40, 40, id="balanced"),
+        pytest.param(-10.0, 21.0, 20.0, 20, 60, id="frost-protection-underpressure"),
+        pytest.param(-10.0, 21.0, 22.0, 20, 60, id="frost-protection-overshoot"),
+        pytest.param(0.0, 20.0, 6.0, 60, 20, id="overpressure-below-cap"),
+        pytest.param(0.0, 20.0, 8.0, 60, 20, id="overpressure-above-cap"),
+        pytest.param(10.0, 20.0, 9.0, 40, 40, id="zero-recovery-heating"),
+    ],
+)
+def test_closed_sensible_energy_balance_invariant(
+    outdoor: float,
+    extract: float,
+    supply: float,
+    supply_flow: int,
+    extract_flow: int,
+) -> None:
+    """Recovered power plus heat loss must equal the gross ventilation heating load."""
+    gross = (
+        max(supply_flow, extract_flow) * VOLUMETRIC_HEAT_CAPACITY_WH_PER_M3_K * (extract - outdoor)
+    )
+    recovered = heat_recovery_power(outdoor, extract, supply, supply_flow, extract_flow)
+    loss = heat_loss_power(outdoor, extract, supply, supply_flow, extract_flow)
+    efficiency = heat_recovery_efficiency(outdoor, extract, supply, supply_flow, extract_flow)
+
+    assert recovered is not None
+    assert loss is not None
+    assert efficiency is not None
+    assert recovered + loss == pytest.approx(gross)
+    assert efficiency == pytest.approx(recovered / gross * 100.0)
 
 
 @pytest.mark.parametrize(

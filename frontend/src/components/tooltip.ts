@@ -188,9 +188,11 @@ export class MeltemTooltip extends LitElement {
 
         .mv-tip-btn:hover .mv-tip-glyph,
         .mv-tip-btn[aria-expanded="true"] .mv-tip-glyph {
+          forced-color-adjust: none;
           border-color: Highlight;
           background: Highlight;
           color: HighlightText;
+          box-shadow: none;
         }
 
         .mv-tip-bubble {

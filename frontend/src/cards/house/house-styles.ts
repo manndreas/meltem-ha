@@ -1718,6 +1718,10 @@ export const HOUSE_CARD_STYLES = css`
     .hc-din-trigger {
       border: 1px solid CanvasText;
     }
+
+    .mv-house-mode-menu .mv-menu-item[aria-checked="true"]::after {
+      color: HighlightText;
+    }
   }
 
   @media (prefers-reduced-motion: reduce) {

@@ -241,6 +241,33 @@ def _assert_ha_error(
     assert err.translation_placeholders == placeholders
 
 
+def _mark_units_online(
+    setup: _ServiceEntry,
+    *,
+    supply: int = 30,
+    extract: int = 30,
+    overrides: Mapping[str, RoomState] | None = None,
+) -> None:
+    """Seed healthy online RoomState for every unit in ``setup``."""
+    states = {
+        room.key: with_fresh_read_groups(
+            RoomState(
+                supply_air_flow=supply,
+                extract_air_flow=extract,
+                operation_mode=OPERATION_MODE_MANUAL,
+                frost_protection_active=False,
+            ),
+            "flow",
+            "flow_control",
+            "status",
+        )
+        for room in setup.rooms
+    }
+    if overrides:
+        states.update(overrides)
+    setup.coordinator.async_set_updated_data(states)
+
+
 class TestSetAirflowService:
     async def test_setup_registers_services_idempotently(self, hass: HomeAssistant) -> None:
         assert await async_setup_component(hass, DOMAIN, {})
@@ -655,6 +682,8 @@ class TestSetAirflowService:
         gw2.write_level.assert_awaited_once_with(gw2.rooms[0], 35)
 
         # Identical room keys ("unit_1") on distinct gateways do not collide in cross-ventilation.
+        _mark_units_online(gw1)
+        _mark_units_online(gw2)
         await hass.services.async_call(
             DOMAIN,
             SERVICE_SET_CROSS_VENTILATION,
@@ -667,6 +696,91 @@ class TestSetAirflowService:
         )
         gw1.write_unbalanced.assert_awaited_once_with(gw1.rooms[0], 40, 0)
         gw2.write_unbalanced.assert_awaited_once_with(gw2.rooms[0], 0, 40)
+
+    async def test_set_airflow_blocks_split_writes_during_frost_protection_but_allows_balanced(
+        self, hass: HomeAssistant, setup_units: _SetupUnits
+    ) -> None:
+        setup = await setup_units("ii_plain", "ii_plain")
+        unit_1_id = _unit_device_id(hass, setup.entry_id, "unit_1")
+        unit_2_id = _unit_device_id(hass, setup.entry_id, "unit_2")
+        now = dt_util.utcnow()
+        frost_state = RoomState(
+            supply_air_flow=30,
+            extract_air_flow=30,
+            frost_protection_active=True,
+        ).with_read_health(
+            "status",
+            ReadHealth(
+                last_attempt=now,
+                last_successful_read=now,
+                consecutive_failures=0,
+            ),
+        )
+        _mark_units_online(setup, overrides={"unit_2": frost_state})
+
+        # Split write across [unit_1, unit_2] is rejected before writing to unit_1.
+        with pytest.raises(ServiceValidationError) as split_err:
+            await hass.services.async_call(
+                DOMAIN,
+                SERVICE_SET_AIRFLOW,
+                {ATTR_SUPPLY_AIRFLOW: 50, ATTR_EXTRACT_AIRFLOW: 20},
+                target={ATTR_DEVICE_ID: [unit_1_id, unit_2_id]},
+                blocking=True,
+            )
+        _assert_ha_error(
+            split_err.value,
+            "cross_ventilation_frost_protection",
+            {"unit": "Meltem Modbus Unit 2"},
+        )
+        setup.write_unbalanced.assert_not_awaited()
+        setup.write_level.assert_not_awaited()
+
+        # Fail-safe: stale status group with frost_protection_active=True still blocks split writes.
+        stale_frost = frost_state.with_read_health(
+            "status",
+            ReadHealth(
+                last_attempt=now,
+                last_successful_read=now,
+                consecutive_failures=READ_FAILURE_THRESHOLD,
+                last_error="timeout",
+                last_error_timed_out=True,
+            ),
+        )
+        _mark_units_online(setup, overrides={"unit_2": stale_frost})
+        with pytest.raises(ServiceValidationError) as stale_err:
+            await hass.services.async_call(
+                DOMAIN,
+                SERVICE_SET_AIRFLOW,
+                {ATTR_SUPPLY_AIRFLOW: 40, ATTR_EXTRACT_AIRFLOW: 0},
+                target={ATTR_DEVICE_ID: unit_2_id},
+                blocking=True,
+            )
+        _assert_ha_error(
+            stale_err.value,
+            "cross_ventilation_frost_protection",
+            {"unit": "Meltem Modbus Unit 2"},
+        )
+        setup.write_unbalanced.assert_not_awaited()
+
+        # Balanced airflow and 0/0 off remain allowed while frost protection is active.
+        await hass.services.async_call(
+            DOMAIN,
+            SERVICE_SET_AIRFLOW,
+            {ATTR_SUPPLY_AIRFLOW: 30, ATTR_EXTRACT_AIRFLOW: 30},
+            target={ATTR_DEVICE_ID: unit_2_id},
+            blocking=True,
+        )
+        await hass.services.async_call(
+            DOMAIN,
+            SERVICE_SET_AIRFLOW,
+            {ATTR_SUPPLY_AIRFLOW: 0, ATTR_EXTRACT_AIRFLOW: 0},
+            target={ATTR_DEVICE_ID: unit_2_id},
+            blocking=True,
+        )
+        assert [c.args for c in setup.write_level.await_args_list] == [
+            (setup.rooms[1], 30),
+            (setup.rooms[1], 0),
+        ]
 
     async def test_validates_targets_and_profile_maximum_before_writing(
         self, hass: HomeAssistant, setup_units: _SetupUnits
@@ -808,6 +922,7 @@ class TestSetCrossVentilationService:
         self, hass: HomeAssistant, setup_units: _SetupUnits
     ) -> None:
         setup = await setup_units("ii_plain", "ii_plain", "ii_plain", "ii_plain", "ii_plain")
+        _mark_units_online(setup)
         ids = [_unit_device_id(hass, setup.entry_id, f"unit_{i}") for i in range(1, 6)]
 
         # 3 supply units and 2 extract units at 35 m³/h -> 105 m³/h per side (35*3 vs 53+52).
@@ -854,6 +969,7 @@ class TestSetCrossVentilationService:
         self, hass: HomeAssistant, setup_units: _SetupUnits
     ) -> None:
         setup = await setup_units("ii_plain", "ii_plain", "ii_plain")
+        _mark_units_online(setup)
         ids = [_unit_device_id(hass, setup.entry_id, f"unit_{i}") for i in range(1, 4)]
         gateway_id = _gateway_device_id(hass, setup.entry_id)
 
@@ -946,9 +1062,12 @@ class TestSetCrossVentilationService:
         )
 
         # Active frost protection blocks cross ventilation before any write is sent,
-        # including after a single transient status-read error while status stays available.
+        # including after transient or repeated status-read failures (fail-safe).
         now = dt_util.utcnow()
-        frost_state = RoomState(frost_protection_active=True).with_read_health(
+        frost_state = with_fresh_read_groups(
+            RoomState(supply_air_flow=30, extract_air_flow=30, frost_protection_active=True),
+            "flow",
+        ).with_read_health(
             "status",
             ReadHealth(
                 last_attempt=now,
@@ -958,7 +1077,7 @@ class TestSetCrossVentilationService:
                 last_error_timed_out=True,
             ),
         )
-        setup.coordinator.async_set_updated_data({"unit_2": frost_state})
+        _mark_units_online(setup, overrides={"unit_2": frost_state})
         assert not setup.coordinator.read_group_fresh("unit_2", "status")
         assert setup.coordinator.read_group_available("unit_2", "status")
         with pytest.raises(ServiceValidationError) as frost_err:
@@ -980,8 +1099,8 @@ class TestSetCrossVentilationService:
         setup.write_unbalanced.assert_not_awaited()
         setup.write_level.assert_not_awaited()
 
-        # Once status is unavailable (past the failure threshold), stale frost state does not block.
-        stale_frost_state = RoomState(frost_protection_active=True).with_read_health(
+        # Fail-safe: stale status with frost_protection_active=True still blocks cross-ventilation.
+        stale_frost_state = frost_state.with_read_health(
             "status",
             ReadHealth(
                 last_attempt=now,
@@ -991,8 +1110,70 @@ class TestSetCrossVentilationService:
                 last_error_timed_out=True,
             ),
         )
-        setup.coordinator.async_set_updated_data({"unit_2": stale_frost_state})
+        _mark_units_online(setup, overrides={"unit_2": stale_frost_state})
         assert not setup.coordinator.read_group_available("unit_2", "status")
+        with pytest.raises(ServiceValidationError) as stale_frost_err:
+            await hass.services.async_call(
+                DOMAIN,
+                SERVICE_SET_CROSS_VENTILATION,
+                {
+                    ATTR_SUPPLY_DEVICES: [ids[0]],
+                    ATTR_EXTRACT_DEVICES: [ids[1]],
+                    ATTR_AIRFLOW: 40,
+                },
+                blocking=True,
+            )
+        _assert_ha_error(
+            stale_frost_err.value,
+            "cross_ventilation_frost_protection",
+            {"unit": "Meltem Modbus Unit 2"},
+        )
+        setup.write_unbalanced.assert_not_awaited()
+
+        # Offline unit pre-check blocks cross-ventilation before writing any unit.
+        _mark_units_online(setup, overrides={"unit_2": EMPTY_ROOM_STATE})
+        assert not setup.coordinator.room_available("unit_2")
+        with pytest.raises(ServiceValidationError) as offline_err:
+            await hass.services.async_call(
+                DOMAIN,
+                SERVICE_SET_CROSS_VENTILATION,
+                {
+                    ATTR_SUPPLY_DEVICES: [ids[0]],
+                    ATTR_EXTRACT_DEVICES: [ids[1]],
+                    ATTR_AIRFLOW: 40,
+                },
+                blocking=True,
+            )
+        _assert_ha_error(
+            offline_err.value,
+            "invalid_unit_device",
+            {"device": "Meltem Modbus Unit 2"},
+        )
+        setup.write_unbalanced.assert_not_awaited()
+
+        # Unhealthy coordinator (last_update_success=False) also blocks before any write.
+        _mark_units_online(setup)
+        setup.coordinator.last_update_success = False
+        with pytest.raises(ServiceValidationError) as outage_err:
+            await hass.services.async_call(
+                DOMAIN,
+                SERVICE_SET_CROSS_VENTILATION,
+                {
+                    ATTR_SUPPLY_DEVICES: [ids[0]],
+                    ATTR_EXTRACT_DEVICES: [ids[1]],
+                    ATTR_AIRFLOW: 40,
+                },
+                blocking=True,
+            )
+        _assert_ha_error(
+            outage_err.value,
+            "invalid_unit_device",
+            {"device": "Meltem Modbus Unit 1"},
+        )
+        setup.write_unbalanced.assert_not_awaited()
+
+        # Once units are online and frost protection clears, cross-ventilation proceeds.
+        _mark_units_online(setup)
         await hass.services.async_call(
             DOMAIN,
             SERVICE_SET_CROSS_VENTILATION,
@@ -1012,6 +1193,7 @@ class TestSetCrossVentilationService:
         self, hass: HomeAssistant, setup_units: _SetupUnits
     ) -> None:
         setup = await setup_units("s_plain", "ii_plain", "ii_plain", "ii_plain", "ii_plain")
+        _mark_units_online(setup)
         ids = [_unit_device_id(hass, setup.entry_id, f"unit_{i}") for i in range(1, 6)]
 
         # 3 extract units at 65 m³/h = 195 m³/h across [M-WRG-S (max 97), M-WRG-II (max 100)]:
@@ -1135,6 +1317,7 @@ class TestSetCrossVentilationService:
         setup_units: _SetupUnits,
     ) -> None:
         setup = await setup_units("ii_plain", "ii_plain", "ii_plain")
+        _mark_units_online(setup, supply=25, extract=25)
         ids = [_unit_device_id(hass, setup.entry_id, f"unit_{i}") for i in (1, 2, 3)]
 
         coord_stub = create_autospec(MeltemDataUpdateCoordinator, instance=True)
@@ -1142,17 +1325,19 @@ class TestSetCrossVentilationService:
         mock_set_airflow = coord_stub.async_set_airflow
         monkeypatch.setattr(setup.coordinator, "async_set_airflow", mock_set_airflow)
 
-        # First unit succeeds, second unit fails -> stops before unit 3 and reports unit 1.
-        async def _fail_on(target_room: str, room_key: str, _supply: int, _extract: int) -> None:
-            if room_key == target_room:
+        async def _fail_on(
+            failing_rooms: set[str], room_key: str, _supply: int, _extract: int
+        ) -> None:
+            if room_key in failing_rooms:
                 raise HomeAssistantError(
                     translation_domain=DOMAIN,
                     translation_key="write_failed",
                     translation_placeholders={"unit": f"Unit {room_key[-1]}"},
                 )
 
-        mock_set_airflow.side_effect = partial(_fail_on, "unit_2")
-        with pytest.raises(HomeAssistantError) as err:
+        # Cross-ventilation failure on unit_2 rolls back unit_1 to its pre-write 25/25 airflow.
+        mock_set_airflow.side_effect = partial(_fail_on, {"unit_2"})
+        with pytest.raises(HomeAssistantError) as reverted_err:
             await hass.services.async_call(
                 DOMAIN,
                 SERVICE_SET_CROSS_VENTILATION,
@@ -1163,25 +1348,48 @@ class TestSetCrossVentilationService:
                 },
                 blocking=True,
             )
-
-        _assert_ha_error(
-            err.value,
-            "partial_write_failed",
-            {
-                "unit": "Meltem Modbus Unit 2",
-                "updated_units": "Meltem Modbus Unit 1",
-            },
-        )
-        assert isinstance(err.value.__cause__, HomeAssistantError)
-        _assert_ha_error(err.value.__cause__, "write_failed", {"unit": "Unit 2"})
+        _assert_ha_error(reverted_err.value, "write_failed", {"unit": "Unit 2"})
         assert mock_set_airflow.await_args_list == [
             call("unit_1", 30, 0),
             call("unit_2", 30, 0),
+            call("unit_1", 25, 25),
         ]
 
-        # Two units succeed before the third fails -> lists both prior units comma-separated.
+        # When rollback itself fails on unit_1, partial_write_failed reports unreverted unit_1.
         mock_set_airflow.reset_mock()
-        mock_set_airflow.side_effect = partial(_fail_on, "unit_3")
+        unit_1_calls = 0
+
+        async def _fail_unit3_and_unit1_rollback(room_key: str, _s: int, _e: int) -> None:
+            nonlocal unit_1_calls
+            if room_key == "unit_1":
+                unit_1_calls += 1
+                if unit_1_calls == 2:
+                    raise HomeAssistantError("rollback failed")
+            if room_key == "unit_3":
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN,
+                    translation_key="write_failed",
+                    translation_placeholders={"unit": "Unit 3"},
+                )
+
+        # Give unit_2 unknown flow levels so rollback falls back safely to (0, 0).
+        _mark_units_online(
+            setup,
+            supply=25,
+            extract=25,
+            overrides={
+                "unit_2": with_fresh_read_groups(
+                    RoomState(
+                        extract_air_temperature=21.0,
+                        operation_mode=OPERATION_MODE_MANUAL,
+                        frost_protection_active=False,
+                    ),
+                    "flow",
+                    "status",
+                )
+            },
+        )
+        mock_set_airflow.side_effect = _fail_unit3_and_unit1_rollback
         with pytest.raises(HomeAssistantError) as third_err:
             await hass.services.async_call(
                 DOMAIN,
@@ -1193,25 +1401,67 @@ class TestSetCrossVentilationService:
                 },
                 blocking=True,
             )
-
         _assert_ha_error(
             third_err.value,
             "partial_write_failed",
             {
                 "unit": "Meltem Modbus Unit 3",
-                "updated_units": "Meltem Modbus Unit 1, Meltem Modbus Unit 2",
+                "updated_units": "Meltem Modbus Unit 1",
             },
         )
+        assert isinstance(third_err.value.__cause__, HomeAssistantError)
+        _assert_ha_error(third_err.value.__cause__, "write_failed", {"unit": "Unit 3"})
         assert mock_set_airflow.await_args_list == [
             call("unit_1", 30, 0),
             call("unit_2", 30, 0),
             call("unit_3", 0, 60),
+            call("unit_2", 0, 0),
+            call("unit_1", 25, 25),
         ]
 
-        # Failure on the very first unit re-raises the original write error unchanged
-        # and does not proceed to subsequent targeted units.
+        # Failure on the very first cross-ventilation unit re-raises directly without rollback.
         mock_set_airflow.reset_mock()
-        mock_set_airflow.side_effect = partial(_fail_on, "unit_1")
+        mock_set_airflow.side_effect = partial(_fail_on, {"unit_1"})
+        with pytest.raises(HomeAssistantError) as first_cv_err:
+            await hass.services.async_call(
+                DOMAIN,
+                SERVICE_SET_CROSS_VENTILATION,
+                {
+                    ATTR_SUPPLY_DEVICES: [ids[0]],
+                    ATTR_EXTRACT_DEVICES: [ids[1]],
+                    ATTR_AIRFLOW: 30,
+                },
+                blocking=True,
+            )
+        _assert_ha_error(first_cv_err.value, "write_failed", {"unit": "Unit 1"})
+        assert mock_set_airflow.await_args_list == [call("unit_1", 30, 0)]
+
+        # set_airflow partial failure lists already-updated units; first-unit failure re-raises.
+        mock_set_airflow.reset_mock()
+        mock_set_airflow.side_effect = partial(_fail_on, {"unit_2"})
+        with pytest.raises(HomeAssistantError) as airflow_partial_err:
+            await hass.services.async_call(
+                DOMAIN,
+                SERVICE_SET_AIRFLOW,
+                {ATTR_SUPPLY_AIRFLOW: 30, ATTR_EXTRACT_AIRFLOW: 30},
+                target={ATTR_DEVICE_ID: [ids[0], ids[1]]},
+                blocking=True,
+            )
+        _assert_ha_error(
+            airflow_partial_err.value,
+            "partial_write_failed",
+            {
+                "unit": "Meltem Modbus Unit 2",
+                "updated_units": "Meltem Modbus Unit 1",
+            },
+        )
+        assert mock_set_airflow.await_args_list == [
+            call("unit_1", 30, 30),
+            call("unit_2", 30, 30),
+        ]
+
+        mock_set_airflow.reset_mock()
+        mock_set_airflow.side_effect = partial(_fail_on, {"unit_1"})
         with pytest.raises(HomeAssistantError) as first_err:
             await hass.services.async_call(
                 DOMAIN,

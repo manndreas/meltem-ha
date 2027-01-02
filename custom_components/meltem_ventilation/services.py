@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from collections.abc import Callable, Coroutine, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Final
@@ -160,6 +161,7 @@ _EXPORT_VIEWS: Final = (
 )
 _MAX_CROSS_VENTILATION_DEVICES: Final = 128
 _MAX_IDENTIFIER_LENGTH: Final = 256
+_LOGGER = logging.getLogger(__name__)
 
 
 def _bounded_text(max_length: int) -> Callable[[Any], str]:
@@ -564,6 +566,48 @@ def _distribute_airflow(total: int, capacities: list[int]) -> list[int]:
     return flows
 
 
+def _ensure_frost_protection_allows_split(unit: _ResolvedUnit) -> None:
+    """Reject unbalanced airflow writes while frost protection is active.
+
+    Fail-safe: if the last known frost-protection reading is ``True`` (even if
+    the status group later became stale), block split writes until a fresh
+    status read confirms frost protection has cleared.
+    """
+
+    state = unit.coordinator.safe_data.get(unit.room.key, EMPTY_ROOM_STATE)
+    if state.frost_protection_active is True:
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="cross_ventilation_frost_protection",
+            translation_placeholders={"unit": unit.display_name},
+        )
+
+
+def _ensure_unit_online(unit: _ResolvedUnit) -> None:
+    """Reject cross-ventilation before any write when a participating unit is offline."""
+
+    if not unit.coordinator.last_update_success or not unit.coordinator.room_available(
+        unit.room.key
+    ):
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="invalid_unit_device",
+            translation_placeholders={"device": unit.display_name},
+        )
+
+
+def _snapshot_previous_airflow(unit: _ResolvedUnit) -> tuple[int, int]:
+    """Capture a unit's pre-cross-ventilation airflow for best-effort rollback."""
+
+    supply, extract = unit.coordinator.effective_levels(unit.room.key)
+    state = unit.coordinator.safe_data.get(unit.room.key, EMPTY_ROOM_STATE)
+    resolved_supply = supply if supply is not None else state.supply_air_flow
+    resolved_extract = extract if extract is not None else state.extract_air_flow
+    if resolved_supply is not None and resolved_extract is not None:
+        return (resolved_supply, resolved_extract)
+    return (0, 0)
+
+
 async def _async_apply_airflow_writes(writes: list[tuple[_ResolvedUnit, int, int]]) -> None:
     """Apply sequential airflow writes and report earlier updates on partial failure."""
 
@@ -585,14 +629,57 @@ async def _async_apply_airflow_writes(writes: list[tuple[_ResolvedUnit, int, int
         updated.append(unit.display_name)
 
 
+async def _async_apply_cross_ventilation_writes(
+    writes: list[tuple[_ResolvedUnit, int, int]],
+) -> None:
+    """Apply cross-ventilation writes with best-effort rollback on partial failure."""
+
+    applied: list[tuple[_ResolvedUnit, tuple[int, int]]] = []
+    for unit, supply_airflow, extract_airflow in writes:
+        previous = _snapshot_previous_airflow(unit)
+        try:
+            await unit.coordinator.async_set_airflow(unit.room.key, supply_airflow, extract_airflow)
+        except HomeAssistantError as err:
+            if not applied:
+                raise
+            unreverted: list[str] = []
+            for prev_unit, (prev_supply, prev_extract) in reversed(applied):
+                try:
+                    await prev_unit.coordinator.async_set_airflow(
+                        prev_unit.room.key, prev_supply, prev_extract
+                    )
+                except HomeAssistantError as rollback_err:
+                    _LOGGER.warning(
+                        "Failed to roll back cross-ventilation write on %s: %s",
+                        prev_unit.display_name,
+                        rollback_err,
+                    )
+                    unreverted.append(prev_unit.display_name)
+            if unreverted:
+                unreverted.reverse()
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN,
+                    translation_key="partial_write_failed",
+                    translation_placeholders={
+                        "unit": unit.display_name,
+                        "updated_units": ", ".join(unreverted),
+                    },
+                ) from err
+            raise
+        applied.append((unit, previous))
+
+
 async def _async_handle_set_airflow(hass: HomeAssistant, call: ServiceCall) -> None:
     units = _resolve_target_units(hass, call)
     supply_airflow: int = call.data[ATTR_SUPPLY_AIRFLOW]
     extract_airflow: int = call.data[ATTR_EXTRACT_AIRFLOW]
+    is_split = supply_airflow != extract_airflow
 
     for unit in units:
         _validate_airflow_range(unit, supply_airflow, minimum=0)
         _validate_airflow_range(unit, extract_airflow, minimum=0)
+        if is_split:
+            _ensure_frost_protection_allows_split(unit)
 
     await _async_apply_airflow_writes([(unit, supply_airflow, extract_airflow) for unit in units])
 
@@ -618,16 +705,8 @@ async def _async_handle_set_cross_ventilation(hass: HomeAssistant, call: Service
         _validate_airflow_range(supply_units[0], airflow, minimum=1)
 
     for unit in (*supply_units, *extract_units):
-        state = unit.coordinator.safe_data.get(unit.room.key, EMPTY_ROOM_STATE)
-        if (
-            unit.coordinator.read_group_available(unit.room.key, "status")
-            and state.frost_protection_active is True
-        ):
-            raise ServiceValidationError(
-                translation_domain=DOMAIN,
-                translation_key="cross_ventilation_frost_protection",
-                translation_placeholders={"unit": unit.display_name},
-            )
+        _ensure_unit_online(unit)
+        _ensure_frost_protection_allows_split(unit)
 
     if balance_airflow:
         total_flow = max(len(supply_units), len(extract_units)) * airflow
@@ -647,7 +726,7 @@ async def _async_handle_set_cross_ventilation(hass: HomeAssistant, call: Service
     ):
         _validate_airflow_range(unit, flow, minimum=1)
 
-    await _async_apply_airflow_writes(
+    await _async_apply_cross_ventilation_writes(
         [
             *((unit, flow, 0) for unit, flow in zip(supply_units, supply_flows, strict=True)),
             *((unit, 0, flow) for unit, flow in zip(extract_units, extract_flows, strict=True)),

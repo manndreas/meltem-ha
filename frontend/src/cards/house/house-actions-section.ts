@@ -37,6 +37,7 @@ import {
   type HouseLabels,
   type HouseProgramModeId,
   type HouseQuickPresetSpec,
+  hasHouseFrostProtectionActive,
   hasIntensiveCapableUnits,
   hasSensorCapableUnits,
   housePresetLabel,
@@ -607,11 +608,13 @@ export function renderHouseCustomPanel(opts: {
   if (!customOpen) return nothing;
   const roomLabels = resolveCardLabels(ROOM_CARD_I18N, lang);
   const cap = resolveHouseAirflowCap(data);
+  const frostSplitLocked = hasHouseFrostProtectionActive(data);
+  const effectiveCoupled = customCoupled || frostSplitLocked;
   const committedSupply = clampHouseAirflow(customSupply, cap);
-  const committedExtract = clampHouseAirflow(customCoupled ? customSupply : customExtract, cap);
+  const committedExtract = clampHouseAirflow(effectiveCoupled ? customSupply : customExtract, cap);
   const displaySupply = clampHouseAirflow(customSupplyPreview ?? committedSupply, cap);
   const displayExtract = clampHouseAirflow(
-    customCoupled
+    effectiveCoupled
       ? (customSupplyPreview ?? committedSupply)
       : (customExtractPreview ?? committedExtract),
     cap,
@@ -630,7 +633,7 @@ export function renderHouseCustomPanel(opts: {
     >
       <div class="mv-custom-head">
         <span class="mv-custom-link-status">
-          ${common.airflow} · ${customCoupled ? roomLabels.coupled_label : roomLabels.uncoupled_label}
+          ${common.airflow} · ${effectiveCoupled ? roomLabels.coupled_label : roomLabels.uncoupled_label}
         </span>
         <span class="mv-custom-headline">
           ${
@@ -645,23 +648,32 @@ export function renderHouseCustomPanel(opts: {
         role: "alert",
         politeness: "assertive",
         extraClass: "mv-custom-warn-live",
-        content: isCustomImbalanced
+        content: frostSplitLocked
           ? renderAlertRow({
-              severity: "warning",
-              icon: "mdi:alert-outline",
-              title: interpolateTemplate(house.custom_imbalance_warning, {
-                delta: _formatSignedDelta(displaySupply - displayExtract),
-              }),
+              severity: "info",
+              icon: "mdi:snowflake-alert",
+              title: roomLabels.frost_split_blocked,
             })
-          : nothing,
+          : isCustomImbalanced
+            ? renderAlertRow({
+                severity: "warning",
+                icon: "mdi:alert-outline",
+                title: interpolateTemplate(house.custom_imbalance_warning, {
+                  delta: _formatSignedDelta(displaySupply - displayExtract),
+                }),
+              })
+            : nothing,
       })}
 
       <div class="mv-custom-sliders">
         ${renderCouplingBracket({
-          linked: customCoupled,
+          linked: effectiveCoupled,
           disabled: controlsDisabled,
+          locked: frostSplitLocked,
           ariaLabel: roomLabels.link_toggle_aria,
-          title: `${customCoupled ? roomLabels.coupled_label : roomLabels.uncoupled_label} — ${roomLabels.link_toggle_aria}`,
+          title: frostSplitLocked
+            ? roomLabels.frost_split_blocked
+            : `${effectiveCoupled ? roomLabels.coupled_label : roomLabels.uncoupled_label} — ${roomLabels.link_toggle_aria}`,
           extraClass: "mv-custom-bracket",
           onClick: () => onToggleCustomCoupled(cap),
         })}
@@ -729,7 +741,7 @@ export function renderHouseCustomPanel(opts: {
           <button
             type="button"
             class="mv-btn-tonal"
-            ?disabled=${controlsDisabled || isZeroCustom}
+            ?disabled=${controlsDisabled || isZeroCustom || (frostSplitLocked && isCustomImbalanced)}
             aria-busy=${busy ? "true" : nothing}
             @click=${() => onApplyCustom(displaySupply, displayExtract)}
           >

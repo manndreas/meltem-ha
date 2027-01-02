@@ -85,6 +85,7 @@ import {
   type IntegrationSettingsDraft,
   type IntegrationSettingsLayout,
   type IntegrationSettingsSectionId,
+  isUnauthorizedSettingsError,
   listTemperatureSensors,
   moveRoomOrderItem,
   orderedDraftRooms,
@@ -100,6 +101,7 @@ import {
 import { INTEGRATION_SETTINGS_STYLES } from "./integration-settings-styles.ts";
 import {
   parseWorkspaceRoomSubpage,
+  renderAdminRequiredCard,
   renderSettingsWorkspace,
   resolveWorkspaceNode,
   type WorkspaceNodeId,
@@ -992,6 +994,17 @@ export class MeltemIntegrationSettingsCard extends MeltemWidgetCard<
     const resolvedData = this._resolvedData();
 
     if (!resolvedData?.found) {
+      if (isUnauthorizedSettingsError(error, this._widget.hass)) {
+        const showHeader = this._config.show_header !== false;
+        const titleKey: IntegrationSettingsCardI18nKey = this._isWorkspace()
+          ? "workspace_title"
+          : "title";
+        return renderAdminRequiredCard({
+          showHeader,
+          title: tCard(INTEGRATION_SETTINGS_CARD_I18N, titleKey, lang),
+          message: tCard(INTEGRATION_SETTINGS_CARD_I18N, "readonly_admin_hint", lang),
+        });
+      }
       return renderCardChromeState({
         loading,
         hasData: false,

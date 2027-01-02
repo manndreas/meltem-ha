@@ -35,6 +35,7 @@ import {
   HOUSE_QUICK_PRESETS,
   hasAnyHouseIntensive,
   hasGenuinelyOfflineHouseUnit,
+  hasHouseFrostProtectionActive,
   hasIntensiveCapableUnits,
   hasProgramModeCapableUnits,
   hasSensorCapableUnits,
@@ -42,6 +43,7 @@ import {
   housePresetLabel,
   houseProgramModeLabel,
   isDinIntentionalVentilationOff,
+  isHouseFrostSplitBlocked,
   isHouseInitializingCalmly,
   loadHouseCrossVentFavorites,
   planDinStageAirflow,
@@ -1650,6 +1652,81 @@ describe("house-logic pure helpers", () => {
           ],
         }),
       ).canInvoke,
+    ).toBe(false);
+  });
+
+  it("detects house-wide frost protection on online units and blocks only split custom writes", () => {
+    const normal = makeHousePayload();
+    expect(hasHouseFrostProtectionActive(normal)).toBe(false);
+    expect(isHouseFrostSplitBlocked(normal, 60, 20)).toBe(false);
+    expect(isHouseFrostSplitBlocked(normal, 40, 40)).toBe(false);
+
+    // Online unit carrying a unit_frost alert blocks split writes while allowing balanced writes.
+    const onlineFrost = makeHousePayload({
+      alerts: [
+        makeAlertItem({
+          code: "unit_frost",
+          severity: "warning",
+          unit_key: "slave_4",
+          title: "Bath frost",
+        }),
+      ],
+    });
+    expect(hasHouseFrostProtectionActive(onlineFrost)).toBe(true);
+    expect(isHouseFrostSplitBlocked(onlineFrost, 60, 20)).toBe(true);
+    expect(isHouseFrostSplitBlocked(onlineFrost, 40, 40)).toBe(false);
+    expect(isHouseFrostSplitBlocked(onlineFrost, 0, 0)).toBe(false);
+
+    // Offline unit with a stale unit_frost alert does not block writes to healthy online units.
+    const offlineOnlyFrost = makeHouseWithUnits(
+      [
+        makeHouseUnit({ key: "slave_2", name: "Living", available: true }),
+        makeHouseUnit({ key: "slave_4", name: "Bath", available: false }),
+      ],
+      {
+        alerts: [
+          makeAlertItem({
+            code: "unit_frost",
+            severity: "warning",
+            unit_key: "slave_4",
+            title: "Bath frost",
+          }),
+        ],
+      },
+    );
+    expect(hasHouseFrostProtectionActive(offlineOnlyFrost)).toBe(false);
+    expect(isHouseFrostSplitBlocked(offlineOnlyFrost, 60, 20)).toBe(false);
+
+    // Explicit frost_protection_active property on an online unit also activates the guard.
+    const explicitFrostUnit = {
+      ...makeHouseUnit({ key: "slave_2", name: "Living", available: true }),
+      frost_protection_active: true,
+    };
+    const explicitFrost = makeHouseWithUnits([explicitFrostUnit]);
+    expect(hasHouseFrostProtectionActive(explicitFrost)).toBe(true);
+    expect(isHouseFrostSplitBlocked(explicitFrost, 70, 30)).toBe(true);
+
+    // Unit-less gateway frost alert blocks split writes whenever at least one unit is online.
+    const unitlessFrost = makeHousePayload({
+      alerts: [
+        makeAlertItem({
+          code: "unit_frost",
+          severity: "warning",
+          unit_key: null,
+          title: "Frost active",
+        }),
+      ],
+    });
+    expect(hasHouseFrostProtectionActive(unitlessFrost)).toBe(true);
+
+    // Disconnected gateway returns false (controls are already disabled by gateway state).
+    expect(
+      hasHouseFrostProtectionActive(
+        makeHousePayload({
+          gateway_connected: false,
+          alerts: onlineFrost.alerts,
+        }),
+      ),
     ).toBe(false);
   });
 

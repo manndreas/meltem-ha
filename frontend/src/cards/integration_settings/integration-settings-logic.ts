@@ -169,6 +169,26 @@ export function moveRoomOrderItem(
   return copy;
 }
 
+const _UNAUTHORIZED_MESSAGES: ReadonlySet<string> = new Set(["unauthorized", "nicht autorisiert"]);
+
+/**
+ * Return true when an integration-settings widget error or HA user object indicates
+ * that the current viewer lacks administrator privileges required for the settings WS API.
+ */
+export function isUnauthorizedSettingsError(
+  error: string | null | undefined,
+  hass?: HomeAssistant | null,
+): boolean {
+  if (hass?.user?.is_admin === false) {
+    return true;
+  }
+  if (typeof error !== "string") {
+    return false;
+  }
+  const normalized = error.trim().toLowerCase().replace(/\.+$/, "");
+  return _UNAUTHORIZED_MESSAGES.has(normalized);
+}
+
 /** Return rooms ordered according to the current draft sort mode for live preview. */
 export function orderedDraftRooms(
   payload: IntegrationSettingsPayload,
@@ -459,7 +479,10 @@ export function computeDraftChanges(
     dirty.add("filters");
     count += 1;
   }
-  if (!_sameOptionalNumber(draft.filter_check_days, payload.filter_check_days)) {
+  if (
+    draft.filter_check_mode === "custom" &&
+    !_sameOptionalNumber(draft.filter_check_days, payload.filter_check_days)
+  ) {
     dirty.add("filters");
     count += 1;
   }
@@ -544,14 +567,16 @@ export function validateIntegrationSettingsDraft(
     }
   }
 
-  const parsedDays = parseOptionalNumber(draft.filter_check_days);
-  if (
-    typeof parsedDays !== "number" ||
-    !Number.isInteger(parsedDays) ||
-    parsedDays < MIN_FILTER_CHECK_DAYS ||
-    parsedDays > MAX_FILTER_CHECK_DAYS
-  ) {
-    errors.push({ section: "filters", field: "filter_check_days", kind: "filter_days" });
+  if (draft.filter_check_mode === "custom") {
+    const parsedDays = parseOptionalNumber(draft.filter_check_days);
+    if (
+      typeof parsedDays !== "number" ||
+      !Number.isInteger(parsedDays) ||
+      parsedDays < MIN_FILTER_CHECK_DAYS ||
+      parsedDays > MAX_FILTER_CHECK_DAYS
+    ) {
+      errors.push({ section: "filters", field: "filter_check_days", kind: "filter_days" });
+    }
   }
 
   const parsedRate = parseOptionalNumber(draft.max_requests_per_second);
@@ -648,7 +673,10 @@ export function buildSettingsPatch(
   if (draft.filter_check_mode !== payload.filter_check_mode) {
     patch.filter_check_mode = draft.filter_check_mode;
   }
-  if (!_sameOptionalNumber(draft.filter_check_days, payload.filter_check_days)) {
+  if (
+    draft.filter_check_mode === "custom" &&
+    !_sameOptionalNumber(draft.filter_check_days, payload.filter_check_days)
+  ) {
     const parsedDays = parseOptionalNumber(draft.filter_check_days);
     if (typeof parsedDays === "number" && Number.isInteger(parsedDays)) {
       patch.filter_check_days = parsedDays;

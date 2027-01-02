@@ -97,8 +97,8 @@ blueprint:
         filter_check_sensors:
           name: Half-year filter check sensors (optional)
           description: >-
-            Optional `Filter check recommended` binary sensors (disabled by
-            default; enable them on each unit before selecting).
+            Optional `Filter check recommended` binary sensors (enabled by
+            default on each Meltem unit).
           default: []
           selector:
             entity:
@@ -126,18 +126,30 @@ triggers:
     id: filter_check
     entity_id: !input filter_check_sensors
     to: "on"
+    not_from:
+      - "unknown"
+      - "unavailable"
   - trigger: state
     id: problem
     entity_id: !input problem_sensors
     to: "on"
+    not_from:
+      - "unknown"
+      - "unavailable"
     for: !input problem_delay
   - trigger: state
     id: offline
     entity_id: !input connectivity_sensors
     to: "off"
+    not_from:
+      - "unknown"
+      - "unavailable"
     for: !input offline_delay
 
-conditions: []
+conditions:
+  - condition: template
+    value_template: >-
+      {{ trigger.id == 'filter_due' or trigger.from_state is not none }}
 
 actions:
   - variables:
@@ -163,7 +175,7 @@ actions:
         {% if trigger.id == 'filter_due' %}
           Filter change is due for {{ unit_name }}. Replace both outdoor and extract disposable filter cartridges and reset the timer on the unit.
         {% elif trigger.id == 'filter_check' %}
-          Half-year filter inspection recommended for {{ unit_name }} (DIN 1946-6). Inspect both cartridges and replace if soiled, then mark checked in the Filter maintenance card.
+          Half-year filter inspection recommended for {{ unit_name }} (DIN 1946-6). Inspect both cartridges and replace if soiled, then acknowledge the check in the Filter maintenance card or with meltem_ventilation.acknowledge_filter_check.
         {% elif trigger.id == 'offline' %}
           {{ unit_name }} ({{ sensor_name }}) has been disconnected past the configured grace period. Check power, RF link, and gateway health.
         {% else %}

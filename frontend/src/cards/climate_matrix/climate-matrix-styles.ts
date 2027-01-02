@@ -162,6 +162,8 @@ export const CLIMATE_MATRIX_CARD_STYLES = css`
     align-items: center;
     flex-wrap: wrap;
     gap: 4px 6px;
+    flex: 1 1 auto;
+    width: 100%;
     min-width: 0;
   }
 
@@ -172,7 +174,7 @@ export const CLIMATE_MATRIX_CARD_STYLES = css`
     align-items: center;
     gap: 4px;
     min-width: 0;
-    max-width: 100%;
+    max-width: calc(100% + 4px);
     min-height: 28px;
     padding: 2px 4px;
     margin-block: -2px;
@@ -225,6 +227,7 @@ export const CLIMATE_MATRIX_CARD_STYLES = css`
   }
 
   .cm-room-name {
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;

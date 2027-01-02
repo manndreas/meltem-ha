@@ -42,9 +42,12 @@ export interface HomeAssistant {
   readonly language?: string;
   readonly locale?: {
     readonly language?: string;
+    readonly number_format?: string;
+    readonly time_format?: string;
   };
   readonly themes?: {
     readonly darkMode?: boolean;
+    readonly theme?: string;
   };
   readonly user?: {
     readonly is_admin?: boolean;
@@ -52,6 +55,8 @@ export interface HomeAssistant {
   readonly config?: {
     readonly unit_system?: {
       readonly temperature?: string;
+      readonly length?: string;
+      readonly volume?: string;
     };
   };
   readonly states?: HassEntities;

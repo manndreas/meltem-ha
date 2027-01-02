@@ -416,10 +416,14 @@ describe("MeltemWidgetCard custom hooks, reset actions, and hass reactivity", ()
     expect(reqSpy).toHaveBeenCalledTimes(1);
     reqSpy.mockClear();
 
-    // Unoverridden / always-null signature stays inert (null -> null).
+    // Unchanged base + custom signature stays inert even when unrelated hass fields change.
     card.customSig = () => null;
-    card.hass = { ...sub.hass, config: { unit_system: { temperature: "K" } } };
+    card.hass = { ...sub.hass, config: undefined, states: {} };
     expect(reqSpy).not.toHaveBeenCalled();
+
+    // Base unit-system change still triggers requestUpdate() even when subclass customSig returns null.
+    card.hass = { ...sub.hass, config: { unit_system: { temperature: "K" } } };
+    expect(reqSpy).toHaveBeenCalledTimes(1);
     reqSpy.mockRestore();
 
     // Language change ("refetch" reset): _onConfigChanged executes strictly before _wsParams and sync _onPayload.
@@ -538,5 +542,105 @@ describe("MeltemWidgetCard custom hooks, reset actions, and hass reactivity", ()
     await vi.waitFor(() => {
       expect(card.data).toEqual({ language: "de", value: "cleared-and-loaded" });
     });
+  });
+
+  it("triggers re-renders on in-place hass theme, locale, and unit-system mutations and preserves base reactivity when subclasses override _hassReactivitySignature", async () => {
+    const mutableThemes: { darkMode?: boolean; theme?: string } = {
+      darkMode: false,
+      theme: "default",
+    };
+    const mutableLocale: { language?: string; number_format?: string; time_format?: string } = {
+      language: "en",
+      number_format: "language",
+      time_format: "24",
+    };
+    const mutableUnitSystem: { temperature?: string; length?: string; volume?: string } = {
+      temperature: "°C",
+      length: "km",
+      volume: "L",
+    };
+    const mutableHass: {
+      language: string;
+      locale: typeof mutableLocale;
+      themes: typeof mutableThemes;
+      config: { unit_system: typeof mutableUnitSystem };
+      callWS: HomeAssistant["callWS"];
+    } = {
+      language: "en",
+      locale: mutableLocale,
+      themes: mutableThemes,
+      config: { unit_system: mutableUnitSystem },
+      callWS: mockCallWS(async () => ({ language: "en", value: "live" })),
+    };
+
+    const card = mountCard<MinimalWidgetCard>(MINIMAL_TAG, { show_header: true }, mutableHass);
+    await vi.waitFor(() => {
+      expect(card.shadowRoot?.querySelector(".val")?.textContent).toBe("live");
+    });
+
+    const reqSpy = vi.spyOn(card, "requestUpdate");
+
+    // Re-assigning the identical unmutated hass object stays inert.
+    card.hass = mutableHass;
+    expect(reqSpy).not.toHaveBeenCalled();
+
+    // In-place darkMode toggle on the exact same hass and themes object references triggers update.
+    mutableThemes.darkMode = true;
+    card.hass = mutableHass;
+    expect(reqSpy).toHaveBeenCalledTimes(1);
+    reqSpy.mockClear();
+
+    // In-place theme name change triggers update.
+    mutableThemes.theme = "catppuccin";
+    card.hass = mutableHass;
+    expect(reqSpy).toHaveBeenCalledTimes(1);
+    reqSpy.mockClear();
+
+    // In-place locale language and time format changes trigger update.
+    mutableLocale.language = "de";
+    card.hass = mutableHass;
+    expect(reqSpy).toHaveBeenCalledTimes(1);
+    reqSpy.mockClear();
+
+    mutableLocale.time_format = "12";
+    card.hass = mutableHass;
+    expect(reqSpy).toHaveBeenCalledTimes(1);
+    reqSpy.mockClear();
+
+    // In-place unit_system temperature and length mutations trigger update.
+    mutableUnitSystem.temperature = "°F";
+    card.hass = mutableHass;
+    expect(reqSpy).toHaveBeenCalledTimes(1);
+    reqSpy.mockClear();
+
+    mutableUnitSystem.length = "mi";
+    card.hass = mutableHass;
+    expect(reqSpy).toHaveBeenCalledTimes(1);
+    reqSpy.mockClear();
+
+    // Repeated assignment after mutations settle stays inert.
+    card.hass = mutableHass;
+    expect(reqSpy).not.toHaveBeenCalled();
+    reqSpy.mockRestore();
+
+    // Subclasses overriding _hassReactivitySignature still inherit base darkMode/theme reactivity.
+    const customCard = mountCard<CustomHooksWidgetCard>(
+      CUSTOM_TAG,
+      { unit: "slave_2" },
+      mutableHass,
+    );
+    await vi.waitFor(() => {
+      expect(customCard.data?.value).toBe("live");
+    });
+    customCard.customSig = () => "entity-unit-fixed";
+    customCard.hass = mutableHass;
+    const customSpy = vi.spyOn(customCard, "requestUpdate");
+    customCard.hass = mutableHass;
+    expect(customSpy).not.toHaveBeenCalled();
+
+    mutableThemes.darkMode = false;
+    customCard.hass = mutableHass;
+    expect(customSpy).toHaveBeenCalledTimes(1);
+    customSpy.mockRestore();
   });
 });

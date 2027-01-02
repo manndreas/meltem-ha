@@ -832,8 +832,12 @@ export const INTEGRATION_SETTINGS_STYLES = css`
     user-select: none;
   }
 
-  .ig-ws-pairing-chip {
+  .mv-chip.ig-ws-pairing-chip {
+    display: block;
     max-width: 112px;
+    padding-block: 3px;
+    line-height: 1.333;
+    text-align: start;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -1099,6 +1103,7 @@ export const INTEGRATION_SETTINGS_STYLES = css`
   }
 
   .ig-ws-branch-label {
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -1425,17 +1430,34 @@ export const INTEGRATION_SETTINGS_STYLES = css`
     }
 
     .ig-dirty-dot {
+      forced-color-adjust: none;
       background: Highlight;
     }
 
     .ig-ws-nav-btn.is-active {
+      forced-color-adjust: none;
       border: 2px solid Highlight;
       background: Highlight;
       color: HighlightText;
+      box-shadow: none;
     }
 
-    .ig-ws-nav-btn.is-active .ig-ws-nav-icon {
+    .ig-ws-nav-btn.is-active .ig-ws-nav-icon,
+    .ig-ws-nav-btn.is-active .ig-ws-nav-meta,
+    .ig-ws-nav-btn.is-active .ig-issue-icon,
+    .ig-ws-nav-btn.is-active .ig-ws-room-chevron {
       color: HighlightText;
+    }
+
+    .ig-ws-nav-btn.is-active .ig-dirty-dot {
+      background: HighlightText;
+    }
+
+    .ig-ws-nav-btn.is-active .ig-ws-pairing-chip {
+      forced-color-adjust: auto;
+      background: Canvas;
+      color: CanvasText;
+      border-color: HighlightText;
     }
   }
 

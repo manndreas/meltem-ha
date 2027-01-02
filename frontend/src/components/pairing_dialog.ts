@@ -429,9 +429,11 @@ const PAIRING_DIALOG_STYLES = css`
     }
 
     .mv-pd-step.is-active {
+      forced-color-adjust: none;
       border: 2px solid Highlight;
       background: Highlight;
       color: HighlightText;
+      box-shadow: none;
     }
 
     .mv-pd-step-bar {
@@ -442,6 +444,7 @@ const PAIRING_DIALOG_STYLES = css`
 
     .mv-pd-step-bar.is-done,
     .mv-pd-step-bar.is-active {
+      forced-color-adjust: none;
       border-color: Highlight;
       background: Highlight;
     }
@@ -452,16 +455,22 @@ const PAIRING_DIALOG_STYLES = css`
       border-color: ButtonBorder;
     }
 
+    .mv-pd-input[aria-invalid="true"] {
+      border: 2px dashed CanvasText;
+    }
+
     progress {
       background: Canvas;
       border: 1px solid CanvasText;
     }
 
     progress::-webkit-progress-value {
+      forced-color-adjust: none;
       background: Highlight;
     }
 
     progress::-moz-progress-bar {
+      forced-color-adjust: none;
       background: Highlight;
     }
   }

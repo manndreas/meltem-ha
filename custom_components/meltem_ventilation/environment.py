@@ -318,6 +318,39 @@ def dehumidification_possible(
     return absolute_humidity_supply < absolute_humidity_extract
 
 
+def _heating_energy_balance(
+    outdoor: float,
+    extract: float,
+    supply: float,
+    supply_flow: int,
+    extract_flow: int,
+) -> tuple[float, float, float] | None:
+    """Return ``(gross_w, recovered_w, loss_w)`` for active winter heating ventilation.
+
+    Enforces a closed mass and sensible energy balance across balanced and
+    unbalanced airflows: gross ventilation load is driven by the larger of the
+    supply and extract airflows (accounting for cold outdoor infiltration when
+    extract exceeds supply, or exfiltration when supply exceeds extract), and
+    recovered power is bounded by both the supply temperature rise and the
+    available extract-air thermal load.
+    """
+
+    delta_in_out = extract - outdoor
+    supply_delta = max(0.0, min(supply, extract) - outdoor)
+    if not (math.isfinite(delta_in_out) and math.isfinite(supply_delta)):
+        return None
+    gross_w = _sensible_thermal_power(max(supply_flow, extract_flow), delta_in_out)
+    extract_available_w = _sensible_thermal_power(extract_flow, delta_in_out)
+    supply_recovered_w = _sensible_thermal_power(supply_flow, supply_delta)
+    if gross_w is None or extract_available_w is None or supply_recovered_w is None:
+        return None
+    recovered_w = min(supply_recovered_w, extract_available_w) + 0.0
+    loss_w = max(0.0, gross_w - recovered_w) + 0.0
+    if not (math.isfinite(recovered_w) and math.isfinite(loss_w)):
+        return None
+    return gross_w, recovered_w, loss_w
+
+
 def _evaluate_heat_recovery_efficiency(
     outdoor_temperature: float | None,
     extract_temperature: float | None,
@@ -343,8 +376,11 @@ def _evaluate_heat_recovery_efficiency(
         return "missing_readings", None
     if abs(delta_in_out) < MIN_EFFICIENCY_DELTA_T_C:
         return "temperature_spread_too_small", None
-    ratio = delta_supply / delta_in_out * 100.0
-    return "ok", max(0.0, min(100.0, ratio))
+    temp_ratio = max(0.0, min(1.0, delta_supply / delta_in_out))
+    effective_ratio = min(supply_flow * temp_ratio, float(extract_flow)) / max(
+        supply_flow, extract_flow
+    )
+    return "ok", (effective_ratio * 100.0) + 0.0
 
 
 def heat_recovery_efficiency_status(
@@ -373,8 +409,11 @@ def heat_recovery_efficiency(
     supply_air_flow: int | None,
     extract_air_flow: int | None,
 ) -> float | None:
-    """Estimate sensible temperature-transfer efficiency in percent.
+    """Estimate effective sensible heat recovery efficiency in percent.
 
+    Accounts for airflow imbalance (for example frost-protection operation
+    where extract exceeds supply and outdoor infiltration adds unrecovered
+    ventilation load) and caps recovery at the available extract-air load.
     Returns ``None`` while either fan is stopped or the indoor-outdoor
     temperature spread is too small for a meaningful ratio.
     """
@@ -412,7 +451,8 @@ def heat_recovery_power(
         return 0.0
     if extract <= outdoor or supply <= outdoor:
         return 0.0
-    return _sensible_thermal_power(supply_flow, supply - outdoor)
+    balance = _heating_energy_balance(outdoor, extract, supply, supply_flow, extract_flow)
+    return None if balance is None else balance[1]
 
 
 def heat_loss_power(
@@ -424,9 +464,11 @@ def heat_loss_power(
 ) -> float | None:
     """Estimate sensible ventilation heating loss remaining after heat recovery in W.
 
-    Returns ``0.0`` when both fans are stopped and ``None`` during one-sided
-    airflow, where the unventilated duct temperature cannot represent indoor or
-    supply air.
+    Includes outdoor infiltration load when extract airflow exceeds supply
+    airflow so recovered power plus heat loss equals the gross ventilation
+    heating load. Returns ``0.0`` when both fans are stopped and ``None``
+    during one-sided airflow, where the unventilated duct temperature cannot
+    represent indoor or supply air.
     """
 
     inputs = _validated_thermal_inputs(
@@ -443,9 +485,10 @@ def heat_loss_power(
         return 0.0
     if supply_flow == 0 or extract_flow == 0:
         return None
-    if extract <= outdoor or extract <= supply:
+    if extract <= outdoor:
         return 0.0
-    return _sensible_thermal_power(supply_flow, extract - supply)
+    balance = _heating_energy_balance(outdoor, extract, supply, supply_flow, extract_flow)
+    return None if balance is None else balance[2]
 
 
 def room_heat_recovery_efficiency_status(state: RoomState) -> HeatRecoveryEfficiencyStatus:

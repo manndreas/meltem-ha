@@ -935,7 +935,9 @@ def build_room_overview_response(
     room = (
         None
         if coordinator is None
-        else resolve_room(hass, coordinator, unit=unit, entity_id=entity_id)
+        else resolve_room(
+            hass, coordinator, unit=unit, entity_id=entity_id, allow_first_fallback=True
+        )
     )
     if coordinator is None or room is None:
         return _empty_room_overview(

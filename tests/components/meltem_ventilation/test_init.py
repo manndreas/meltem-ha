@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import time
-from collections.abc import AsyncIterator, Iterator, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Iterator, Mapping, Sequence
 from contextlib import asynccontextmanager, contextmanager, suppress
 from copy import deepcopy
 from dataclasses import dataclass
@@ -14,7 +14,7 @@ from unittest.mock import AsyncMock, MagicMock, create_autospec, patch
 
 import pytest
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import Platform
+from homeassistant.const import EVENT_HOMEASSISTANT_STOP, Platform
 from homeassistant.core import HomeAssistant, State
 from homeassistant.exceptions import (
     ConfigEntryError,
@@ -1048,6 +1048,102 @@ class TestAsyncUnloadEntry:
         coordinator.client.shutdown.assert_called_once()
         sync_sidebar.assert_not_awaited()
         notify_frontend.assert_not_called()
+
+    async def test_hass_stop_event_shuts_down_coordinator_and_client(
+        self, hass: HomeAssistant, setup_mocks: _SetupMocks
+    ) -> None:
+        entry = _entry(hass)
+        coordinator = setup_mocks.coordinator_cls.return_value
+        client = setup_mocks.client_cls.return_value
+        coordinator.is_unloading = False
+        coordinator.polling_stopped = False
+        coordinator.pairing = SimpleNamespace(
+            snapshot=SimpleNamespace(status="awaiting_completion"),
+            cancel=AsyncMock(),
+        )
+        events: list[str] = []
+        coordinator.async_shutdown.side_effect = lambda: events.append("coordinator_shutdown")
+        coordinator.pairing.cancel.side_effect = lambda: events.append("pairing_cancel")
+        client.shutdown.side_effect = lambda: events.append("client_shutdown")
+
+        stop_before = hass.bus.async_listeners().get(EVENT_HOMEASSISTANT_STOP, 0)
+        assert await async_setup_entry(hass, entry) is True
+        stop_after_setup = hass.bus.async_listeners().get(EVENT_HOMEASSISTANT_STOP, 0)
+        assert stop_after_setup > stop_before
+
+        hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
+        await hass.async_block_till_done()
+
+        assert events == ["coordinator_shutdown", "pairing_cancel", "client_shutdown"]
+        assert hass.bus.async_listeners().get(EVENT_HOMEASSISTANT_STOP, 0) <= stop_after_setup - 1
+
+        # A second stop event must not re-run shutdown.
+        hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
+        await hass.async_block_till_done()
+        assert events == ["coordinator_shutdown", "pairing_cancel", "client_shutdown"]
+
+    async def test_unload_unsubscribes_hass_stop_listener_and_cancels_awaiting_pairing(
+        self, hass: HomeAssistant, setup_mocks: _SetupMocks
+    ) -> None:
+        entry = _entry(hass)
+        coordinator = setup_mocks.coordinator_cls.return_value
+        client = setup_mocks.client_cls.return_value
+        coordinator.client = client
+        coordinator.is_unloading = False
+        coordinator.polling_stopped = False
+        coordinator.pairing = SimpleNamespace(
+            snapshot=SimpleNamespace(status="awaiting_completion"),
+            cancel=AsyncMock(),
+        )
+        on_unload_callbacks: list[Callable[[], object]] = []
+        orig_on_unload = entry.async_on_unload
+
+        def _record_on_unload(func: Callable[[], object]) -> Callable[[], object]:
+            on_unload_callbacks.append(func)
+            orig_on_unload(func)
+            return func
+
+        stop_before = hass.bus.async_listeners().get(EVENT_HOMEASSISTANT_STOP, 0)
+        with patch.object(entry, "async_on_unload", side_effect=_record_on_unload):
+            assert await async_setup_entry(hass, entry) is True
+        stop_after_setup = hass.bus.async_listeners().get(EVENT_HOMEASSISTANT_STOP, 0)
+        assert stop_after_setup > stop_before
+
+        # Simulating full HA entry unload runs async_unload_entry and entry.async_on_unload hooks.
+        with patch.object(
+            hass.config_entries, "async_unload_platforms", autospec=True, return_value=True
+        ):
+            assert await async_unload_entry(hass, entry) is True
+            for callback in on_unload_callbacks:
+                callback()
+
+        assert hass.bus.async_listeners().get(EVENT_HOMEASSISTANT_STOP, 0) == stop_after_setup - 1
+        coordinator.async_shutdown.assert_awaited_once()
+        coordinator.pairing.cancel.assert_awaited_once()
+        client.shutdown.assert_called_once()
+
+        # Firing EVENT_HOMEASSISTANT_STOP after unload does not re-run shutdown.
+        hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
+        await hass.async_block_till_done()
+        coordinator.async_shutdown.assert_awaited_once()
+        client.shutdown.assert_called_once()
+
+    async def test_hass_stop_listener_skips_when_coordinator_already_stopping(
+        self, hass: HomeAssistant, setup_mocks: _SetupMocks
+    ) -> None:
+        entry = _entry(hass)
+        coordinator = setup_mocks.coordinator_cls.return_value
+        client = setup_mocks.client_cls.return_value
+        coordinator.is_unloading = False
+        coordinator.polling_stopped = False
+        assert await async_setup_entry(hass, entry) is True
+
+        coordinator.is_unloading = True
+        hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
+        await hass.async_block_till_done()
+
+        coordinator.async_shutdown.assert_not_awaited()
+        client.shutdown.assert_not_called()
 
 
 class TestAsyncRemoveEntry:

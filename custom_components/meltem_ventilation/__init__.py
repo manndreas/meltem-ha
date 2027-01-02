@@ -13,6 +13,7 @@ decisions stay in ``coordinator.py``.
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import math
 from collections import Counter
@@ -21,8 +22,8 @@ from dataclasses import replace
 from functools import partial
 
 from homeassistant.components.modbus import async_get_unit
-from homeassistant.const import Platform
-from homeassistant.core import HomeAssistant
+from homeassistant.const import EVENT_HOMEASSISTANT_STOP, Platform
+from homeassistant.core import Event, HomeAssistant
 from homeassistant.exceptions import (
     ConfigEntryError,
     ConfigEntryNotReady,
@@ -68,6 +69,7 @@ from .migration import async_migrate_entry
 from .modbus_client import MeltemModbusClient
 from .modbus_helpers import MeltemModbusError
 from .models import (
+    CoordinatorClient,
     GatewayIdentityInfo,
     MeltemIntegrationConfigEntry,
     MeltemRuntimeData,
@@ -392,6 +394,25 @@ async def _async_cleanup_failed_setup(
                 await async_sync_sidebar_dashboard(hass)
 
 
+async def _async_shutdown_coordinator_and_client(
+    coordinator: MeltemDataUpdateCoordinator,
+    client: CoordinatorClient,
+) -> None:
+    """Shut down the coordinator, undo uncommitted pairing nodes, and close the client."""
+
+    try:
+        try:
+            await coordinator.async_shutdown()
+        finally:
+            pairing = getattr(coordinator, "pairing", None)
+            snapshot = getattr(pairing, "snapshot", None)
+            if getattr(snapshot, "status", None) == "awaiting_completion" and pairing is not None:
+                with contextlib.suppress(Exception):
+                    await pairing.cancel()
+    finally:
+        client.shutdown()
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: MeltemIntegrationConfigEntry) -> bool:
     """Set up Meltem Modbus from a config entry."""
 
@@ -470,6 +491,19 @@ async def async_setup_entry(hass: HomeAssistant, entry: MeltemIntegrationConfigE
             initial_refresh.close()
             raise
         entry.async_on_unload(entry.add_update_listener(_async_reload_on_change))
+
+        stop_shutdown_started = False
+
+        async def _async_shutdown_on_stop(_event: Event) -> None:
+            nonlocal stop_shutdown_started
+            if stop_shutdown_started or coordinator_stopping(coordinator):
+                return
+            stop_shutdown_started = True
+            await _async_shutdown_coordinator_and_client(coordinator, client)
+
+        entry.async_on_unload(
+            hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, _async_shutdown_on_stop)
+        )
         setup_completed = True
     finally:
         if not setup_completed:
@@ -534,12 +568,11 @@ async def async_unload_entry(hass: HomeAssistant, entry: MeltemIntegrationConfig
     unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unload_ok:
         runtime_data: MeltemRuntimeData = entry.runtime_data
-        try:
-            await runtime_data.coordinator.async_shutdown()
-        finally:
-            # A pending write readback must not reach the link after unloading;
-            # the modbus integration closes the link once the entry releases it.
-            runtime_data.coordinator.client.shutdown()
+        # A pending write readback must not reach the link after unloading;
+        # the modbus integration closes the link once the entry releases it.
+        await _async_shutdown_coordinator_and_client(
+            runtime_data.coordinator, runtime_data.coordinator.client
+        )
         await async_sync_sidebar_dashboard(hass, unloading_entry_id=entry.entry_id)
         if not runtime_data.reload_scheduled:
             async_notify_frontend_update(hass, topic="config")

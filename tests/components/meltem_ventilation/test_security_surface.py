@@ -93,6 +93,7 @@ from custom_components.meltem_ventilation.frontend.const import (
     WS_TYPE_REFRESH_SCHEDULE,
     WS_TYPE_ROOM_OVERVIEW,
     WS_TYPE_SAVE_SCHEDULE_POINT,
+    WS_TYPE_SET_INTEGRATION_SETTINGS,
     WS_TYPE_SET_UNIT_SETTINGS,
     WS_TYPE_START_SELF_TEST,
     WS_TYPE_START_UNIT_PAIRING,
@@ -711,15 +712,30 @@ class TestWebSocketSecuritySurface:
         assert revoked_health["pairing"] is None
         assert revoked_health["gateway"]["device_url"] is None
         assert revoked_health["gateway"]["last_job_error"] is None
+        assert revoked_health["gateway"]["last_job_error_kind"] is None
+        assert revoked_health["gateway"]["model_id"] is None
+        assert revoked_health["gateway"]["sw_version"] is None
+        assert revoked_health["gateway"]["sw_build_date"] is None
+        assert revoked_health["gateway"]["clock_status"] == "unknown"
+        assert revoked_health["gateway"]["free_slaves"] == []
+        assert revoked_health["gateway"]["free_slot_count"] == 0
         assert revoked_health["cumulative"]["reset_button_entity_id"] is None
         unit_health = revoked_health["units"][0]
+        assert unit_health["slave"] == -1
         assert unit_health["device_url"] is None
         assert unit_health["last_room_error"] is None
+        assert unit_health["last_room_error_kind"] is None
         assert all(g["last_error"] is None for g in unit_health["read_groups"])
         assert all(w["last_error"] is None for w in unit_health["recent_writes"])
+        assert all(
+            not w["write_key"].startswith(
+                ("device_setting:", "control_setting:", "external_input:")
+            )
+            for w in unit_health["recent_writes"]
+        )
 
-        # Verify unit_schedule, device_config_hub, and integration_settings also fail closed
-        # when admin is revoked.
+        # Verify unit_schedule and device_config_hub fail closed when admin is revoked, and
+        # admin-only subscribe_integration_settings terminates without pushing further payloads.
         sched_conn = FakeWsConnection(is_admin=True)
         _, unsub_sched = ws_subscribe(
             hass, WS_TYPE_SUBSCRIBE_UNIT_SCHEDULE, conn=sched_conn, msg_id=12, unit="slave_2"
@@ -739,6 +755,7 @@ class TestWebSocketSecuritySurface:
         assert settings_conn.events[-1][1]["integration_url"] is not None
         assert settings_conn.events[-1][1]["gateway_device_url"] is not None
         assert settings_conn.events[-1][1]["rooms"][0]["device_url"] is not None
+        assert len(settings_conn.events) == 1
         sched_conn.user.is_admin = False
         hub_conn.user.is_admin = False
         settings_conn.user.is_admin = False
@@ -746,12 +763,8 @@ class TestWebSocketSecuritySurface:
         await _flush_coalesced()
         assert sched_conn.events[-1][1]["can_manage"] is False
         assert hub_conn.events[-1][1]["can_manage"] is False
-        revoked_settings = settings_conn.events[-1][1]
-        assert revoked_settings["can_manage"] is False
-        assert revoked_settings["pairing"] is None
-        assert revoked_settings["integration_url"] is None
-        assert revoked_settings["gateway_device_url"] is None
-        assert revoked_settings["rooms"][0]["device_url"] is None
+        assert len(settings_conn.events) == 1
+        assert 14 not in settings_conn.subscriptions
 
         unsub_settings()
         unsub_sched()
@@ -807,12 +820,77 @@ class TestWebSocketSecuritySurface:
                 assert payload["can_manage_gateway"] is False
                 assert payload["self_test"] is None
                 assert payload["pairing"] is None
+                assert payload["gateway"]["model_id"] is None
+                assert payload["gateway"]["sw_version"] is None
+                assert payload["gateway"]["sw_build_date"] is None
+                assert payload["gateway"]["clock_status"] == "unknown"
+                assert payload["gateway"]["free_slaves"] == []
+                assert payload["gateway"]["free_slot_count"] == 0
+                assert payload["gateway"]["last_job_error_kind"] is None
+                assert all(u["slave"] == -1 for u in payload["units"])
+                assert all(u["last_room_error_kind"] is None for u in payload["units"])
                 assert "gateway_mac" not in payload["gateway"]
             serialized = json.dumps(payload, cls=ExtendedJSONEncoder)
             assert "usb-secret-bridge" not in serialized, cmd
             assert "R00BEEF" not in serialized, cmd
             assert "/config/" not in serialized, cmd
             assert "Fatal" not in serialized, cmd
+
+    async def test_integration_settings_ws_commands_require_admin_and_fail_closed(
+        self, hass: HomeAssistant
+    ) -> None:
+        living = RoomConfig(key="slave_2", name="Living", profile="ii_fc", slave=2)
+        attach_loaded_entry(
+            hass,
+            rooms=[living],
+            states={"slave_2": RoomState(supply_air_flow=40, extract_air_flow=40)},
+            options={
+                "surface_temperature_entities": {"slave_2": "sensor.secret_wall_temp"},
+                "max_requests_per_second": 2.5,
+            },
+        )
+        register_ws_commands(hass)
+        ws_handlers = hass.data[WS_DOMAIN]
+        meltem_ws = [cmd for cmd in ws_handlers if cmd.startswith(f"{DOMAIN}/")]
+        assert len(meltem_ws) == 41
+
+        admin_only_cases: tuple[tuple[str, dict[str, Any]], ...] = (
+            (WS_TYPE_INTEGRATION_SETTINGS, {}),
+            (WS_TYPE_SUBSCRIBE_INTEGRATION_SETTINGS, {}),
+            (WS_TYPE_SET_INTEGRATION_SETTINGS, {"settings": {"room_sort_mode": "name"}}),
+        )
+        for cmd_type, payload in admin_only_cases:
+            handler, schema = ws_handlers[cmd_type]
+            for blocked_user in (SimpleNamespace(is_admin=False), None):
+                conn = FakeWsConnection(user=blocked_user)
+                with pytest.raises(Unauthorized):
+                    handler(hass, conn, schema({"id": 1, "type": cmd_type, **payload}))
+                assert conn.results == []
+                assert conn.events == []
+                assert conn.subscriptions == {}
+
+            # Spoofed non-bool truthy is_admin and deactivated admin accounts both fail closed.
+            for rejected_user in (
+                SimpleNamespace(is_admin="yes"),
+                SimpleNamespace(is_admin=True, is_active=False),
+            ):
+                conn = FakeWsConnection(user=rejected_user)
+                handler(hass, conn, schema({"id": 2, "type": cmd_type, **payload}))
+                await hass.async_block_till_done()
+                assert conn.results == []
+                assert conn.events == []
+                assert conn.subscriptions == {}
+                assert conn.errors == [(2, "unauthorized", "Unauthorized")]
+
+        # Active admin succeeds cleanly for read and subscribe.
+        admin_payload = ws_call(hass, WS_TYPE_INTEGRATION_SETTINGS, is_admin=True)
+        assert admin_payload["found"] is True
+        assert admin_payload["can_manage"] is True
+        assert admin_payload["rooms"][0]["surface_temperature_entity"] == "sensor.secret_wall_temp"
+        sub_conn, unsub = ws_subscribe(hass, WS_TYPE_SUBSCRIBE_INTEGRATION_SETTINGS, msg_id=9)
+        assert len(sub_conn.events) == 1
+        assert sub_conn.events[0][1]["can_manage"] is True
+        unsub()
 
     async def test_device_config_and_schedule_ws_mutations_require_admin_and_fail_closed(
         self, hass: HomeAssistant
@@ -2230,3 +2308,25 @@ class TestFrontendRenderingSecurityGuard:
 
         assert scanned > 20
         assert not violations, "Forbidden DOM/script sinks found:\n" + "\n".join(violations)
+
+    def test_frontend_source_has_no_unsanitized_payload_href_bindings(self) -> None:
+        raw_payload_href = re.compile(r"\bhref\s*=\s*\$\{\s*(?:payload|data)\.")
+        violations: list[str] = []
+
+        for dirpath, dirnames, filenames in _FRONTEND_SRC_DIR.walk(follow_symlinks=False):
+            dirnames[:] = sorted(
+                name
+                for name in dirnames
+                if (dirpath / name) != _FRONTEND_GENERATED_DIR and not (dirpath / name).is_symlink()
+            )
+            for filename in sorted(filenames):
+                path = dirpath / filename
+                if path.suffix not in _FRONTEND_SOURCE_EXTS or path.is_symlink():
+                    continue
+                text = path.read_text(encoding="utf-8")
+                rel = path.relative_to(REPO_ROOT).as_posix()
+                for match in raw_payload_href.finditer(text):
+                    line_no = text.count("\n", 0, match.start()) + 1
+                    violations.append(f"{rel}:{line_no}")
+
+        assert not violations, "Unsanitized payload href bindings found:\n" + "\n".join(violations)

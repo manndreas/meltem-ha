@@ -754,11 +754,18 @@ function _renderFiltersSection(ctx: IntegrationSettingsSectionContext): Template
   `;
 }
 
+/** Return a trimmed root-relative internal path (`/…`), or `null` when missing or unsafe. */
+export function safeInternalUrl(url: string | null | undefined): string | null {
+  return canNavigateRoom(url, false) ? url.trim() : null;
+}
+
 function _renderAdvancedSection(ctx: IntegrationSettingsSectionContext): TemplateResult {
   const { uid, draft, payload, lang, canManage, saving, t } = ctx;
   const disabled = !canManage || saving;
   const rateErr = _fieldError(ctx, "max_requests_per_second");
   const gwBlock = ctx.gatewayMgmt ? renderGatewayManagementBlock(ctx.gatewayMgmt) : nothing;
+  const gwDeviceUrl = safeInternalUrl(payload.gateway_device_url);
+  const integrationUrl = safeInternalUrl(payload.integration_url);
 
   return html`
     ${gwBlock}
@@ -802,11 +809,8 @@ function _renderAdvancedSection(ctx: IntegrationSettingsSectionContext): Templat
       </div>
     </div>
 
-    ${(() => {
-      const gwDeviceUrl = canNavigateRoom(payload.gateway_device_url, false)
-        ? payload.gateway_device_url.trim()
-        : null;
-      return gwDeviceUrl
+    ${
+      gwDeviceUrl
         ? html`
             <div class="ig-link-row">
               <div class="ig-switch-copy">
@@ -823,18 +827,22 @@ function _renderAdvancedSection(ctx: IntegrationSettingsSectionContext): Templat
               </a>
             </div>
           `
-        : nothing;
-    })()}
+        : nothing
+    }
 
     ${
-      payload.integration_url
+      integrationUrl
         ? html`
             <div class="ig-link-row">
               <div class="ig-switch-copy">
                 <span class="ig-label">${t("rescan_label")}</span>
                 <p class="ig-hint">${t("rescan_desc")}</p>
               </div>
-              <a class="mv-btn-secondary ig-link-btn" href=${payload.integration_url}>
+              <a
+                class="mv-btn-secondary ig-link-btn"
+                href=${integrationUrl}
+                @click=${(ev: MouseEvent) => handleSpaLinkClick(ev, integrationUrl)}
+              >
                 <ha-icon icon="mdi:cog-sync-outline" aria-hidden="true"></ha-icon>
                 <span>${t("rescan_btn")}</span>
               </a>

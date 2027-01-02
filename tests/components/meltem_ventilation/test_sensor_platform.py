@@ -2537,6 +2537,14 @@ class TestLastFilterChangeSensor:
                         )
                     }
                 )
+                # Confirm the upward jump on a second consecutive reading to reject single-sample glitches.
+                coordinator.async_set_updated_data(
+                    {
+                        "unit_1": with_fresh_read_groups(
+                            RoomState(days_until_filter_change=365), "filter"
+                        )
+                    }
+                )
                 assert write_state.call_count == 1
                 assert sensor.native_value == datetime(2026, 10, 15, 9, 30, tzinfo=UTC)
                 assert sensor.extra_state_attributes == {

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { MeltemClimateMatrixCard } from "../src/cards/climate_matrix/climate-matrix-card.ts";
 import {
@@ -14,6 +14,7 @@ import {
   selectMatrixUnits,
   summarizeMatrix,
 } from "../src/cards/climate_matrix/climate-matrix-logic.ts";
+import { CLIMATE_MATRIX_CARD_STYLES } from "../src/cards/climate_matrix/climate-matrix-styles.ts";
 import { co2ChipTone, formatDehumTooltip } from "../src/cards/shared.ts";
 import { CLIMATE_MATRIX_CARD_I18N } from "../src/generated/i18n/climate_matrix.ts";
 import { COMMON_UI_I18N } from "../src/generated/i18n/common.ts";
@@ -1755,5 +1756,23 @@ describe("meltem-climate-matrix-card element", () => {
       "Gateway offline",
     );
     expect(root.querySelectorAll(".cm-mode-chip")).toHaveLength(0);
+  });
+
+  it("expands .cm-room-head across compact flex cells and reacts to in-place hass darkMode changes", async () => {
+    const css = CLIMATE_MATRIX_CARD_STYLES.cssText;
+    expect(css).toMatch(/\.cm-room-head\s*\{[^}]*flex\s*:\s*1\s+1\s+auto/s);
+    expect(css).toMatch(/\.cm-room-head\s*\{[^}]*width\s*:\s*100%/s);
+    expect(css).toMatch(/\.cm-room-link\s*\{[^}]*max-width\s*:\s*calc\(100%\s*\+\s*4px\)/s);
+
+    const themes: { darkMode?: boolean } = { darkMode: false };
+    const sub = makeSubHass(sampleMatrix(), { themes });
+    const el = mountMatrixCard({ show_header: true, language: "en" }, sub.hass);
+    await settle(el);
+
+    const reqSpy = vi.spyOn(el, "requestUpdate");
+    themes.darkMode = true;
+    el.hass = sub.hass;
+    expect(reqSpy).toHaveBeenCalledTimes(1);
+    reqSpy.mockRestore();
   });
 });

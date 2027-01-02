@@ -801,9 +801,11 @@ export const SCHEDULE_STYLES = css`
     }
 
     .sc-day-row[aria-selected="true"] {
+      forced-color-adjust: none;
       border-color: Highlight;
       background: Highlight;
       color: HighlightText;
+      box-shadow: none;
     }
 
     .sc-day-row[aria-selected="true"] .sc-day-count-cell,
@@ -816,15 +818,22 @@ export const SCHEDULE_STYLES = css`
       border: 1px solid CanvasText;
     }
 
+    .sc-day-row[aria-selected="true"] .sc-today-dot {
+      background: HighlightText;
+      border-color: HighlightText;
+    }
+
     .sc-track {
       border: 1px solid CanvasText;
       background: Canvas;
     }
 
     .sc-seg {
+      forced-color-adjust: none;
       border: 1px solid CanvasText;
       background: Highlight;
       color: HighlightText;
+      box-shadow: none;
     }
 
     .sc-seg.sc-seg-off {

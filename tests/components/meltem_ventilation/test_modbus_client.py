@@ -726,19 +726,23 @@ class TestMeasuredValues:
     ) -> None:
         _seed_environment(unit)
         state = await client.read_room_state(_F, RoomState(), _TEMPERATURES)
-        assert state.absolute_humidity_extract_air is not None
-        assert state.absolute_humidity_supply_air is not None
+        assert state.absolute_humidity_extract_air == pytest.approx(8.639, abs=0.001)
+        assert state.absolute_humidity_supply_air == pytest.approx(6.911, abs=0.001)
 
+        # Temperature-only refresh changes temperature without reading humidity:
+        # preserve the previous paired absolute humidity instead of wiping it to None
+        # or mixing the new temperature with stale humidity.
         unit.holding[REGISTER_EXTRACT_AIR_TEMPERATURE] = (
-            _float_words(20.0) + _float_words(7.0) + _float_words(19.0)
+            _float_words(24.0) + _float_words(7.0) + _float_words(19.0)
         )
         partial = await client.read_room_state(
             _F, state, RefreshPlan.only(refresh_temperatures=True)
         )
+        assert partial.extract_air_temperature == pytest.approx(24.0)
         assert partial.outdoor_air_temperature == pytest.approx(7.0)
         assert partial.humidity_extract_air == 50
-        assert partial.absolute_humidity_extract_air is None
-        assert partial.absolute_humidity_supply_air is None
+        assert partial.absolute_humidity_extract_air == state.absolute_humidity_extract_air
+        assert partial.absolute_humidity_supply_air == state.absolute_humidity_supply_air
         assert partial.read_health_for("air_quality") == state.read_health_for("air_quality")
 
         env_only = await client.read_room_state(
@@ -746,28 +750,49 @@ class TestMeasuredValues:
         )
         assert env_only.read_health_for("temperature").last_attempt is None
         assert env_only.read_health_for("air_quality").last_attempt is not None
+        assert env_only.absolute_humidity_extract_air is None
 
+        # Full paired refresh recomputes from the new paired readings.
+        unit.holding[REGISTER_EXTRACT_AIR_TEMPERATURE] = (
+            _float_words(20.0) + _float_words(7.0) + _float_words(19.0)
+        )
         recovered = await client.read_room_state(_F, partial, _TEMPERATURES)
         assert recovered.absolute_humidity_extract_air == pytest.approx(8.639, abs=0.001)
+        # Explicit hardware "no sensor" sentinel (239) still clears derived humidity to None.
         unit.holding[REGISTER_HUMIDITY_SUPPLY_AIR] = [239]
         missing = await client.read_room_state(_F, recovered, _TEMPERATURES)
         assert missing.absolute_humidity_extract_air == pytest.approx(8.639, abs=0.001)
         assert missing.absolute_humidity_supply_air is None
 
-    async def test_absolute_humidity_clears_after_an_air_quality_read_fails(
+    async def test_absolute_humidity_preserves_last_valid_after_partial_read_failure(
         self, client: MeltemModbusClient, unit: MockModbusUnit
     ) -> None:
         _seed_environment(unit)
         state = await client.read_room_state(_F, RoomState(), _TEMPERATURES)
-        unit.fail_read(REGISTER_HUMIDITY_EXTRACT_AIR, _REJECTED)
+        assert state.absolute_humidity_extract_air == pytest.approx(8.639, abs=0.001)
+        assert state.absolute_humidity_supply_air == pytest.approx(6.911, abs=0.001)
 
-        failed = await client.read_room_state(_F, state, _TEMPERATURES)
-        assert failed.humidity_extract_air == 50
-        assert failed.absolute_humidity_extract_air is None
-        # The supply side is read separately and still pairs fresh inputs.
-        assert failed.absolute_humidity_supply_air == pytest.approx(6.911, abs=0.001)
-        assert failed.read_health_for("air_quality").last_error is not None
-        assert failed.read_health_for("temperature").last_error is None
+        # Transient failure on extract air quality keeps the last valid extract
+        # absolute humidity instead of wiping it to None while supply updates fresh.
+        unit.holding[REGISTER_EXTRACT_AIR_TEMPERATURE] = (
+            _float_words(22.0) + _float_words(5.0) + _float_words(14.0)
+        )
+        unit.fail_read(REGISTER_HUMIDITY_EXTRACT_AIR, _REJECTED)
+        failed_aq = await client.read_room_state(_F, state, _TEMPERATURES)
+        assert failed_aq.humidity_extract_air == 50
+        assert failed_aq.absolute_humidity_extract_air == state.absolute_humidity_extract_air
+        assert failed_aq.absolute_humidity_supply_air == pytest.approx(6.911, abs=0.001)
+        assert failed_aq.read_health_for("air_quality").last_error is not None
+        assert failed_aq.read_health_for("temperature").last_error is None
+
+        # Transient failure on temperatures while air quality succeeds also preserves
+        # the last valid derived extract absolute humidity.
+        unit.fail_read(REGISTER_HUMIDITY_EXTRACT_AIR, None)
+        unit.fail_read(REGISTER_EXTRACT_AIR_TEMPERATURE, _REJECTED)
+        failed_temp = await client.read_room_state(_F, state, _TEMPERATURES)
+        assert failed_temp.absolute_humidity_extract_air == state.absolute_humidity_extract_air
+        assert failed_temp.absolute_humidity_supply_air == pytest.approx(6.911, abs=0.001)
+        assert failed_temp.read_health_for("temperature").last_error is not None
 
     async def test_absolute_humidity_is_preserved_when_neither_input_component_updates(
         self,
