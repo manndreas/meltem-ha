@@ -1,5 +1,5 @@
 // Meltem Modbus Frontend Bundle (TypeScript + Lit + esbuild). Edit frontend/src/ and run `npm run build`.
-import{b as g,c as h}from"./chunk-JPR4MEZX.js";import{b as I,c as A,d,f as x}from"./chunk-NQ2CIAPB.js";import{a as v,i as C}from"./chunk-PJFY7XH3.js";var ee=I`
+import{b as g,c as h}from"./chunk-JPR4MEZX.js";import{b as I,c as A,d,f as x}from"./chunk-EXCYIKYG.js";import{a as v,i as C}from"./chunk-ESRFGHRV.js";var ee=I`
   :host {
     /* Light theme Iso Glass-Slate palette harmonized with MV_TOKENS (WCAG AA text & icon contrast) */
     --mv-hf-supply: #0284c7;

@@ -465,6 +465,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   large 8–16 unit installations, serialized persistent store flushes, and
   introduced shared topic-scoped WebSocket push streams with automatic
   reconnect recovery.
+- **Write confirmation, DIN 1946-6 consistency, recorder load & native services:**
+  Coalesced rapid airflow slider writes so intermediate values in flight no
+  longer trigger false readback mismatches, preserved base-mode writes made
+  while intensive ventilation is active, aligned DIN 1946-6 stage targets and
+  attainment checks on whole integer `m³/h` values with a `15 m³/h` floor for
+  `M-WRG-S` units, throttled heat-recovery and heat-loss energy sensor state
+  writes to cut recorder database churn while preserving sub-Wh accuracy, added
+  mold-risk hysteresis smoothing, corrected `M-WRG-S` dual-filter cartridge
+  part guidance (`2× 200095`), persisted cross-ventilation favorites on the
+  Home Assistant backend for multi-device sync, added the admin-only
+  `cancel_self_test` service and optional `entry_id` targeting across gateway
+  services, added a disabled-by-default **Clock status** gateway diagnostic
+  sensor, and applied native restart, humidity, and CO₂ device classes.
 
 ## [6.0.2] - 2026-12-18
 

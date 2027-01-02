@@ -14,6 +14,8 @@ export const WS_COMMANDS = {
   subscribeRoomOverview: "meltem_ventilation/subscribe_room_overview",
   crossVentilation: "meltem_ventilation/cross_ventilation",
   subscribeCrossVentilation: "meltem_ventilation/subscribe_cross_ventilation",
+  saveCrossVentFavorite: "meltem_ventilation/save_cross_vent_favorite",
+  deleteCrossVentFavorite: "meltem_ventilation/delete_cross_vent_favorite",
   climateMatrix: "meltem_ventilation/climate_matrix",
   subscribeClimateMatrix: "meltem_ventilation/subscribe_climate_matrix",
   climateHistoryMeta: "meltem_ventilation/climate_history_meta",

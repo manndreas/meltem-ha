@@ -764,6 +764,15 @@
       "gateway_utc_clock": {
         "name": "UTC clock"
       },
+      "gateway_clock_status": {
+        "name": "Clock status",
+        "state": {
+          "synced": "Synced",
+          "no_ntp": "No NTP",
+          "tz_mismatch": "Timezone mismatch",
+          "clock_drift": "Clock drift"
+        }
+      },
       "gateway_modbus_attempts_total": {
         "name": "Modbus request attempts"
       },
@@ -1068,6 +1077,10 @@
         "unit": {
           "name": "Unit",
           "description": "Meltem unit to export for the single room detail view (YAML calls also accept a unit name or unit key)."
+        },
+        "entry_id": {
+          "name": "Gateway",
+          "description": "Optional Meltem gateway config entry to export. Omit when only one gateway is configured."
         }
       }
     },
@@ -1078,6 +1091,20 @@
         "unit": {
           "name": "Unit",
           "description": "Optional Meltem unit to test. Omit to test all configured units sequentially (YAML calls also accept a unit name or unit key)."
+        },
+        "entry_id": {
+          "name": "Gateway",
+          "description": "Optional Meltem gateway config entry to test. Omit when only one gateway is configured."
+        }
+      }
+    },
+    "cancel_self_test": {
+      "name": "Cancel unit self-test",
+      "description": "Requests cooperative cancellation of an active Meltem unit self-test so the current unit restores its previous operating state safely (requires administrator permissions).",
+      "fields": {
+        "entry_id": {
+          "name": "Gateway",
+          "description": "Optional Meltem gateway config entry whose active self-test should be cancelled. Omit when only one gateway is configured."
         }
       }
     },
@@ -1102,6 +1129,10 @@
         "include_schedule": {
           "name": "Include weekly schedule",
           "description": "Also read the unit’s weekly schedule switchpoints during the sync."
+        },
+        "entry_id": {
+          "name": "Gateway",
+          "description": "Optional Meltem gateway config entry to sync. Omit when only one gateway is configured."
         }
       }
     },
@@ -1120,6 +1151,10 @@
         "groups": {
           "name": "Setting groups",
           "description": "Optional subset of setting groups to copy. Omit to copy all compatible device settings."
+        },
+        "entry_id": {
+          "name": "Gateway",
+          "description": "Optional Meltem gateway config entry to scope source and target unit resolution when multiple gateways are configured."
         }
       }
     },
@@ -1234,6 +1269,10 @@
         "target_units": {
           "name": "Target units",
           "description": "One or more Meltem units to receive the copied weekly schedule."
+        },
+        "entry_id": {
+          "name": "Gateway",
+          "description": "Optional Meltem gateway config entry to scope source and target unit resolution when multiple gateways are configured."
         }
       }
     },

@@ -39,6 +39,7 @@ from custom_components.meltem_ventilation import (
 from custom_components.meltem_ventilation import coordinator as coord_module
 from custom_components.meltem_ventilation.const import (
     CONF_PORT,
+    CONF_ROOM_ORDER,
     DOMAIN,
     EMPTY_GATEWAY_LIVENESS_SECONDS,
     GATEWAY_CLOCK_REFRESH_SECONDS,
@@ -56,6 +57,7 @@ from custom_components.meltem_ventilation.const import (
 )
 from custom_components.meltem_ventilation.coordinator import (
     PENDING_DEVICE_NAME_RESET_KEY,
+    GatewayMaintenanceState,
     MeltemDataUpdateCoordinator,
 )
 from custom_components.meltem_ventilation.coordinator.device_config import (
@@ -2100,3 +2102,82 @@ class TestCoordinatorGatewayManagement:
             coordinator.pairing._snapshot = PairingSnapshot()
         finally:
             await coordinator.async_shutdown()
+
+    async def test_maintenance_state_transitions_and_unbind_store_pruning(
+        self, hass: HomeAssistant
+    ) -> None:
+        rooms = [
+            RoomConfig(key="slave_2", name="Living", profile="ii_plain", slave=2),
+            RoomConfig(key="slave_3", name="Bath", profile="ii_plain", slave=3),
+            RoomConfig(key="slave_4", name="Office", profile="ii_plain", slave=4),
+        ]
+        entry, coordinator, _client = _make_loaded_entry(hass, rooms, with_stores=True)
+        hass.config_entries.async_update_entry(
+            entry, options={**entry.options, CONF_ROOM_ORDER: ["slave_2", "slave_3", "slave_4"]}
+        )
+        try:
+            # Maintenance state claim/release enforces exclusivity cleanly.
+            def _state() -> GatewayMaintenanceState:
+                return coordinator.maintenance_state
+
+            assert _state() is GatewayMaintenanceState.IDLE
+            coordinator.claim_maintenance_state(GatewayMaintenanceState.SELF_TEST)
+            assert _state() is GatewayMaintenanceState.SELF_TEST
+            with pytest.raises(HomeAssistantError):
+                coordinator.claim_maintenance_state(GatewayMaintenanceState.SOFT_REBOOT)
+            coordinator.release_maintenance_state(GatewayMaintenanceState.SOFT_REBOOT)
+            assert _state() is GatewayMaintenanceState.SELF_TEST
+            coordinator.release_maintenance_state(GatewayMaintenanceState.SELF_TEST)
+            assert _state() is GatewayMaintenanceState.IDLE
+
+            # Save two favorites: one becomes invalid when slave_3 is unbound, one trims cleanly.
+            fav_keep = await coordinator.async_save_cross_vent_favorite(
+                name="Multi Supply",
+                supply_rooms=["slave_2", "slave_3"],
+                extract_rooms=["slave_4"],
+                flow=55,
+            )
+            await coordinator.async_save_cross_vent_favorite(
+                name="Drop Me",
+                supply_rooms=["slave_3"],
+                extract_rooms=["slave_4"],
+                flow=60,
+            )
+            assert len(coordinator.cross_vent_favorites()) == 2
+
+            # Unbinding slave_3 with remove_from_ha=True prunes CONF_ROOM_ORDER and favorites store.
+            await coordinator.async_unbind_unit(3, remove_from_ha=True)
+            assert entry.options[CONF_ROOM_ORDER] == ["slave_2", "slave_4"]
+            remaining_favs = coordinator.cross_vent_favorites()
+            assert len(remaining_favs) == 1
+            assert remaining_favs[0].id == fav_keep.id
+            assert remaining_favs[0].supply_rooms == ("slave_2",)
+            assert remaining_favs[0].extract_rooms == ("slave_4",)
+        finally:
+            await coordinator.async_shutdown()
+
+    async def test_shutdown_flushes_all_registered_stores_even_when_one_fails(
+        self, hass: HomeAssistant
+    ) -> None:
+        room = RoomConfig(key="slave_2", name="Living", profile="ii_plain", slave=2)
+        _entry, coordinator, _client = _make_loaded_entry(hass, [room], with_stores=True)
+        flush_calls: list[str] = []
+
+        async def _fail_first() -> None:
+            flush_calls.append("device_config")
+            raise OSError("disk full")
+
+        async def _ok_second() -> None:
+            flush_calls.append("favorites")
+
+        with (
+            patch.object(coordinator._device_config.store, "async_flush", side_effect=_fail_first),
+            patch.object(
+                coordinator.cross_vent_favorites_store, "async_flush", side_effect=_ok_second
+            ),
+            pytest.raises(OSError, match="disk full"),
+        ):
+            await coordinator.async_shutdown()
+
+        assert "device_config" in flush_calls
+        assert "favorites" in flush_calls

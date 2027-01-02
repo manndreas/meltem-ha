@@ -104,6 +104,11 @@ export_dashboard_config:
           entity:
             integration: meltem_ventilation
             domain: fan
+    entry_id:
+      required: false
+      selector:
+        config_entry:
+          integration: meltem_ventilation
 
 run_self_test:
   fields:
@@ -116,6 +121,19 @@ run_self_test:
           entity:
             integration: meltem_ventilation
             domain: fan
+    entry_id:
+      required: false
+      selector:
+        config_entry:
+          integration: meltem_ventilation
+
+cancel_self_test:
+  fields:
+    entry_id:
+      required: false
+      selector:
+        config_entry:
+          integration: meltem_ventilation
 
 acknowledge_filter_check:
   fields:
@@ -145,6 +163,11 @@ sync_device_settings:
       default: true
       selector:
         boolean:
+    entry_id:
+      required: false
+      selector:
+        config_entry:
+          integration: meltem_ventilation
 
 copy_device_settings:
   fields:
@@ -182,6 +205,11 @@ copy_device_settings:
             - night
             - two_sensor
           translation_key: device_setting_group
+    entry_id:
+      required: false
+      selector:
+        config_entry:
+          integration: meltem_ventilation
 
 get_schedule:
   fields:
@@ -392,6 +420,11 @@ copy_schedule:
             integration: meltem_ventilation
             domain: fan
           multiple: true
+    entry_id:
+      required: false
+      selector:
+        config_entry:
+          integration: meltem_ventilation
 
 reboot_gateway:
   fields:

@@ -6,8 +6,8 @@ import asyncio
 import contextlib
 import logging
 from collections.abc import Iterable, Mapping
+from enum import StrEnum
 from typing import TYPE_CHECKING, Any
-from weakref import WeakSet
 
 from homeassistant.config_entries import ConfigSubentry
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
@@ -22,6 +22,7 @@ from modbus_connection import (
 
 from ..coercion import is_strict_int
 from ..const import (
+    CONF_ROOM_ORDER,
     CONF_SLAVE,
     CONF_UNIT_KEY,
     DOMAIN,
@@ -61,6 +62,7 @@ if TYPE_CHECKING:
     from . import MeltemDataUpdateCoordinator
 
 __all__ = [
+    "GatewayMaintenanceState",
     "async_cancel_unit_pairing",
     "async_complete_unit_pairing",
     "async_read_gateway_clock_status",
@@ -69,6 +71,7 @@ __all__ = [
     "async_start_unit_pairing",
     "async_sync_gateway_time_settings",
     "async_unbind_unit",
+    "ensure_no_exclusive_operation",
     "is_soft_reboot_in_progress",
     "prepare_unit_pairing_completion",
     "schedule_gateway_clock_refresh",
@@ -77,16 +80,21 @@ __all__ = [
 ]
 
 _LOGGER = logging.getLogger(__name__)
-_REBOOTING_COORDINATORS: WeakSet[MeltemDataUpdateCoordinator] = WeakSet()
+
+
+class GatewayMaintenanceState(StrEnum):
+    """Exclusive gateway-wide maintenance state guarding bus-critical workflows."""
+
+    IDLE = "idle"
+    SOFT_REBOOT = "soft_reboot"
+    PAIRING = "pairing"
+    SELF_TEST = "self_test"
 
 
 def is_soft_reboot_in_progress(coordinator: object) -> bool:
     """Return whether a gateway soft-reboot is currently active for ``coordinator``."""
 
-    try:
-        return coordinator in _REBOOTING_COORDINATORS
-    except TypeError:
-        return False
+    return getattr(coordinator, "maintenance_state", None) == GatewayMaintenanceState.SOFT_REBOOT
 
 
 def schedule_gateway_clock_refresh(
@@ -146,22 +154,43 @@ def ensure_no_exclusive_operation(
     *,
     allow_awaiting_completion: bool = False,
     ignore_soft_reboot: bool = False,
+    ignore_state: GatewayMaintenanceState | None = None,
 ) -> None:
     """Reject gateway maintenance operations while an exclusive operation is active."""
 
-    if not ignore_soft_reboot and is_soft_reboot_in_progress(coordinator):
+    effective_ignore = (
+        GatewayMaintenanceState.SOFT_REBOOT
+        if ignore_soft_reboot and ignore_state is None
+        else ignore_state
+    )
+    active = coordinator.maintenance_state
+    if (
+        active is GatewayMaintenanceState.SOFT_REBOOT
+        and effective_ignore is not GatewayMaintenanceState.SOFT_REBOOT
+    ):
         raise HomeAssistantError(
             translation_domain=DOMAIN,
             translation_key="gateway_communication_failed",
         )
-    if coordinator.self_test.is_running:
+    if (
+        active is GatewayMaintenanceState.SELF_TEST
+        and effective_ignore is not GatewayMaintenanceState.SELF_TEST
+    ) or (
+        coordinator.self_test.is_running
+        and effective_ignore is not GatewayMaintenanceState.SELF_TEST
+    ):
         raise HomeAssistantError(
             translation_domain=DOMAIN,
             translation_key="self_test_already_running",
         )
+    if effective_ignore is GatewayMaintenanceState.PAIRING:
+        return
     if coordinator.pairing.is_running or (
         not allow_awaiting_completion
-        and coordinator.pairing.snapshot.status == "awaiting_completion"
+        and (
+            active is GatewayMaintenanceState.PAIRING
+            or coordinator.pairing.snapshot.status == "awaiting_completion"
+        )
     ):
         raise HomeAssistantError(
             translation_domain=DOMAIN,
@@ -324,9 +353,8 @@ async def async_soft_reboot_gateway(coordinator: MeltemDataUpdateCoordinator) ->
         GATEWAY_REBOOT_WAIT_SECONDS,
     )
 
-    ensure_no_exclusive_operation(coordinator)
-    # Claim the exclusive soft-reboot slot synchronously before awaiting the gateway lock.
-    _REBOOTING_COORDINATORS.add(coordinator)
+    # Claim the exclusive soft-reboot state synchronously before awaiting the gateway lock.
+    coordinator.claim_maintenance_state(GatewayMaintenanceState.SOFT_REBOOT)
     pre_uptime = (
         coordinator._gateway_clock_status.uptime_seconds
         if coordinator._gateway_clock_status is not None
@@ -335,7 +363,9 @@ async def async_soft_reboot_gateway(coordinator: MeltemDataUpdateCoordinator) ->
     ready = False
     try:
         async with coordinator._gateway_lock:
-            ensure_no_exclusive_operation(coordinator, ignore_soft_reboot=True)
+            ensure_no_exclusive_operation(
+                coordinator, ignore_state=GatewayMaintenanceState.SOFT_REBOOT
+            )
             reboot_sent = False
             disconnected = False
             cleared = False
@@ -387,7 +417,7 @@ async def async_soft_reboot_gateway(coordinator: MeltemDataUpdateCoordinator) ->
                         needs_clear=not cleared,
                     )
     finally:
-        _REBOOTING_COORDINATORS.discard(coordinator)
+        coordinator.release_maintenance_state(GatewayMaintenanceState.SOFT_REBOOT)
 
     coordinator._notify_frontend_diagnostics()
     if not ready:
@@ -455,6 +485,7 @@ async def async_start_unit_pairing(
         if effective_series == "auto" and parsed.detected_series is not None:
             effective_series = parsed.detected_series
 
+    coordinator.claim_maintenance_state(GatewayMaintenanceState.PAIRING)
     try:
         return await coordinator.pairing.start(
             mode=mode,
@@ -464,12 +495,17 @@ async def async_start_unit_pairing(
             owner_flow_id=owner_flow_id,
         )
     except PairingStateError as err:
+        coordinator.release_maintenance_state(GatewayMaintenanceState.PAIRING)
         raise HomeAssistantError(
             translation_domain=DOMAIN,
             translation_key="pairing_already_running",
         ) from err
     except ValueError as err:
+        coordinator.release_maintenance_state(GatewayMaintenanceState.PAIRING)
         raise ServiceValidationError(str(err)) from err
+    except BaseException:
+        coordinator.release_maintenance_state(GatewayMaintenanceState.PAIRING)
+        raise
 
 
 async def async_cancel_unit_pairing(
@@ -482,7 +518,10 @@ async def async_cancel_unit_pairing(
         or coordinator.pairing.snapshot.status == "awaiting_completion"
     )
     slave = coordinator.pairing.active_or_pending_slave
-    snapshot = await coordinator.pairing.cancel()
+    try:
+        snapshot = await coordinator.pairing.cancel()
+    finally:
+        coordinator.release_maintenance_state(GatewayMaintenanceState.PAIRING)
     if was_active_or_pending:
         target_slave = slave if slave is not None else snapshot.slave
         if target_slave is not None:
@@ -557,6 +596,7 @@ def prepare_unit_pairing_completion(
     )
     pending_resets.add((coordinator._entry_id, str(room[CONF_UNIT_KEY])))
     coordinator.pairing.mark_completed()
+    coordinator.release_maintenance_state(GatewayMaintenanceState.PAIRING)
     return room
 
 
@@ -588,6 +628,7 @@ async def async_complete_unit_pairing(
         dev_reg.async_update_device(device.id, name_by_user=None)
     schedule_reload_if_unmanaged(coordinator.hass, coordinator._entry)
     coordinator.pairing.mark_completed()
+    coordinator.release_maintenance_state(GatewayMaintenanceState.PAIRING)
     return subentry
 
 
@@ -605,6 +646,14 @@ def prune_room_options(coordinator: MeltemDataUpdateCoordinator, room_key: str) 
             else:
                 options.pop(opt_key, None)
             options_changed = True
+    raw_order = options.get(CONF_ROOM_ORDER)
+    if isinstance(raw_order, list) and room_key in raw_order:
+        updated_order = [item for item in raw_order if item != room_key]
+        if updated_order:
+            options[CONF_ROOM_ORDER] = updated_order
+        else:
+            options.pop(CONF_ROOM_ORDER, None)
+        options_changed = True
     if options_changed:
         coordinator.hass.config_entries.async_update_entry(coordinator._entry, options=options)
 
@@ -627,13 +676,12 @@ def remove_unbound_subentry(coordinator: MeltemDataUpdateCoordinator, slave: int
             dev_reg.async_update_device(device.id, name_by_user=None)
 
         prune_room_options(coordinator, room_key)
-        if coordinator.filter_maintenance is not None:
-            remaining_keys = [
-                str(sub.data[CONF_UNIT_KEY])
-                for sub in unit_subentries(coordinator._entry)
-                if sub.subentry_id != matching_subentry.subentry_id
-            ]
-            coordinator.filter_maintenance.prune_unknown_rooms(remaining_keys)
+        remaining_rooms = [
+            room_config(sub)
+            for sub in unit_subentries(coordinator._entry)
+            if sub.subentry_id != matching_subentry.subentry_id
+        ]
+        coordinator.prune_stores_for_rooms(remaining_rooms)
 
         coordinator.hass.config_entries.async_remove_subentry(
             coordinator._entry, matching_subentry.subentry_id
@@ -664,6 +712,7 @@ async def async_unbind_unit(
     if coordinator.pairing.snapshot.status == "awaiting_completion":
         if coordinator.pairing.active_or_pending_slave == slave:
             await coordinator.pairing.cancel()
+            coordinator.release_maintenance_state(GatewayMaintenanceState.PAIRING)
             coordinator.client.clear_slave_state(slave)
             coordinator.new_unit_issue.restore((*{r.slave for r in coordinator.rooms}, slave))
             coordinator._notify_frontend_diagnostics()

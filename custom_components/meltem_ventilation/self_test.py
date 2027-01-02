@@ -415,22 +415,30 @@ class SelfTestRunner:
                 translation_domain=DOMAIN,
                 translation_key="self_test_already_running",
             )
-        pairing = getattr(self._coordinator, "pairing", None)
-        if pairing is not None and (
-            getattr(pairing, "is_running", False) is True
-            or getattr(getattr(pairing, "snapshot", None), "status", None) == "awaiting_completion"
-        ):
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="pairing_already_running",
-            )
-        from .coordinator.gateway_management import is_soft_reboot_in_progress
+        from .coordinator.gateway_management import (
+            GatewayMaintenanceState,
+            is_soft_reboot_in_progress,
+        )
 
-        if is_soft_reboot_in_progress(self._coordinator):
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="gateway_communication_failed",
-            )
+        claim = getattr(self._coordinator, "claim_maintenance_state", None)
+        if callable(claim):
+            claim(GatewayMaintenanceState.SELF_TEST)
+        else:
+            pairing = getattr(self._coordinator, "pairing", None)
+            if pairing is not None and (
+                getattr(pairing, "is_running", False) is True
+                or getattr(getattr(pairing, "snapshot", None), "status", None)
+                == "awaiting_completion"
+            ):
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN,
+                    translation_key="pairing_already_running",
+                )
+            if is_soft_reboot_in_progress(self._coordinator):
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN,
+                    translation_key="gateway_communication_failed",
+                )
         self._running = True
         self._cancel_event = asyncio.Event()
         self._snapshot = SelfTestSnapshot(
@@ -450,6 +458,8 @@ class SelfTestRunner:
     def _finish_snapshot(
         self, status: SelfTestRunStatus, reports: Sequence[SelfTestUnitReport]
     ) -> SelfTestSnapshot:
+        from .coordinator.gateway_management import GatewayMaintenanceState
+
         self._snapshot = replace(
             self._snapshot,
             status=status,
@@ -460,6 +470,9 @@ class SelfTestRunner:
             units=tuple(reports),
         )
         self._running = False
+        release = getattr(self._coordinator, "release_maintenance_state", None)
+        if callable(release):
+            release(GatewayMaintenanceState.SELF_TEST)
         self._notify_update()
         return self._snapshot
 

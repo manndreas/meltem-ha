@@ -1549,3 +1549,156 @@ class TestCancelledWrites:
 
         assert coordinator.flow_write_uncertain("unit_1") is True
         assert flow_job.next_due == pytest.approx(clock.now + TRANSPORT_READ_RECOVERY_SECONDS)
+
+    async def test_concurrent_airflow_slider_drags_coalesce_latest_wins_with_mode_fence(
+        self, hass: HomeAssistant
+    ) -> None:
+        """Concurrent airflow writes coalesce to the newest target without reordering modes."""
+
+        coordinator, client = _build_coordinator(hass, [_UNIT_1])
+        coordinator.data = _fresh(RoomState(operation_mode="manual", target_level=20))
+        client.next_read_state = RoomState(operation_mode="off")
+
+        async with coordinator._gateway_lock:
+            drag_1 = asyncio.create_task(coordinator.async_set_airflow("unit_1", 30, 30))
+            drag_2 = asyncio.create_task(coordinator.async_set_airflow("unit_1", 40, 40))
+            drag_3 = asyncio.create_task(coordinator.async_set_airflow("unit_1", 60, 60))
+            await asyncio.sleep(0)
+            mode_off = asyncio.create_task(coordinator.async_set_operation_mode("unit_1", "off"))
+            await asyncio.sleep(0)
+            drag_after = asyncio.create_task(coordinator.async_set_airflow("unit_1", 50, 50))
+            await asyncio.sleep(0)
+
+        await asyncio.gather(drag_1, drag_2, drag_3, mode_off, drag_after)
+
+        # First burst (30, 40, 60) coalesced into 60 before mode_off; post-fence 50 ran after.
+        assert [level for _room_key, level in client.write_level_calls] == [60, 50]
+        assert client.write_operating_mode_calls == [("unit_1", "off")]
+
+    async def test_deactivate_intensive_preserves_base_writes_issued_during_intensive(
+        self, hass: HomeAssistant
+    ) -> None:
+        """Base airflow or mode writes sent during intensive must not be clobbered on exit."""
+
+        coordinator, client = _build_coordinator(hass, [_UNIT_1])
+        coordinator.data = _fresh(
+            RoomState(
+                operation_mode="manual",
+                target_level=20,
+                balanced_target_readback=20,
+                intensive_active=True,
+                supply_air_flow=80,
+                extract_air_flow=80,
+            )
+        )
+
+        # 1) Balanced airflow update during intensive (20 -> 40) is preserved on deactivate.
+        await coordinator.async_set_airflow("unit_1", 40, 40)
+        confirm_pending_writes(
+            coordinator,
+            _fresh(
+                RoomState(
+                    operation_mode="manual",
+                    target_level=20,
+                    intensive_active=True,
+                    supply_air_flow=80,
+                    extract_air_flow=80,
+                )
+            ),
+        )
+        assert _confirmation(coordinator, "airflow_levels").status == "unverifiable"
+
+        client.next_balanced_target_readback = 40
+        client.next_read_state = RoomState(
+            operation_mode="manual",
+            target_level=40,
+            balanced_target_readback=40,
+            intensive_active=False,
+        )
+        await coordinator.async_deactivate_intensive("unit_1")
+
+        assert len(client.clear_intensive_base_states) == 1
+        base_1 = client.clear_intensive_base_states[0]
+        assert base_1 is not None
+        assert base_1.operation_mode == "manual"
+        assert base_1.target_level == 40
+        assert base_1.balanced_target_readback == 40
+        assert _confirmation(coordinator, "airflow_levels").status == "confirmed"
+
+        # 2) Operating mode change during intensive (manual -> humidity_control) is preserved.
+        coordinator.data = _fresh(
+            RoomState(
+                operation_mode="manual",
+                target_level=40,
+                intensive_active=True,
+                supply_air_flow=80,
+                extract_air_flow=80,
+            )
+        )
+        client.next_read_state = RoomState(
+            operation_mode="manual",
+            target_level=40,
+            intensive_active=True,
+        )
+        await coordinator.async_set_operation_mode("unit_1", "humidity_control")
+        assert _confirmation(coordinator, "operation_mode").status == "unverifiable"
+
+        client.next_read_state = RoomState(
+            operation_mode="humidity_control",
+            intensive_active=False,
+        )
+        await coordinator.async_deactivate_intensive("unit_1")
+
+        assert len(client.clear_intensive_base_states) == 2
+        base_2 = client.clear_intensive_base_states[1]
+        assert base_2 is not None
+        assert base_2.operation_mode == "humidity_control"
+        assert base_2.preset_mode is None
+        assert _confirmation(coordinator, "operation_mode").status == "confirmed"
+
+    async def test_rapid_sequential_writes_tolerate_intermediate_rf_readback(
+        self, hass: HomeAssistant
+    ) -> None:
+        """Reading back an earlier in-flight target right after a newer drag stays pending."""
+
+        coordinator, _client = _build_coordinator(hass, [_UNIT_1])
+        coordinator.data = _fresh(
+            RoomState(
+                operation_mode="manual",
+                target_level=20,
+                balanced_target_readback=20,
+            )
+        )
+        await coordinator.async_set_airflow("unit_1", 30, 30)
+        await coordinator.async_set_airflow("unit_1", 60, 60)
+
+        delayed_first_write = _fresh(
+            RoomState(
+                operation_mode="manual",
+                target_level=30,
+                balanced_target_readback=30,
+            )
+        )
+        confirm_pending_writes(coordinator, delayed_first_write)
+        assert _confirmation(coordinator, "airflow_levels").status == "pending"
+
+    async def test_flow_write_uncertain_getter_does_not_mutate_runtime(
+        self, hass: HomeAssistant
+    ) -> None:
+        """Querying flow_write_uncertain is pure; confirm_pending_writes clears runtime."""
+
+        coordinator, client = _build_coordinator(hass, [_UNIT_1])
+        coordinator.data = _fresh(RoomState(operation_mode="manual", target_level=40))
+        with (
+            patch.object(client, "write_level", new=_cancelled()),
+            pytest.raises(asyncio.CancelledError),
+        ):
+            await coordinator.async_set_airflow("unit_1", 70, 70)
+
+        assert coordinator.room_runtime("unit_1").uncertain_flow is not None
+        recovered = _fresh(RoomState(operation_mode="manual", target_level=70))
+        coordinator.data = recovered
+        assert coordinator.flow_write_uncertain("unit_1") is False
+        assert coordinator.room_runtime("unit_1").uncertain_flow is not None
+        confirm_pending_writes(coordinator, recovered)
+        assert coordinator.room_runtime("unit_1").uncertain_flow is None

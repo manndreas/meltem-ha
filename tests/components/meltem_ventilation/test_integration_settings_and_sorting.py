@@ -194,6 +194,8 @@ class TestIntegrationSettingsValidation:
             "climate.living_room",
             "sensor.",
             "sensor.a.b",
+            "sensor.UPPERCASE",
+            "sensor." + "a" * 260,
             "no_dot",
         ):
             with pytest.raises(ServiceValidationError):
@@ -332,6 +334,32 @@ class TestIntegrationSettingsValidation:
     def test_rejects_invalid_patches(self, bad_patch: dict[str, object]) -> None:
         with pytest.raises(ServiceValidationError):
             apply_integration_settings_patch({}, bad_patch, rooms=_sample_rooms())
+
+    def test_plain_only_setup_rejects_and_prunes_surface_temperature_entities(self) -> None:
+        plain_rooms = [
+            RoomConfig(key="slave_2", name="Living", profile="ii_plain", slave=2),
+            RoomConfig(key="slave_3", name="Bath", profile="s_plain", slave=3),
+        ]
+        with pytest.raises(ServiceValidationError):
+            apply_integration_settings_patch(
+                {},
+                {CONF_SURFACE_TEMPERATURE_ENTITIES: {"slave_2": "sensor.wall_living"}},
+                rooms=plain_rooms,
+            )
+
+        pruned = apply_integration_settings_patch(
+            {CONF_SURFACE_TEMPERATURE_ENTITIES: {"slave_2": "sensor.stale_wall"}},
+            {CONF_SURFACE_TEMPERATURE_ENTITIES: {"slave_3": None}},
+            rooms=plain_rooms,
+        )
+        assert CONF_SURFACE_TEMPERATURE_ENTITIES not in pruned.options
+
+        with pytest.raises(ServiceValidationError):
+            apply_integration_settings_patch(
+                {},
+                {CONF_ROOM_ORDER: [f"slave_{i}" for i in range(65)]},
+                rooms=plain_rooms,
+            )
 
 
 class TestIntegrationSettingsWidgetAndWs:

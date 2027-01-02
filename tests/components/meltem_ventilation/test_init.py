@@ -69,7 +69,13 @@ from custom_components.meltem_ventilation.const import (
     REGISTER_PRESET_VALUE,
     Direction,
 )
-from custom_components.meltem_ventilation.coordinator import MeltemDataUpdateCoordinator
+from custom_components.meltem_ventilation.coordinator import (
+    PENDING_DEVICE_NAME_RESET_KEY,
+    MeltemDataUpdateCoordinator,
+)
+from custom_components.meltem_ventilation.cross_vent_favorites_store import (
+    CrossVentFavoritesStore,
+)
 from custom_components.meltem_ventilation.cumulative_diagnostics import CumulativeDiagnostics
 from custom_components.meltem_ventilation.gateway_connection import SerialGatewayConnection
 from custom_components.meltem_ventilation.identifiers import (
@@ -2464,3 +2470,22 @@ class TestSharedModbusConnection:
         assert entry.state is ConfigEntryState.SETUP_RETRY
         with pytest.raises(ClientClosedError):
             await links[0].for_unit(1).read_holding_registers(43901, 1)
+
+    async def test_remove_entry_cleans_favorites_store_and_pending_name_resets(
+        self, hass: HomeAssistant
+    ) -> None:
+        entry = _entry(hass)
+        store = await CrossVentFavoritesStore.async_create(hass, entry.entry_id)
+        await store.async_save_favorite(
+            name="Flush", supply_rooms=["r1"], extract_rooms=["r2"], flow=50
+        )
+        hass.data[PENDING_DEVICE_NAME_RESET_KEY] = {
+            (entry.entry_id, "r1"),
+            ("other-entry", "r1"),
+        }
+
+        await async_remove_entry(hass, entry)
+
+        reloaded = await CrossVentFavoritesStore.async_create(hass, entry.entry_id)
+        assert reloaded.favorites() == ()
+        assert hass.data[PENDING_DEVICE_NAME_RESET_KEY] == {("other-entry", "r1")}

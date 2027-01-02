@@ -10,6 +10,8 @@ export type ClimateChartScope = "room" | "house";
 
 export type ConnectionKind = "serial" | "rtu_over_tcp" | "modbus_tcp";
 
+export type DeviceSettingScalarKind = boolean | number;
+
 export type DinInsulationLevelKind = "high" | "low";
 
 export type FilterCheckModeKind = "off" | "half_year" | "custom";
@@ -76,6 +78,26 @@ export interface ActiveCrossVentilationPayload {
   extract_units: string[];
   supply_flow: number;
   extract_flow: number;
+}
+
+export interface CrossVentFavoritePayload {
+  id: string;
+  name: string;
+  supply_rooms: string[];
+  extract_rooms: string[];
+  flow: number;
+  created_at: string;
+}
+
+export interface SaveCrossVentFavoriteResponsePayload {
+  favorite: CrossVentFavoritePayload;
+  saved_favorites: CrossVentFavoritePayload[];
+}
+
+export interface DeleteCrossVentFavoriteResponsePayload {
+  deleted: boolean;
+  id: string;
+  saved_favorites: CrossVentFavoritePayload[];
 }
 
 export interface VentilationConceptPayload {
@@ -149,6 +171,7 @@ export interface HouseOverviewPayload {
   heat_loss_energy_kwh: number | null;
   ventilation_concept: VentilationConceptPayload | null;
   active_cross_ventilation: ActiveCrossVentilationPayload;
+  saved_favorites?: CrossVentFavoritePayload[];
   gateway_entities: Record<string, string>;
   alerts: AlertItemPayload[];
   units: HouseUnitSummaryPayload[];
@@ -263,6 +286,7 @@ export interface CrossVentilationPayload {
   max_common_airflow: number;
   outdoor_air_temperature: number | null;
   active_cross_ventilation: ActiveCrossVentilationPayload;
+  saved_favorites?: CrossVentFavoritePayload[];
   gateway_entities: Record<string, string>;
   units: CrossVentilationUnitPayload[];
 }
@@ -763,4 +787,91 @@ export interface SystemHealthPayload {
   can_manage_gateway: boolean;
   self_test: SystemHealthSelfTestPayload | null;
   pairing: GatewayPairingPayload | null;
+}
+
+export interface StartSelfTestResponsePayload {
+  started: boolean;
+  entry_id: string;
+  target_room_keys: string[];
+}
+
+export interface CancelSelfTestResponsePayload {
+  cancelled: boolean;
+}
+
+export interface AcknowledgeFilterCheckResponsePayload {
+  acknowledged: boolean;
+  unit_key: string;
+  acknowledged_at: string;
+}
+
+export interface SetUnitSettingsResponsePayload {
+  unit_key: string;
+  applied: Record<string, DeviceSettingScalarKind>;
+}
+
+export interface SyncDeviceSettingsResponsePayload {
+  synced_rooms: string[];
+  synced_tags: number;
+  synced_schedules: number;
+  errors: Record<string, string>;
+}
+
+export interface CopyDeviceSettingsUnitResultPayload {
+  unit: string;
+  copied: string[];
+  skipped: string[];
+  clamped: string[];
+  unsupported: string[];
+  aborted: boolean;
+}
+
+export interface CopyDeviceSettingsResponsePayload {
+  source_unit: string;
+  results: CopyDeviceSettingsUnitResultPayload[];
+}
+
+export interface UnitScheduleMutationResponsePayload {
+  unit_key: string;
+  synced_at: string | null;
+  points: ScheduleSwitchPointPayload[];
+}
+
+export interface CopyScheduleUnitResultPayload {
+  unit: string;
+  copied_count: number;
+  skipped: boolean;
+  warnings: string[];
+  rearmed: boolean;
+  aborted: boolean;
+}
+
+export interface CopyScheduleResponsePayload {
+  source_unit: string;
+  results: CopyScheduleUnitResultPayload[];
+}
+
+export interface CompleteUnitPairingResponsePayload {
+  unit_key: string;
+  slave: number;
+  name: string;
+  reloading: boolean;
+}
+
+export interface UnbindUnitResponsePayload {
+  slave: number;
+  removed_from_ha: boolean;
+  reloading: boolean;
+}
+
+export interface SyncGatewayTimeSettingsResponsePayload {
+  clock_status: GatewayClockStateKind;
+  dst_type: number | null;
+  tz_offset_minutes: number | null;
+  dst_rule_supported: boolean | null;
+  clock_drift_seconds: number | null;
+}
+
+export interface RebootGatewayResponsePayload {
+  rebooted: boolean;
 }

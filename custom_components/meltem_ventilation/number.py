@@ -86,10 +86,21 @@ def _setting_description(
     )
 
 
-def _control_setting(key: str, unit: str = PERCENTAGE) -> NumberEntityDescription:
+def _control_setting(
+    key: str,
+    unit: str = PERCENTAGE,
+    *,
+    device_class: NumberDeviceClass | None = None,
+) -> NumberEntityDescription:
     """Describe one control setting within the manufacturer's limits."""
 
-    return _setting_description(key, CONTROL_SETTING_LIMITS, unit=unit, enabled_default=False)
+    return _setting_description(
+        key,
+        CONTROL_SETTING_LIMITS,
+        unit=unit,
+        device_class=device_class,
+        enabled_default=False,
+    )
 
 
 def _external_input_setting(
@@ -110,10 +121,14 @@ def _external_input_setting(
 
 
 CONTROL_SETTING_DESCRIPTIONS: tuple[NumberEntityDescription, ...] = (
-    _control_setting("humidity_starting_point"),
+    _control_setting("humidity_starting_point", device_class=NumberDeviceClass.HUMIDITY),
     _control_setting("humidity_min_level"),
     _control_setting("humidity_max_level"),
-    _control_setting("co2_starting_point", UnitOfRatio.PARTS_PER_MILLION),
+    _control_setting(
+        "co2_starting_point",
+        UnitOfRatio.PARTS_PER_MILLION,
+        device_class=NumberDeviceClass.CO2,
+    ),
     _control_setting("co2_min_level"),
     _control_setting("co2_max_level"),
 )
@@ -316,9 +331,11 @@ class MeltemExternalInputNumber(_MeltemNumberEntity):
         )
 
     @callback
-    def _async_write_ha_state(self) -> None:
+    def _handle_coordinator_update(self) -> None:
+        if not self.coordinator.room_updated(self.room.key):
+            return
         self._last_reported_value = self._reported_value()
-        super()._async_write_ha_state()
+        super()._handle_coordinator_update()
 
     @callback
     def _async_refresh_if_changed(self) -> None:

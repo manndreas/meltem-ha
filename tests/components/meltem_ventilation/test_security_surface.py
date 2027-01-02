@@ -84,6 +84,7 @@ from custom_components.meltem_ventilation.frontend.const import (
     WS_TYPE_COPY_SCHEDULE,
     WS_TYPE_CROSS_VENTILATION,
     WS_TYPE_DASHBOARD_CONFIG,
+    WS_TYPE_DELETE_CROSS_VENT_FAVORITE,
     WS_TYPE_DELETE_SCHEDULE_POINT,
     WS_TYPE_DEVICE_CONFIG_HUB,
     WS_TYPE_FILTER_MAINTENANCE,
@@ -92,6 +93,7 @@ from custom_components.meltem_ventilation.frontend.const import (
     WS_TYPE_REBOOT_GATEWAY,
     WS_TYPE_REFRESH_SCHEDULE,
     WS_TYPE_ROOM_OVERVIEW,
+    WS_TYPE_SAVE_CROSS_VENT_FAVORITE,
     WS_TYPE_SAVE_SCHEDULE_POINT,
     WS_TYPE_SET_INTEGRATION_SETTINGS,
     WS_TYPE_SET_UNIT_SETTINGS,
@@ -161,6 +163,7 @@ from custom_components.meltem_ventilation.services import (
     ATTR_TARGET_UNITS,
     ATTR_UNIT,
     SERVICE_ACKNOWLEDGE_FILTER_CHECK,
+    SERVICE_CANCEL_SELF_TEST,
     SERVICE_CLEAR_SCHEDULE,
     SERVICE_COPY_DEVICE_SETTINGS,
     SERVICE_COPY_SCHEDULE,
@@ -1015,16 +1018,33 @@ class TestWebSocketSecuritySurface:
             WS_TYPE_SUBSCRIBE_SYSTEM_HEALTH: {},
         }
 
+        public_mutation_payloads: dict[str, dict[str, Any]] = {
+            WS_TYPE_SAVE_CROSS_VENT_FAVORITE: {
+                "name": "Night cool",
+                "supply_rooms": ["slave_2"],
+                "extract_rooms": ["slave_3"],
+                "flow": 40,
+            },
+            WS_TYPE_DELETE_CROSS_VENT_FAVORITE: {
+                "favorite_id": "nonexistent",
+            },
+        }
+
         admin_set = set(admin_only_payloads)
         read_set = set(public_read_payloads)
         sub_set = set(public_subscribe_payloads)
+        mut_set = set(public_mutation_payloads)
         assert admin_set.isdisjoint(read_set)
         assert admin_set.isdisjoint(sub_set)
+        assert admin_set.isdisjoint(mut_set)
         assert read_set.isdisjoint(sub_set)
-        assert admin_set | read_set | sub_set == registered_cmds, (
+        assert read_set.isdisjoint(mut_set)
+        assert sub_set.isdisjoint(mut_set)
+        classified_ws = admin_set | read_set | sub_set | mut_set
+        assert classified_ws == registered_cmds, (
             "Unclassified or removed WS commands: "
-            f"missing={sorted(registered_cmds - (admin_set | read_set | sub_set))}, "
-            f"extra={sorted((admin_set | read_set | sub_set) - registered_cmds)}"
+            f"missing={sorted(registered_cmds - classified_ws)}, "
+            f"extra={sorted(classified_ws - registered_cmds)}"
         )
 
         # Keep WIDGET_COMMAND_SPECS require_admin flags aligned with the policy buckets.
@@ -1062,6 +1082,19 @@ class TestWebSocketSecuritySurface:
             serialized = json.dumps(payload, cls=ExtendedJSONEncoder)
             for forbidden in ("usb-secret-policy", "R00BEEF", "sensor.secret_wall_policy", "Fatal"):
                 assert forbidden not in serialized, f"{cmd_type} leaked {forbidden}"
+
+        for cmd_type, params in public_mutation_payloads.items():
+            handler, schema = ws_handlers[cmd_type]
+            for blocked_user in (None, SimpleNamespace(is_admin=False, is_active=False)):
+                conn = FakeWsConnection(user=blocked_user)
+                handler(hass, conn, schema({"id": 3, "type": cmd_type, **params}))
+                await hass.async_block_till_done()
+                assert conn.results == []
+                assert conn.errors == [(3, "unauthorized", "Unauthorized")]
+            conn = FakeWsConnection(user=SimpleNamespace(is_admin=False, is_active=True))
+            handler(hass, conn, schema({"id": 4, "type": cmd_type, **params}))
+            await hass.async_block_till_done()
+            assert len(conn.results) == 1 and conn.errors == []
 
         for cmd_type, params in public_subscribe_payloads.items():
             conn = FakeWsConnection(is_admin=False)
@@ -1992,6 +2025,7 @@ class TestAuthorizationAndServiceHardening:
         admin_only_service_calls: dict[str, tuple[dict[str, Any], bool]] = {
             SERVICE_EXPORT_DASHBOARD_CONFIG: ({ATTR_FORMAT: "yaml"}, True),
             SERVICE_RUN_SELF_TEST: ({ATTR_UNIT: "unit_1"}, True),
+            SERVICE_CANCEL_SELF_TEST: ({}, True),
             SERVICE_ACKNOWLEDGE_FILTER_CHECK: ({ATTR_UNIT: "unit_1"}, False),
             SERVICE_SYNC_DEVICE_SETTINGS: ({ATTR_UNIT: "unit_1"}, False),
             SERVICE_COPY_DEVICE_SETTINGS: (

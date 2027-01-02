@@ -4,24 +4,28 @@ from __future__ import annotations
 
 import logging
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Final, Literal
 
-from .coercion import is_finite_number
+from .coercion import is_finite_number, is_strict_int
 from .models import RoomState
 
 __all__ = [
     "MIN_EFFICIENCY_DELTA_T_C",
+    "MOLD_RISK_CONFIRMATION_SAMPLES",
     "MOLD_RISK_ELEVATED_DEW_MARGIN_K",
     "MOLD_RISK_ELEVATED_RH",
     "MOLD_RISK_ELEVATED_SURFACE_RH",
     "MOLD_RISK_HIGH_DEW_MARGIN_K",
     "MOLD_RISK_HIGH_RH",
     "MOLD_RISK_HIGH_SURFACE_RH",
+    "MOLD_RISK_HYSTERESIS_DEW_MARGIN_K",
+    "MOLD_RISK_HYSTERESIS_RH",
     "VOLUMETRIC_HEAT_CAPACITY_WH_PER_M3_K",
     "HeatRecoveryEfficiencyStatus",
     "MoldRiskAssessment",
     "MoldRiskBasis",
+    "MoldRiskHysteresis",
     "MoldRiskLevel",
     "absolute_humidity",
     "air_change_rate",
@@ -60,6 +64,16 @@ MOLD_RISK_ELEVATED_SURFACE_RH: Final = 70.0
 MOLD_RISK_HIGH_SURFACE_RH: Final = 80.0
 MOLD_RISK_ELEVATED_DEW_MARGIN_K: Final = 4.0
 MOLD_RISK_HIGH_DEW_MARGIN_K: Final = 2.0
+# In-memory smoothing defaults to avoid flapping alerts on single-sample humidity noise.
+MOLD_RISK_HYSTERESIS_RH: Final = 2.0
+MOLD_RISK_HYSTERESIS_DEW_MARGIN_K: Final = 0.5
+MOLD_RISK_CONFIRMATION_SAMPLES: Final = 2
+
+_MOLD_RISK_RANK: Final[dict[MoldRiskLevel, int]] = {
+    "low": 0,
+    "elevated": 1,
+    "high": 2,
+}
 
 type HeatRecoveryEfficiencyStatus = Literal[
     "ok",
@@ -277,6 +291,185 @@ def mold_risk(
         dew_point_margin_k=None,
         extract_air_moving=extract_air_moving,
     )
+
+
+class MoldRiskHysteresis:
+    """In-memory hysteresis and confirmation filter for indoor mold risk levels.
+
+    Smooths single-sample humidity noise without persisting extra state to disk:
+    - Establishes the initial level immediately (and re-baselines when the
+      assessment basis changes between extract air and a bound surface sensor).
+    - Requires ``confirm_samples`` consecutive observations to escalate to a
+      higher risk level within the same basis.
+    - Applies a relative-humidity and dew-point-margin deadband when stepping
+      down from ``high`` or ``elevated`` so readings hovering on a threshold
+      boundary do not oscillate.
+    """
+
+    __slots__ = (
+        "_basis",
+        "_confirm_samples",
+        "_hysteresis_dew_margin_k",
+        "_hysteresis_rh",
+        "_level",
+        "_pending_count",
+        "_pending_level",
+    )
+
+    def __init__(
+        self,
+        *,
+        confirm_samples: int = MOLD_RISK_CONFIRMATION_SAMPLES,
+        hysteresis_rh: float = MOLD_RISK_HYSTERESIS_RH,
+        hysteresis_dew_margin_k: float = MOLD_RISK_HYSTERESIS_DEW_MARGIN_K,
+    ) -> None:
+        if not is_strict_int(confirm_samples) or confirm_samples < 1:
+            raise ValueError(f"confirm_samples must be an integer >= 1, got {confirm_samples!r}")
+        if not is_finite_number(hysteresis_rh) or hysteresis_rh < 0.0:
+            raise ValueError(f"hysteresis_rh must be a finite number >= 0, got {hysteresis_rh!r}")
+        if not is_finite_number(hysteresis_dew_margin_k) or hysteresis_dew_margin_k < 0.0:
+            raise ValueError(
+                "hysteresis_dew_margin_k must be a finite number >= 0, "
+                f"got {hysteresis_dew_margin_k!r}"
+            )
+        self._confirm_samples = confirm_samples
+        self._hysteresis_rh = float(hysteresis_rh)
+        self._hysteresis_dew_margin_k = float(hysteresis_dew_margin_k)
+        self._level: MoldRiskLevel | None = None
+        self._basis: MoldRiskBasis | None = None
+        self._pending_level: MoldRiskLevel | None = None
+        self._pending_count: int = 0
+
+    @property
+    def level(self) -> MoldRiskLevel | None:
+        """Return the currently smoothed mold risk level, if established."""
+
+        return self._level
+
+    def reset(self) -> None:
+        """Clear all in-memory smoothing state."""
+
+        self._level = None
+        self._basis = None
+        self._pending_level = None
+        self._pending_count = 0
+
+    def _deadband_held_level(
+        self,
+        current: MoldRiskLevel,
+        assessment: MoldRiskAssessment,
+        humidity: float | None,
+    ) -> MoldRiskLevel:
+        """Return the highest level still held by the step-down deadband."""
+
+        valid_humidity = (
+            float(humidity) if is_finite_number(humidity) and 0.0 <= humidity <= 100.0 else None
+        )
+        surface_rh = assessment.surface_relative_humidity
+        margin = assessment.dew_point_margin_k
+
+        if current == "high" and (
+            (
+                valid_humidity is not None
+                and valid_humidity >= MOLD_RISK_HIGH_RH - self._hysteresis_rh
+            )
+            or (
+                surface_rh is not None
+                and surface_rh >= MOLD_RISK_HIGH_SURFACE_RH - self._hysteresis_rh
+            )
+            or (
+                margin is not None
+                and margin <= MOLD_RISK_HIGH_DEW_MARGIN_K + self._hysteresis_dew_margin_k
+            )
+        ):
+            return "high"
+
+        if current in ("high", "elevated") and (
+            (
+                valid_humidity is not None
+                and valid_humidity >= MOLD_RISK_ELEVATED_RH - self._hysteresis_rh
+            )
+            or (
+                surface_rh is not None
+                and surface_rh >= MOLD_RISK_ELEVATED_SURFACE_RH - self._hysteresis_rh
+            )
+            or (
+                margin is not None
+                and margin <= MOLD_RISK_ELEVATED_DEW_MARGIN_K + self._hysteresis_dew_margin_k
+            )
+        ):
+            return "elevated"
+
+        return "low"
+
+    def _step_up(self, raw: MoldRiskLevel) -> None:
+        if self._confirm_samples <= 1:
+            self._level = raw
+            self._pending_level = None
+            self._pending_count = 0
+            return
+
+        if self._pending_level is None:
+            self._pending_level = raw
+            self._pending_count = 1
+            return
+
+        candidate = (
+            raw
+            if _MOLD_RISK_RANK[raw] < _MOLD_RISK_RANK[self._pending_level]
+            else self._pending_level
+        )
+        self._pending_count += 1
+        if self._pending_count >= self._confirm_samples:
+            self._level = candidate
+            if _MOLD_RISK_RANK[raw] > _MOLD_RISK_RANK[candidate]:
+                self._pending_level = raw
+                self._pending_count = 1
+            else:
+                self._pending_level = None
+                self._pending_count = 0
+        else:
+            self._pending_level = candidate
+
+    def update(
+        self,
+        assessment: MoldRiskAssessment | None,
+        *,
+        humidity: float | None = None,
+    ) -> MoldRiskAssessment | None:
+        """Apply one raw assessment sample and return the smoothed assessment."""
+
+        if assessment is None:
+            self.reset()
+            return None
+
+        if self._level is None or self._basis != assessment.basis:
+            self._level = assessment.level
+            self._basis = assessment.basis
+            self._pending_level = None
+            self._pending_count = 0
+            return assessment
+
+        current = self._level
+        raw = assessment.level
+        raw_rank = _MOLD_RISK_RANK[raw]
+        cur_rank = _MOLD_RISK_RANK[current]
+
+        if raw_rank > cur_rank:
+            self._step_up(raw)
+        elif raw_rank == cur_rank:
+            self._pending_level = None
+            self._pending_count = 0
+        else:
+            self._pending_level = None
+            self._pending_count = 0
+            held = self._deadband_held_level(current, assessment, humidity)
+            self._level = raw if raw_rank >= _MOLD_RISK_RANK[held] else held
+
+        resolved = self._level
+        if resolved is None or resolved == assessment.level:
+            return assessment
+        return replace(assessment, level=resolved)
 
 
 def air_change_rate(

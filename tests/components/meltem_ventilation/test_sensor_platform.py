@@ -46,6 +46,7 @@ from custom_components.meltem_ventilation.filter_maintenance import FilterMainte
 from custom_components.meltem_ventilation.modbus_client import MeltemModbusClient
 from custom_components.meltem_ventilation.modbus_helpers import MeltemModbusError
 from custom_components.meltem_ventilation.models import (
+    GatewayClockStatus,
     GatewayRfStatistics,
     MeltemRuntimeData,
     RoomConfig,
@@ -55,6 +56,7 @@ from custom_components.meltem_ventilation.sensor import (
     AIR_CHANGE_RATE_DESCRIPTION,
     CUMULATIVE_GATEWAY_SENSOR_DESCRIPTIONS,
     GATEWAY_AGGREGATE_SENSOR_DESCRIPTIONS,
+    GATEWAY_CLOCK_STATUS_OPTIONS,
     GATEWAY_DIN_COVERAGE_DESCRIPTION,
     GATEWAY_SENSOR_DESCRIPTIONS,
     LAST_FILTER_CHANGE_DESCRIPTION,
@@ -909,6 +911,103 @@ class TestGatewayDiagnostics:
             assert devices_entity.available is False
             assert devices_entity.native_value is None
 
+    def test_gateway_clock_status_sensor_evaluates_sync_states_and_availability(
+        self, hass: HomeAssistant, freezer: FrozenDateTimeFactory
+    ) -> None:
+        freezer.move_to("2026-01-15T12:00:00+00:00")
+        hass.config.time_zone = "Europe/Berlin"
+        now_utc = dt_util.utcnow()
+        now_ts = int(now_utc.timestamp())
+
+        coordinator = _coordinator()
+        coordinator.hass = hass
+        coordinator.gateway_clock_status = None
+        coordinator.gateway_clock_read_at_utc = None
+
+        desc = _GATEWAY_SENSORS["gateway_clock_status"]
+        assert desc.device_class is SensorDeviceClass.ENUM
+        assert (
+            desc.options
+            == GATEWAY_CLOCK_STATUS_OPTIONS
+            == [
+                "synced",
+                "no_ntp",
+                "tz_mismatch",
+                "clock_drift",
+            ]
+        )
+        assert desc.state_class is None
+        assert desc.entity_category is EntityCategory.DIAGNOSTIC
+        assert desc.entity_registry_enabled_default is False
+
+        entity = MeltemGatewayDiagnosticSensor(coordinator, "entry", desc)
+        # Before first clock read: available=True, native_value=None (HA "unknown").
+        assert entity.available is True
+        assert entity.native_value is None
+        assert entity.extra_state_attributes is None
+
+        # Synced EU clock (winter CET = +60 min, EU DST = 4).
+        coordinator.gateway_clock_status = GatewayClockStatus(
+            utc_timestamp=now_ts,
+            local_timestamp=now_ts + 3600,
+            uptime_seconds=1000,
+            dst_type=4,
+            tz_offset_minutes=60,
+        )
+        coordinator.gateway_clock_read_at_utc = now_utc
+        assert entity.available is True
+        assert entity.native_value == "synced"
+        attrs = entity.extra_state_attributes
+        assert attrs is not None
+        assert attrs["drift_seconds"] == 0
+        assert attrs["dst_type"] == 4
+        assert attrs["tz_offset_minutes"] == 60
+        assert attrs["dst_rule_supported"] is True
+        assert set(attrs) <= entity._unrecorded_attributes
+
+        # Drifted UTC clock (> 120 s).
+        coordinator.gateway_clock_status = GatewayClockStatus(
+            utc_timestamp=now_ts + 300,
+            local_timestamp=now_ts + 300 + 3600,
+            uptime_seconds=1000,
+            dst_type=4,
+            tz_offset_minutes=60,
+        )
+        assert entity.native_value == "clock_drift"
+        assert entity.extra_state_attributes is not None
+        assert entity.extra_state_attributes["drift_seconds"] == 300
+
+        # Timezone / DST mismatch.
+        coordinator.gateway_clock_status = GatewayClockStatus(
+            utc_timestamp=now_ts,
+            local_timestamp=now_ts,
+            uptime_seconds=1000,
+            dst_type=0,
+            tz_offset_minutes=0,
+        )
+        assert entity.native_value == "tz_mismatch"
+
+        # No NTP lock.
+        coordinator.gateway_clock_status = GatewayClockStatus(
+            utc_timestamp=None,
+            local_timestamp=None,
+            uptime_seconds=1000,
+            dst_type=4,
+            tz_offset_minutes=60,
+        )
+        assert entity.native_value == "no_ntp"
+
+        # Unsupported timezone falls back cleanly to unknown (None).
+        hass.config.time_zone = "Invalid/Timezone"
+        assert entity.native_value is None
+        assert entity.extra_state_attributes is not None
+        assert entity.extra_state_attributes["dst_rule_supported"] is False
+
+        # Gateway offline marks clock status unavailable.
+        hass.config.time_zone = "Europe/Berlin"
+        coordinator.last_update_success = False
+        assert entity.available is False
+
     async def test_optional_gateway_diagnostic_toggles_read_on_add_and_remove(
         self, hass: HomeAssistant
     ) -> None:
@@ -1372,7 +1471,8 @@ class TestHeatRecoverySensors:
             ),
         ):
             await gateway_sensor.async_added_to_hass()
-        assert observed_gateway_values == [99.25, 99.25]
+        assert observed_gateway_values == [99.25]
+        coordinator.async_add_diagnostic_listener.assert_not_called()
 
     async def test_thermal_energy_uses_monotonic_clock_and_rejects_invalid_power(
         self, hass: HomeAssistant, clock: SimpleNamespace
@@ -2094,7 +2194,8 @@ class TestBuildingPhysicsSensors:
                 assert attrs_fahrenheit is not None
                 assert attrs_fahrenheit["basis"] == "surface_temperature"
 
-                # Kelvin value (286.15 K == 13.0 °C) converts to °C -> high risk.
+                # Kelvin value (286.15 K == 13.0 °C) converts to °C; single sample is smoothed
+                # by in-memory hysteresis until a second sample confirms escalation to high.
                 hass.states.async_set(
                     "sensor.outer_wall_temp",
                     "286.15",
@@ -2102,6 +2203,15 @@ class TestBuildingPhysicsSensors:
                 )
                 await hass.async_block_till_done()
                 assert coordinator.room_surface_temperature("unit_1") == pytest.approx(13.0)
+                assert sensor.native_value == "low"
+
+                # A second cold-surface sample confirms escalation to high.
+                hass.states.async_set(
+                    "sensor.outer_wall_temp",
+                    "286.05",
+                    {"unit_of_measurement": UnitOfTemperature.KELVIN},
+                )
+                await hass.async_block_till_done()
                 assert sensor.native_value == "high"
 
                 # Unavailable sensor state falls back to extract_air.
@@ -2245,7 +2355,7 @@ class TestBuildingPhysicsSensors:
             }
             sensor._handle_coordinator_update()
             assert write_state.call_count == 1
-            # Changing risk level triggers an immediate state write.
+            # Single-sample humidity spike is damped by hysteresis (no flapping write).
             coordinator.data = {
                 "unit_1": RoomState(
                     extract_air_temperature=21.1,
@@ -2254,7 +2364,32 @@ class TestBuildingPhysicsSensors:
                 )
             }
             sensor._handle_coordinator_update()
+            assert write_state.call_count == 1
+            assert sensor.native_value == "low"
+
+            # A second consecutive high reading confirms escalation and triggers a state write.
+            coordinator.data = {
+                "unit_1": RoomState(
+                    extract_air_temperature=21.1,
+                    humidity_extract_air=77,
+                    extract_air_flow=35,
+                )
+            }
+            sensor._handle_coordinator_update()
             assert write_state.call_count == 2
+            assert sensor.native_value == "high"
+
+            # Boundary jitter within the 2% RH deadband (74%) stays high without flapping.
+            coordinator.data = {
+                "unit_1": RoomState(
+                    extract_air_temperature=21.1,
+                    humidity_extract_air=74,
+                    extract_air_flow=35,
+                )
+            }
+            sensor._handle_coordinator_update()
+            assert write_state.call_count == 2
+            assert sensor.native_value == "high"
 
     async def test_air_change_rate_sensor_computes_and_updates_on_option_change(
         self, hass: HomeAssistant
@@ -2345,12 +2480,12 @@ class TestBuildingPhysicsSensors:
                 attrs = sensor.extra_state_attributes
                 assert attrs is not None
                 assert attrs["nominal_m3h"] == 106.0
-                assert attrs["moisture_protection_m3h"] == 31.8
+                assert attrs["moisture_protection_m3h"] == 32.0
                 assert attrs["current_airflow_m3h"] is None
                 assert attrs["total_room_volume_m3"] == 100.0
                 assert attrs["house_air_change_rate"] is None
 
-                # Supply 10 + 10 = 20 m³/h < FL (31.8) starts under-ventilation timer.
+                # Supply 10 + 10 = 20 m³/h < FL (32.0) starts under-ventilation timer.
                 coordinator.async_set_updated_data(
                     {
                         "unit_1": with_fresh_read_groups(

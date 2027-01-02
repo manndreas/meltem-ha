@@ -1,5 +1,5 @@
 // Meltem Modbus Frontend Bundle (TypeScript + Lit + esbuild). Edit frontend/src/ and run `npm run build`.
-import{b as o}from"./chunk-NQ2CIAPB.js";var a=o`
+import{b as o}from"./chunk-EXCYIKYG.js";var a=o`
   dialog.mv-dialog {
     box-sizing: border-box;
     padding: 0;

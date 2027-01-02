@@ -68,6 +68,7 @@ from custom_components.meltem_ventilation.services import (
     ATTR_AIRFLOW,
     ATTR_BALANCE_AIRFLOW,
     ATTR_DAYS,
+    ATTR_ENTRY_ID,
     ATTR_EXPECTED_DAY,
     ATTR_EXPECTED_HOUR,
     ATTR_EXPECTED_MINUTE,
@@ -89,6 +90,7 @@ from custom_components.meltem_ventilation.services import (
     ATTR_UNIT,
     ATTR_VIEW,
     SERVICE_ACKNOWLEDGE_FILTER_CHECK,
+    SERVICE_CANCEL_SELF_TEST,
     SERVICE_CLEAR_SCHEDULE,
     SERVICE_COPY_DEVICE_SETTINGS,
     SERVICE_COPY_SCHEDULE,
@@ -277,6 +279,7 @@ class TestSetAirflowService:
         assert hass.services.has_service(DOMAIN, SERVICE_SET_CROSS_VENTILATION)
         assert hass.services.has_service(DOMAIN, SERVICE_EXPORT_DASHBOARD_CONFIG)
         assert hass.services.has_service(DOMAIN, SERVICE_RUN_SELF_TEST)
+        assert hass.services.has_service(DOMAIN, SERVICE_CANCEL_SELF_TEST)
         assert hass.services.has_service(DOMAIN, SERVICE_ACKNOWLEDGE_FILTER_CHECK)
         assert hass.services.has_service(DOMAIN, SERVICE_SYNC_DEVICE_SETTINGS)
         assert hass.services.has_service(DOMAIN, SERVICE_COPY_DEVICE_SETTINGS)
@@ -297,6 +300,10 @@ class TestSetAirflowService:
         )
         assert (
             hass.services.supports_response(DOMAIN, SERVICE_RUN_SELF_TEST)
+            is SupportsResponse.OPTIONAL
+        )
+        assert (
+            hass.services.supports_response(DOMAIN, SERVICE_CANCEL_SELF_TEST)
             is SupportsResponse.OPTIONAL
         )
         assert (
@@ -2657,3 +2664,338 @@ class TestDeviceSettingsAndScheduleServices:
         _assert_ha_error(
             cross_err.value, "invalid_unit_device", {"device": "Meltem Modbus Bedroom"}
         )
+
+
+class TestCancelSelfTestAndMultiEntryTargeting:
+    async def test_cancel_self_test_admin_gating_idle_active_and_multi_entry(
+        self,
+        hass: HomeAssistant,
+        setup_units: _SetupUnits,
+    ) -> None:
+        assert await async_setup_component(hass, DOMAIN, {})
+        with pytest.raises(ServiceValidationError) as unloaded_err:
+            await hass.services.async_call(
+                DOMAIN,
+                SERVICE_CANCEL_SELF_TEST,
+                {},
+                blocking=True,
+                return_response=True,
+            )
+        _assert_ha_error(unloaded_err.value, "gateway_not_loaded")
+
+        gw1 = await setup_units("ii_fc", port="/dev/ttyUSB0", entry_id="cancel-gw-1")
+        admin_user = await hass.auth.async_create_user("Cancel Admin", group_ids=[GROUP_ID_ADMIN])
+        regular_user = await hass.auth.async_create_user("Cancel Viewer", group_ids=[GROUP_ID_USER])
+
+        # Non-admin and unknown users are rejected.
+        for blocked_ctx in (Context(user_id=regular_user.id), Context(user_id="unknown-user")):
+            with pytest.raises(Unauthorized):
+                await hass.services.async_call(
+                    DOMAIN,
+                    SERVICE_CANCEL_SELF_TEST,
+                    {},
+                    blocking=True,
+                    return_response=True,
+                    context=blocked_ctx,
+                )
+
+        # Idle self-test returns cancelled=False cleanly without raising.
+        idle_res = await hass.services.async_call(
+            DOMAIN,
+            SERVICE_CANCEL_SELF_TEST,
+            {},
+            blocking=True,
+            return_response=True,
+            context=Context(user_id=admin_user.id),
+        )
+        assert idle_res == {
+            "entry_id": gw1.entry_id,
+            "cancelled": False,
+            "status": "idle",
+        }
+
+        # Active self-test sets cooperative cancellation flag and returns cancelled=True.
+        gw1.coordinator.self_test._running = True
+        try:
+            active_res = await hass.services.async_call(
+                DOMAIN,
+                SERVICE_CANCEL_SELF_TEST,
+                {},
+                blocking=True,
+                return_response=True,
+                context=Context(user_id=admin_user.id),
+            )
+            assert active_res == {
+                "entry_id": gw1.entry_id,
+                "cancelled": True,
+                "status": "idle",
+            }
+            assert gw1.coordinator.self_test._cancel_event.is_set() is True
+        finally:
+            gw1.coordinator.self_test._running = False
+
+        # With two loaded gateways, omitting entry_id requires explicit targeting.
+        gw2 = await setup_units("ii_plain", port="/dev/ttyUSB1", entry_id="cancel-gw-2")
+        with pytest.raises(ServiceValidationError) as ambig_err:
+            await hass.services.async_call(
+                DOMAIN,
+                SERVICE_CANCEL_SELF_TEST,
+                {},
+                blocking=True,
+                return_response=True,
+            )
+        _assert_ha_error(ambig_err.value, "gateway_entry_id_required")
+
+        gw2.coordinator.self_test._running = True
+        try:
+            targeted = await hass.services.async_call(
+                DOMAIN,
+                SERVICE_CANCEL_SELF_TEST,
+                {ATTR_ENTRY_ID: gw2.entry_id},
+                blocking=True,
+                return_response=True,
+            )
+            assert targeted == {
+                "entry_id": gw2.entry_id,
+                "cancelled": True,
+                "status": "idle",
+            }
+            assert gw2.coordinator.self_test._cancel_event.is_set() is True
+        finally:
+            gw2.coordinator.self_test._running = False
+
+        with pytest.raises(ServiceValidationError) as bad_entry_err:
+            await hass.services.async_call(
+                DOMAIN,
+                SERVICE_CANCEL_SELF_TEST,
+                {ATTR_ENTRY_ID: "missing-entry"},
+                blocking=True,
+                return_response=True,
+            )
+        _assert_ha_error(bad_entry_err.value, "gateway_not_loaded")
+
+    async def test_multi_entry_targeting_for_self_test_export_sync_and_copy_services(
+        self,
+        hass: HomeAssistant,
+        monkeypatch: pytest.MonkeyPatch,
+        setup_units: _SetupUnits,
+    ) -> None:
+        rooms = [
+            {
+                "key": "slave_2",
+                "name": "Living",
+                "slave": 2,
+                "profile": "ii_fc",
+                "preview": "ID 1 | CO2",
+            },
+            {
+                "key": "slave_3",
+                "name": "Bedroom",
+                "slave": 3,
+                "profile": "ii_plain",
+                "preview": "ID 2 | basic",
+            },
+        ]
+        gw1 = await setup_units(rooms=rooms, port="/dev/ttyUSB0", entry_id="multi-svc-gw1")
+        gw2 = await setup_units(rooms=rooms, port="/dev/ttyUSB1", entry_id="multi-svc-gw2")
+
+        # 1. run_self_test: omitting unit & entry_id across 2 gateways requires entry_id;
+        # passing entry_id runs strictly on that gateway.
+        TestRunSelfTestService._wire_fast_self_test(gw1, monkeypatch)
+        TestRunSelfTestService._wire_fast_self_test(gw2, monkeypatch)
+        with pytest.raises(ServiceValidationError) as st_ambig_err:
+            await hass.services.async_call(
+                DOMAIN,
+                SERVICE_RUN_SELF_TEST,
+                {},
+                blocking=True,
+                return_response=True,
+            )
+        _assert_ha_error(st_ambig_err.value, "gateway_entry_id_required")
+
+        st_gw2 = await hass.services.async_call(
+            DOMAIN,
+            SERVICE_RUN_SELF_TEST,
+            {ATTR_ENTRY_ID: gw2.entry_id, ATTR_UNIT: "slave_2"},
+            blocking=True,
+            return_response=True,
+        )
+        assert isinstance(st_gw2, dict)
+        assert st_gw2["status"] == "completed"
+        assert st_gw2["target_room_keys"] == ["slave_2"]
+        assert gw1.coordinator.self_test.snapshot().status == "idle"
+        assert gw2.coordinator.self_test.snapshot().status == "completed"
+
+        with pytest.raises(ServiceValidationError) as st_bad_entry:
+            await hass.services.async_call(
+                DOMAIN,
+                SERVICE_RUN_SELF_TEST,
+                {ATTR_ENTRY_ID: "unknown-entry"},
+                blocking=True,
+                return_response=True,
+            )
+        _assert_ha_error(st_bad_entry.value, "gateway_not_loaded")
+
+        # 2. export_dashboard_config: omitting entry_id on full dashboard/non-room view across
+        # 2 gateways requires entry_id; explicit entry_id exports that gateway's views.
+        with pytest.raises(ServiceValidationError) as exp_ambig_err:
+            await hass.services.async_call(
+                DOMAIN,
+                SERVICE_EXPORT_DASHBOARD_CONFIG,
+                {},
+                blocking=True,
+                return_response=True,
+            )
+        _assert_ha_error(exp_ambig_err.value, "gateway_entry_id_required")
+
+        with pytest.raises(ServiceValidationError) as exp_view_ambig_err:
+            await hass.services.async_call(
+                DOMAIN,
+                SERVICE_EXPORT_DASHBOARD_CONFIG,
+                {ATTR_VIEW: "overview"},
+                blocking=True,
+                return_response=True,
+            )
+        _assert_ha_error(exp_view_ambig_err.value, "gateway_entry_id_required")
+
+        exp_gw2 = await hass.services.async_call(
+            DOMAIN,
+            SERVICE_EXPORT_DASHBOARD_CONFIG,
+            {ATTR_FORMAT: "json", ATTR_ENTRY_ID: gw2.entry_id},
+            blocking=True,
+            return_response=True,
+        )
+        assert isinstance(exp_gw2, dict)
+        assert exp_gw2["filename"] == "meltem-ventilation-dashboard.json"
+
+        exp_gw2_room = await hass.services.async_call(
+            DOMAIN,
+            SERVICE_EXPORT_DASHBOARD_CONFIG,
+            {
+                ATTR_FORMAT: "json",
+                ATTR_VIEW: "room",
+                ATTR_UNIT: "slave_2",
+                ATTR_ENTRY_ID: gw2.entry_id,
+            },
+            blocking=True,
+            return_response=True,
+        )
+        assert isinstance(exp_gw2_room, dict)
+        assert exp_gw2_room["filename"] == "meltem-ventilation-room-slave-2.json"
+
+        # 3. sync_device_settings: omitting unit & entry_id across 2 gateways requires entry_id;
+        # passing entry_id syncs strictly that gateway without room-key collisions.
+        sync_gw1 = AsyncMock()
+        sync_gw2 = AsyncMock(
+            return_value={
+                "synced_rooms": ["slave_2", "slave_3"],
+                "synced_tags": 8,
+                "synced_schedules": 2,
+                "errors": {},
+            }
+        )
+        monkeypatch.setattr(gw1.coordinator, "async_sync_device_settings", sync_gw1)
+        monkeypatch.setattr(gw2.coordinator, "async_sync_device_settings", sync_gw2)
+
+        with pytest.raises(ServiceValidationError) as sync_ambig_err:
+            await hass.services.async_call(
+                DOMAIN,
+                SERVICE_SYNC_DEVICE_SETTINGS,
+                {},
+                blocking=True,
+                return_response=True,
+            )
+        _assert_ha_error(sync_ambig_err.value, "gateway_entry_id_required")
+
+        sync_res = await hass.services.async_call(
+            DOMAIN,
+            SERVICE_SYNC_DEVICE_SETTINGS,
+            {ATTR_ENTRY_ID: gw2.entry_id, ATTR_INCLUDE_SCHEDULE: False},
+            blocking=True,
+            return_response=True,
+        )
+        sync_gw1.assert_not_awaited()
+        sync_gw2.assert_awaited_once_with(unit=None, include_schedule=False)
+        assert sync_res == {
+            "synced_rooms": ["slave_2", "slave_3"],
+            "synced_tags": 8,
+            "synced_schedules": 2,
+            "errors": {},
+        }
+
+        # 4. copy_device_settings & copy_schedule: entry_id disambiguates shared room keys
+        # ("slave_2" -> "slave_3") onto gateway 2 instead of defaulting to gateway 1.
+        copy_settings_gw1 = AsyncMock()
+        copy_settings_gw2 = AsyncMock(
+            return_value=[
+                CopyDeviceSettingsUnitResult(
+                    room_key="slave_3",
+                    copied=("intensive_airflow",),
+                    skipped=(),
+                    clamped=(),
+                    unsupported=(),
+                    aborted=False,
+                )
+            ]
+        )
+        copy_sched_gw1 = AsyncMock()
+        copy_sched_gw2 = AsyncMock(
+            return_value=[
+                CopyScheduleUnitResult(
+                    room_key="slave_3",
+                    copied_count=1,
+                    skipped=False,
+                    warnings=(),
+                    rearmed=False,
+                    aborted=False,
+                )
+            ]
+        )
+        monkeypatch.setattr(gw1.coordinator, "async_copy_device_settings", copy_settings_gw1)
+        monkeypatch.setattr(gw2.coordinator, "async_copy_device_settings", copy_settings_gw2)
+        monkeypatch.setattr(gw1.coordinator, "async_copy_schedule", copy_sched_gw1)
+        monkeypatch.setattr(gw2.coordinator, "async_copy_schedule", copy_sched_gw2)
+
+        await hass.services.async_call(
+            DOMAIN,
+            SERVICE_COPY_DEVICE_SETTINGS,
+            {
+                ATTR_ENTRY_ID: gw2.entry_id,
+                ATTR_SOURCE_UNIT: "slave_2",
+                ATTR_TARGET_UNITS: ["slave_3"],
+            },
+            blocking=True,
+            return_response=True,
+        )
+        copy_settings_gw1.assert_not_awaited()
+        copy_settings_gw2.assert_awaited_once_with("slave_2", ["slave_3"], setting_keys=None)
+
+        await hass.services.async_call(
+            DOMAIN,
+            SERVICE_COPY_SCHEDULE,
+            {
+                ATTR_ENTRY_ID: gw2.entry_id,
+                ATTR_SOURCE_UNIT: "slave_2",
+                ATTR_TARGET_UNITS: ["slave_3"],
+            },
+            blocking=True,
+            return_response=True,
+        )
+        copy_sched_gw1.assert_not_awaited()
+        copy_sched_gw2.assert_awaited_once_with("slave_2", ["slave_3"])
+
+        # Passing a device ID belonging to gw1 while pinned to gw2 is rejected cleanly.
+        gw1_dev = _unit_device_id(hass, gw1.entry_id, "slave_2")
+        with pytest.raises(ServiceValidationError) as wrong_gw_err:
+            await hass.services.async_call(
+                DOMAIN,
+                SERVICE_COPY_DEVICE_SETTINGS,
+                {
+                    ATTR_ENTRY_ID: gw2.entry_id,
+                    ATTR_SOURCE_UNIT: gw1_dev,
+                    ATTR_TARGET_UNITS: ["slave_3"],
+                },
+                blocking=True,
+                return_response=True,
+            )
+        _assert_ha_error(wrong_gw_err.value, "invalid_unit_device", {"device": gw1_dev})

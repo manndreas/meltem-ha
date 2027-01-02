@@ -988,7 +988,7 @@ class TestFilterMaintenanceSystemHealthAndOptInGating:
         assert ii_guide["legacy_soiling_monitor_possible"] is False
         assert ii_guide["shop_url"] == "https://shop.meltem.com/m-wrg-ii-ersatzfilter"
         assert {f["end_disc_color"] for f in ii_guide["filters"]} == {"turquoise", "yellow"}
-        assert s_guide["recommended_kit_articles"] == "200095"
+        assert s_guide["recommended_kit_articles"] == "2× 200095"
         assert s_guide["heat_exchanger_vacuum_allowed"] is False
         assert s_guide["flaps_block_when_powered"] is True
         assert s_guide["legacy_soiling_monitor_possible"] is True

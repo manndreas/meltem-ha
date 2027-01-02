@@ -109,6 +109,7 @@ from custom_components.meltem_ventilation.frontend.const import (
     WS_TYPE_COPY_SCHEDULE,
     WS_TYPE_CROSS_VENTILATION,
     WS_TYPE_DASHBOARD_CONFIG,
+    WS_TYPE_DELETE_CROSS_VENT_FAVORITE,
     WS_TYPE_DELETE_SCHEDULE_POINT,
     WS_TYPE_DEVICE_CONFIG_HUB,
     WS_TYPE_FILTER_MAINTENANCE,
@@ -117,6 +118,7 @@ from custom_components.meltem_ventilation.frontend.const import (
     WS_TYPE_REBOOT_GATEWAY,
     WS_TYPE_REFRESH_SCHEDULE,
     WS_TYPE_ROOM_OVERVIEW,
+    WS_TYPE_SAVE_CROSS_VENT_FAVORITE,
     WS_TYPE_SAVE_SCHEDULE_POINT,
     WS_TYPE_SET_INTEGRATION_SETTINGS,
     WS_TYPE_SET_UNIT_SETTINGS,
@@ -141,16 +143,30 @@ from custom_components.meltem_ventilation.frontend.const import (
     WS_TYPE_UNIT_SETTINGS,
 )
 from custom_components.meltem_ventilation.frontend.schemas import (
+    AcknowledgeFilterCheckResponsePayload,
+    CancelSelfTestResponsePayload,
     ClimateHistoryMetaPayload,
     ClimateMatrixPayload,
+    CompleteUnitPairingResponsePayload,
+    CopyDeviceSettingsResponsePayload,
+    CopyScheduleResponsePayload,
     CrossVentilationPayload,
+    DeleteCrossVentFavoriteResponsePayload,
     DeviceConfigHubPayload,
     FilterMaintenancePayload,
     HouseOverviewPayload,
     IntegrationSettingsPayload,
+    RebootGatewayResponsePayload,
     RoomOverviewPayload,
+    SaveCrossVentFavoriteResponsePayload,
     SetIntegrationSettingsResponsePayload,
+    SetUnitSettingsResponsePayload,
+    StartSelfTestResponsePayload,
+    SyncDeviceSettingsResponsePayload,
+    SyncGatewayTimeSettingsResponsePayload,
     SystemHealthPayload,
+    UnbindUnitResponsePayload,
+    UnitScheduleMutationResponsePayload,
     UnitSchedulePayload,
     UnitSettingsPayload,
 )
@@ -569,22 +585,6 @@ class _DashboardViewContract(TypedDict):
 class _DashboardConfigContract(TypedDict):
     title: str
     views: list[_DashboardViewContract]
-
-
-class _SelfTestStartContract(TypedDict):
-    started: bool
-    entry_id: str
-    target_room_keys: list[str]
-
-
-class _SelfTestCancelContract(TypedDict):
-    cancelled: bool
-
-
-class _AcknowledgeFilterCheckContract(TypedDict):
-    acknowledged: bool
-    unit_key: str
-    acknowledged_at: str
 
 
 def _build_rich_self_test_units(
@@ -2146,6 +2146,216 @@ async def _exercise_set_integration_settings(
         )
 
 
+async def _exercise_typed_mutation_contracts(
+    hass: HomeAssistant,
+    coord: MeltemDataUpdateCoordinator,
+    coverage: _ContractCoverage,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    now_iso: str,
+    now_ts: int,
+) -> None:
+    """Exercise cross-vent favorites and all typed WS mutation response contracts."""
+    from custom_components.meltem_ventilation.coordinator.device_config import (
+        CopyDeviceSettingsUnitResult,
+        CopyScheduleUnitResult,
+    )
+    from custom_components.meltem_ventilation.models import GatewayClockStatus
+
+    ws_handlers = hass.data["websocket_api"]
+    mut_conn = FakeWsConnection(is_admin=True)
+
+    async def _dispatch_mut(msg_id: int, cmd_type: str, **fields: object) -> Any:
+        handler, schema = ws_handlers[cmd_type]
+        handler(hass, mut_conn, schema({"id": msg_id, "type": cmd_type, **fields}))
+        await hass.async_block_till_done()
+        assert mut_conn.errors == [], f"{cmd_type} failed: {mut_conn.errors}"
+        return mut_conn.results[-1][1]
+
+    saved_fav_res = await _dispatch_mut(
+        401,
+        WS_TYPE_SAVE_CROSS_VENT_FAVORITE,
+        name="Summer Flush",
+        supply_rooms=["slave_2"],
+        extract_rooms=["slave_3"],
+        flow=65,
+    )
+    assert_matches_typeddict(
+        saved_fav_res,
+        SaveCrossVentFavoriteResponsePayload,
+        path="live.ws.save_cross_vent_favorite",
+        coverage=coverage,
+    )
+    assert_matches_typeddict(
+        ws_call(hass, WS_TYPE_HOUSE_OVERVIEW, language="en"),
+        HouseOverviewPayload,
+        path="live.ws.house_overview.with_favorites",
+        coverage=coverage,
+    )
+    assert_matches_typeddict(
+        ws_call(hass, WS_TYPE_CROSS_VENTILATION, language="en"),
+        CrossVentilationPayload,
+        path="live.ws.cross_ventilation.with_favorites",
+        coverage=coverage,
+    )
+    del_fav_res = await _dispatch_mut(
+        402,
+        WS_TYPE_DELETE_CROSS_VENT_FAVORITE,
+        favorite_id=saved_fav_res["favorite"]["id"],
+    )
+    assert_matches_typeddict(
+        del_fav_res,
+        DeleteCrossVentFavoriteResponsePayload,
+        path="live.ws.delete_cross_vent_favorite",
+        coverage=coverage,
+    )
+
+    async def _mock_set_unit_settings(
+        _room_key: str, settings: Mapping[str, Any]
+    ) -> dict[str, Any]:
+        return dict(settings)
+
+    async def _mock_sync_settings(**_kwargs: object) -> dict[str, object]:
+        return {
+            "synced_rooms": ["slave_2"],
+            "synced_tags": 3,
+            "synced_schedules": 1,
+            "errors": {"slave_5": "timeout"},
+        }
+
+    async def _mock_copy_settings(
+        _src: str, _targets: list[str], **_kwargs: object
+    ) -> list[CopyDeviceSettingsUnitResult]:
+        return [
+            CopyDeviceSettingsUnitResult(
+                room_key="slave_3",
+                copied=("keypad_low_airflow",),
+                skipped=("standby_close_flaps",),
+                clamped=("intensive_airflow",),
+                unsupported=("night_ventilation",),
+                aborted=False,
+            )
+        ]
+
+    sample_point = ScheduleSwitchPoint(slot=0, day_of_week=0, hour=7, minute=0, mode="low")
+
+    async def _mock_schedule_points(*_args: object, **_kwargs: object) -> list[ScheduleSwitchPoint]:
+        return [sample_point]
+
+    async def _mock_copy_schedule(_src: str, _targets: list[str]) -> list[CopyScheduleUnitResult]:
+        return [
+            CopyScheduleUnitResult(
+                room_key="slave_3",
+                copied_count=1,
+                skipped=False,
+                warnings=("mode_clamped",),
+                rearmed=True,
+                aborted=False,
+            )
+        ]
+
+    fake_subentry = types.SimpleNamespace(
+        data={"key": "slave_6", "slave": 6},
+        title="Office",
+    )
+
+    async def _mock_complete_pairing(**_kwargs: object) -> Any:
+        return fake_subentry
+
+    async def _mock_unbind(*_args: object, **_kwargs: object) -> None:
+        return None
+
+    async def _mock_sync_clock() -> GatewayClockStatus:
+        return GatewayClockStatus(
+            utc_timestamp=now_ts,
+            local_timestamp=now_ts,
+            uptime_seconds=100,
+            dst_type=0,
+            tz_offset_minutes=0,
+        )
+
+    async def _mock_reboot() -> None:
+        return None
+
+    monkeypatch.setattr(coord, "async_set_unit_settings", _mock_set_unit_settings)
+    monkeypatch.setattr(coord, "async_sync_device_settings", _mock_sync_settings)
+    monkeypatch.setattr(coord, "async_copy_device_settings", _mock_copy_settings)
+    monkeypatch.setattr(coord, "async_refresh_schedule", _mock_schedule_points)
+    monkeypatch.setattr(coord, "room_schedule_synced_at", lambda _k: now_iso)
+    monkeypatch.setattr(coord, "async_copy_schedule", _mock_copy_schedule)
+    monkeypatch.setattr(coord, "async_complete_unit_pairing", _mock_complete_pairing)
+    monkeypatch.setattr(coord, "async_unbind_unit", _mock_unbind)
+    monkeypatch.setattr(coord, "async_sync_gateway_time_settings", _mock_sync_clock)
+    monkeypatch.setattr(coord, "async_soft_reboot_gateway", _mock_reboot)
+
+    assert_matches_typeddict(
+        await _dispatch_mut(
+            403,
+            WS_TYPE_SET_UNIT_SETTINGS,
+            unit="slave_2",
+            settings={"keypad_low_airflow": 20, "standby_close_flaps": True},
+        ),
+        SetUnitSettingsResponsePayload,
+        path="live.ws.set_unit_settings",
+        coverage=coverage,
+    )
+    assert_matches_typeddict(
+        await _dispatch_mut(404, WS_TYPE_SYNC_DEVICE_SETTINGS, include_schedule=True),
+        SyncDeviceSettingsResponsePayload,
+        path="live.ws.sync_device_settings",
+        coverage=coverage,
+    )
+    assert_matches_typeddict(
+        await _dispatch_mut(
+            405,
+            WS_TYPE_COPY_DEVICE_SETTINGS,
+            source_unit="slave_2",
+            target_units=["slave_3"],
+        ),
+        CopyDeviceSettingsResponsePayload,
+        path="live.ws.copy_device_settings",
+        coverage=coverage,
+    )
+    assert_matches_typeddict(
+        await _dispatch_mut(406, WS_TYPE_REFRESH_SCHEDULE, unit="slave_2"),
+        UnitScheduleMutationResponsePayload,
+        path="live.ws.refresh_schedule",
+        coverage=coverage,
+    )
+    assert_matches_typeddict(
+        await _dispatch_mut(
+            407, WS_TYPE_COPY_SCHEDULE, source_unit="slave_2", target_units=["slave_3"]
+        ),
+        CopyScheduleResponsePayload,
+        path="live.ws.copy_schedule",
+        coverage=coverage,
+    )
+    assert_matches_typeddict(
+        await _dispatch_mut(408, WS_TYPE_COMPLETE_UNIT_PAIRING, name="Office", profile="ii_plain"),
+        CompleteUnitPairingResponsePayload,
+        path="live.ws.complete_unit_pairing",
+        coverage=coverage,
+    )
+    assert_matches_typeddict(
+        await _dispatch_mut(409, WS_TYPE_UNBIND_UNIT, slave=2, remove_from_ha=True),
+        UnbindUnitResponsePayload,
+        path="live.ws.unbind_unit",
+        coverage=coverage,
+    )
+    assert_matches_typeddict(
+        await _dispatch_mut(410, WS_TYPE_SYNC_GATEWAY_TIME_SETTINGS),
+        SyncGatewayTimeSettingsResponsePayload,
+        path="live.ws.sync_gateway_time_settings",
+        coverage=coverage,
+    )
+    assert_matches_typeddict(
+        await _dispatch_mut(411, WS_TYPE_REBOOT_GATEWAY),
+        RebootGatewayResponsePayload,
+        path="live.ws.reboot_gateway",
+        coverage=coverage,
+    )
+
+
 async def test_all_ws_commands_unloaded_fallback_and_full_schema_coverage(
     hass: HomeAssistant,
     monkeypatch: pytest.MonkeyPatch,
@@ -2202,7 +2412,7 @@ async def test_all_ws_commands_unloaded_fallback_and_full_schema_coverage(
 
     unloaded_cancel = ws_call(hass, WS_TYPE_CANCEL_SELF_TEST)
     assert_matches_typeddict(
-        unloaded_cancel, _SelfTestCancelContract, path="unloaded.ws.cancel_self_test"
+        unloaded_cancel, CancelSelfTestResponsePayload, path="unloaded.ws.cancel_self_test"
     )
     assert unloaded_cancel == {"cancelled": False}
     covered_commands.add(WS_TYPE_CANCEL_SELF_TEST)
@@ -2221,6 +2431,19 @@ async def test_all_ws_commands_unloaded_fallback_and_full_schema_coverage(
     covered_commands.add(WS_TYPE_ACKNOWLEDGE_FILTER_CHECK)
 
     unloaded_mutations: tuple[tuple[str, dict[str, object]], ...] = (
+        (
+            WS_TYPE_SAVE_CROSS_VENT_FAVORITE,
+            {
+                "name": "Flush",
+                "supply_rooms": ["slave_2"],
+                "extract_rooms": ["slave_3"],
+                "flow": 50,
+            },
+        ),
+        (
+            WS_TYPE_DELETE_CROSS_VENT_FAVORITE,
+            {"favorite_id": "fav_1"},
+        ),
         (
             WS_TYPE_SET_INTEGRATION_SETTINGS,
             {"settings": {"room_sort_mode": "name"}},
@@ -2502,7 +2725,12 @@ async def test_all_ws_commands_unloaded_fallback_and_full_schema_coverage(
     runner = SelfTestRunner(coord, sleep=lambda _s: asyncio.sleep(60))
     setattr(coord, "self_test", runner)
     started_res = ws_call(hass, WS_TYPE_START_SELF_TEST, unit="slave_3")
-    assert_matches_typeddict(started_res, _SelfTestStartContract, path="live.ws.start_self_test")
+    assert_matches_typeddict(
+        started_res,
+        StartSelfTestResponsePayload,
+        path="live.ws.start_self_test",
+        coverage=coverage,
+    )
     assert started_res == {
         "started": True,
         "entry_id": entry.entry_id,
@@ -2510,7 +2738,10 @@ async def test_all_ws_commands_unloaded_fallback_and_full_schema_coverage(
     }
     cancelled_res = ws_call(hass, WS_TYPE_CANCEL_SELF_TEST)
     assert_matches_typeddict(
-        cancelled_res, _SelfTestCancelContract, path="live.ws.cancel_self_test"
+        cancelled_res,
+        CancelSelfTestResponsePayload,
+        path="live.ws.cancel_self_test",
+        coverage=coverage,
     )
     assert cancelled_res == {"cancelled": True}
     await runner.async_shutdown()
@@ -2526,8 +2757,9 @@ async def test_all_ws_commands_unloaded_fallback_and_full_schema_coverage(
     assert live_filter_conn.errors == []
     assert_matches_typeddict(
         live_filter_conn.results[0][1],
-        _AcknowledgeFilterCheckContract,
+        AcknowledgeFilterCheckResponsePayload,
         path="live.ws.acknowledge_filter_check",
+        coverage=coverage,
     )
 
     # Exercise every GatewayClockStateKind and GatewayPairingPayload Literal arm for full schema coverage.
@@ -2639,6 +2871,9 @@ async def test_all_ws_commands_unloaded_fallback_and_full_schema_coverage(
     # Exercise set_integration_settings across all Literal arms of RoomSortModeKind,
     # DinInsulationLevelKind, and FilterCheckModeKind plus non-None optional fields.
     await _exercise_set_integration_settings(hass, entry, coverage)
+    await _exercise_typed_mutation_contracts(
+        hass, coord, coverage, monkeypatch, now_iso=now_iso, now_ts=now_ts
+    )
 
     # 5. Meta-assertions: 100% of registered Meltem WS commands and 100% of schemas.py contracts.
     registered_meltem_commands = {
@@ -2646,6 +2881,8 @@ async def test_all_ws_commands_unloaded_fallback_and_full_schema_coverage(
     }
     expected_commands = {
         WS_TYPE_DASHBOARD_CONFIG,
+        WS_TYPE_SAVE_CROSS_VENT_FAVORITE,
+        WS_TYPE_DELETE_CROSS_VENT_FAVORITE,
         WS_TYPE_START_SELF_TEST,
         WS_TYPE_CANCEL_SELF_TEST,
         WS_TYPE_START_UNIT_PAIRING,

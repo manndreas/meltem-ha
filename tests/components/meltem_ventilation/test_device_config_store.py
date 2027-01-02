@@ -461,9 +461,7 @@ class TestDeviceConfigStoreLifecycleWiring:
         await _async_cleanup_failed_setup(
             hass,
             entry,
-            cumulative_diagnostics=cumul,
-            filter_maintenance=filt,
-            device_config_store=dev_store,
+            stores=(cumul, filt, dev_store),
             client=None,
             coordinator=None,
             forwarded=False,

@@ -334,3 +334,40 @@ def test_identity_matcher_distinguishes_bool_from_int(
     assert overlay.active("unit_1", fresh, confirmed) is bool(confirmed)
     assert overlay.settle("unit_1", fresh, confirmed) is False
     overlay.shutdown()
+
+
+def test_prune_expired_drops_only_elapsed_entries_and_cancels_timers(
+    hass: HomeAssistant, clock: SimpleNamespace
+) -> None:
+    cancelled: list[str] = []
+
+    def _fake_call_later(
+        _hass: HomeAssistant,
+        _delay: float,
+        job: HassJob[[datetime], None],
+    ) -> CALLBACK_TYPE:
+        name = job.name or ""
+        return lambda: cancelled.append(name)
+
+    overlay = OptimisticOverlay[str](
+        hass,
+        _TTL,
+        lambda _room: None,
+        read_groups=("flow_control",),
+        state_fn=lambda _room: None,
+    )
+    with patch(
+        "custom_components.meltem_ventilation.overlay.async_call_later",
+        side_effect=_fake_call_later,
+    ):
+        overlay.set("unit_1", "low")
+        clock.now += 5.0
+        overlay.set("unit_2", "high")
+
+    clock.now += _TTL - 4.0
+    assert overlay.prune_expired() == ("unit_1",)
+    assert "unit_1" not in overlay
+    assert "unit_2" in overlay
+    assert len(cancelled) == 1
+    assert overlay.prune_expired() == ()
+    overlay.shutdown()

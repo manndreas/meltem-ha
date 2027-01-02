@@ -278,6 +278,10 @@ class TestDin19466VentilationConceptInvariants:
                 assert targets.reduced_m3h is not None
                 assert targets.nominal_m3h is not None
                 assert targets.intensive_m3h is not None
+                assert targets.moisture_protection_m3h.is_integer()
+                assert targets.reduced_m3h.is_integer()
+                assert targets.nominal_m3h.is_integer()
+                assert targets.intensive_m3h.is_integer()
                 assert (
                     0.0
                     < targets.moisture_protection_m3h

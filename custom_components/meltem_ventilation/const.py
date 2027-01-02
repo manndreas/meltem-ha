@@ -816,6 +816,7 @@ GATEWAY_ENTITY_DOMAIN_BY_KEY: Final[Mapping[str, EntityDomain]] = MappingProxyTy
                 "gateway_heat_loss_energy",
                 "gateway_uptime",
                 "gateway_utc_clock",
+                "gateway_clock_status",
                 "gateway_modbus_attempts_total",
                 "gateway_modbus_failures_total",
                 "gateway_link_recycles_total",

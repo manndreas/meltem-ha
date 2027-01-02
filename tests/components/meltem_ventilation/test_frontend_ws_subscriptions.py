@@ -33,6 +33,7 @@ from custom_components.meltem_ventilation.frontend.const import (
     WS_TYPE_COPY_SCHEDULE,
     WS_TYPE_CROSS_VENTILATION,
     WS_TYPE_DASHBOARD_CONFIG,
+    WS_TYPE_DELETE_CROSS_VENT_FAVORITE,
     WS_TYPE_DELETE_SCHEDULE_POINT,
     WS_TYPE_DEVICE_CONFIG_HUB,
     WS_TYPE_FILTER_MAINTENANCE,
@@ -41,6 +42,7 @@ from custom_components.meltem_ventilation.frontend.const import (
     WS_TYPE_REBOOT_GATEWAY,
     WS_TYPE_REFRESH_SCHEDULE,
     WS_TYPE_ROOM_OVERVIEW,
+    WS_TYPE_SAVE_CROSS_VENT_FAVORITE,
     WS_TYPE_SAVE_SCHEDULE_POINT,
     WS_TYPE_SET_INTEGRATION_SETTINGS,
     WS_TYPE_SET_UNIT_SETTINGS,
@@ -80,7 +82,9 @@ from custom_components.meltem_ventilation.frontend.subscriptions import (
 )
 from custom_components.meltem_ventilation.frontend.widgets import resolve_unit_entity_ids
 from custom_components.meltem_ventilation.frontend.ws_api import (
+    STATIC_WS_COMMANDS,
     WIDGET_COMMAND_SPECS,
+    AccessLevel,
     register_ws_commands,
 )
 from custom_components.meltem_ventilation.models import (
@@ -1022,6 +1026,8 @@ class TestWsCommandsAndSchemas:
         ws_handlers = hass.data[WS_DOMAIN]
         expected_commands = {
             WS_TYPE_DASHBOARD_CONFIG,
+            WS_TYPE_SAVE_CROSS_VENT_FAVORITE,
+            WS_TYPE_DELETE_CROSS_VENT_FAVORITE,
             WS_TYPE_START_SELF_TEST,
             WS_TYPE_CANCEL_SELF_TEST,
             WS_TYPE_START_UNIT_PAIRING,
@@ -1076,6 +1082,8 @@ class TestWsCommandsAndSchemas:
         ws_handlers = hass.data[WS_DOMAIN]
         seen_commands = {
             WS_TYPE_DASHBOARD_CONFIG,
+            WS_TYPE_SAVE_CROSS_VENT_FAVORITE,
+            WS_TYPE_DELETE_CROSS_VENT_FAVORITE,
             WS_TYPE_START_SELF_TEST,
             WS_TYPE_CANCEL_SELF_TEST,
             WS_TYPE_START_UNIT_PAIRING,
@@ -1148,6 +1156,12 @@ class TestWsCommandsAndSchemas:
             dash_schema({"id": 1, "type": WS_TYPE_DASHBOARD_CONFIG, "unknown": "x"})
         with pytest.raises(vol.Invalid):
             dash_schema({"id": 1, "type": WS_TYPE_DASHBOARD_CONFIG, "language": 123})
+
+        # Verify declarative AccessLevel specs align with require_admin property.
+        for static_spec in STATIC_WS_COMMANDS:
+            assert static_spec.require_admin is (static_spec.access_level is AccessLevel.ADMIN)
+        for widget_spec in WIDGET_COMMAND_SPECS:
+            assert widget_spec.require_admin is (widget_spec.access_level is AccessLevel.ADMIN)
 
         for spec in WIDGET_COMMAND_SPECS:
             assert spec.ws_type not in seen_commands

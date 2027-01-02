@@ -17,16 +17,19 @@ from homeassistant.components.sensor import (
 )
 from homeassistant.const import UnitOfEnergy
 from homeassistant.core import callback
+from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util.unit_conversion import EnergyConverter
 
 from .coercion import coerce_non_negative_float, is_finite_number
 from .const import GATEWAY_REQUIRED_ROOM_ENTITY, TEMPERATURE_REFRESH_SECONDS
 from .coordinator import MeltemDataUpdateCoordinator
-from .entity import MeltemEntity, MeltemGatewayEntity, room_has_entity
+from .entity import MeltemEntity, MeltemGatewayBaseEntity, room_has_entity
 from .environment import room_heat_loss_power, room_heat_recovery_power
 from .models import RoomConfig, RoomState
 
 __all__ = [
+    "ENERGY_PUBLISH_MAX_INTERVAL_SECONDS",
+    "ENERGY_PUBLISH_MIN_DELTA_KWH",
     "GATEWAY_HEAT_LOSS_ENERGY_DESCRIPTION",
     "GATEWAY_HEAT_RECOVERY_ENERGY_DESCRIPTION",
     "GATEWAY_THERMAL_ENERGY_DESCRIPTIONS",
@@ -41,6 +44,9 @@ __all__ = [
 
 # Skip integrating energy across outages or long pauses.
 HEAT_RECOVERY_ENERGY_MAX_GAP_SECONDS: Final = TEMPERATURE_REFRESH_SECONDS * 3
+# Throttle recorder state writes while retaining sub-Wh precision in memory.
+ENERGY_PUBLISH_MIN_DELTA_KWH: Final = 0.01
+ENERGY_PUBLISH_MAX_INTERVAL_SECONDS: Final = 15 * 60.0
 _WATT_SECONDS_PER_KWH: Final = 3_600_000.0
 _ENERGY_PRECISION_DIGITS: Final = 4
 
@@ -180,6 +186,54 @@ def _sample_room_power(
     return integrator.sample(None if state is None else power_fn(state), now)
 
 
+class _EnergyPublishGate:
+    """Gate Home Assistant state writes to reduce recorder churn without losing precision.
+
+    Publishes immediately on initial state, availability transitions, cumulative
+    energy growth of at least ``ENERGY_PUBLISH_MIN_DELTA_KWH``, or after
+    ``ENERGY_PUBLISH_MAX_INTERVAL_SECONDS`` have elapsed since the last write.
+    """
+
+    __slots__ = ("_last_available", "_last_published_at", "_last_published_kwh")
+
+    def __init__(self) -> None:
+        self._last_published_kwh: float | None = None
+        self._last_published_at: float | None = None
+        self._last_available: bool | None = None
+
+    def should_publish(
+        self,
+        *,
+        energy_kwh: float,
+        available: bool,
+        now: float,
+    ) -> bool:
+        if self._last_available is None or available != self._last_available:
+            return True
+        if not available:
+            return False
+        if self._last_published_kwh is None or self._last_published_at is None:
+            return True
+        if energy_kwh - self._last_published_kwh >= ENERGY_PUBLISH_MIN_DELTA_KWH:
+            return True
+        return (
+            is_finite_number(now)
+            and (now - self._last_published_at) >= ENERGY_PUBLISH_MAX_INTERVAL_SECONDS
+        )
+
+    def record_published(
+        self,
+        *,
+        energy_kwh: float,
+        available: bool,
+        now: float,
+    ) -> None:
+        self._last_available = available
+        if available:
+            self._last_published_kwh = energy_kwh
+            self._last_published_at = float(now) if is_finite_number(now) else None
+
+
 class MeltemHeatRecoveryEnergySensor(MeltemEntity, RestoreSensor):
     """Integrate sensible thermal power (recovered or lost) into cumulative kWh."""
 
@@ -196,6 +250,7 @@ class MeltemHeatRecoveryEnergySensor(MeltemEntity, RestoreSensor):
         self.entity_description = description
         self._energy_kwh: float = 0.0
         self._integrator = _HeatRecoveryEnergyIntegrator()
+        self._publish_gate = _EnergyPublishGate()
 
     async def async_added_to_hass(self) -> None:
         self._energy_kwh = _restored_energy_kwh(await self.async_get_last_sensor_data())
@@ -206,7 +261,8 @@ class MeltemHeatRecoveryEnergySensor(MeltemEntity, RestoreSensor):
     def native_value(self) -> float:
         return round(self._energy_kwh, _ENERGY_PRECISION_DIGITS)
 
-    def _sample_power(self) -> None:
+    def _sample_power(self, now: float | None = None) -> None:
+        sample_at = time.monotonic() if now is None else now
         self._energy_kwh = _accumulate_energy(
             self._energy_kwh,
             _sample_room_power(
@@ -214,7 +270,7 @@ class MeltemHeatRecoveryEnergySensor(MeltemEntity, RestoreSensor):
                 self.room.key,
                 self._integrator,
                 self.entity_description.power_fn,
-                time.monotonic(),
+                sample_at,
             ),
         )
 
@@ -222,11 +278,28 @@ class MeltemHeatRecoveryEnergySensor(MeltemEntity, RestoreSensor):
     def _handle_coordinator_update(self) -> None:
         if not self.coordinator.room_updated(self.room.key):
             return
-        self._sample_power()
-        super()._handle_coordinator_update()
+        now = time.monotonic()
+        self._sample_power(now)
+        self._async_update_device_registry_versions()
+        available = self.available
+        if self._publish_gate.should_publish(
+            energy_kwh=self._energy_kwh,
+            available=available,
+            now=now,
+        ):
+            self.async_write_ha_state()
+            self._publish_gate.record_published(
+                energy_kwh=self._energy_kwh,
+                available=available,
+                now=now,
+            )
 
 
-class MeltemGatewayHeatRecoveryEnergySensor(MeltemGatewayEntity, RestoreSensor):
+class MeltemGatewayHeatRecoveryEnergySensor(
+    MeltemGatewayBaseEntity,
+    CoordinatorEntity[MeltemDataUpdateCoordinator],
+    RestoreSensor,
+):
     """Integrate sensible thermal power across all capable units into cumulative kWh."""
 
     entity_description: MeltemThermalEnergySensorDescription
@@ -239,10 +312,11 @@ class MeltemGatewayHeatRecoveryEnergySensor(MeltemGatewayEntity, RestoreSensor):
             GATEWAY_HEAT_RECOVERY_ENERGY_DESCRIPTION
         ),
     ) -> None:
-        super().__init__(coordinator, entry_id, description.key)
+        super().__init__(entry_id, description.key, coordinator)
         self.entity_description = description
         self._energy_kwh: float = 0.0
         self._integrators: dict[str, _HeatRecoveryEnergyIntegrator] = {}
+        self._publish_gate = _EnergyPublishGate()
 
     def _capable_rooms(self) -> list[RoomConfig]:
         room_key = self.entity_description.room_entity_key or GATEWAY_REQUIRED_ROOM_ENTITY.get(
@@ -270,27 +344,43 @@ class MeltemGatewayHeatRecoveryEnergySensor(MeltemGatewayEntity, RestoreSensor):
     def native_value(self) -> float:
         return round(self._energy_kwh, _ENERGY_PRECISION_DIGITS)
 
-    def _sample_rooms(self, *, only_updated: bool) -> bool:
+    def _sample_rooms(self, *, only_updated: bool, now: float | None = None) -> bool:
         if not self.coordinator.last_update_success:
             for integrator in self._integrators.values():
                 integrator.reset()
             return True
-        now = time.monotonic()
+        sample_at = time.monotonic() if now is None else now
         power_fn = self.entity_description.power_fn
+        capable_rooms = self._capable_rooms()
+        active_keys = {room.key for room in capable_rooms}
+        for stale_key in [key for key in self._integrators if key not in active_keys]:
+            self._integrators.pop(stale_key, None)
         updated_any = False
-        for room in self._capable_rooms():
+        for room in capable_rooms:
             if only_updated and not self.coordinator.room_updated(room.key):
                 continue
             updated_any = True
             integrator = self._integrators.setdefault(room.key, _HeatRecoveryEnergyIntegrator())
             self._energy_kwh = _accumulate_energy(
                 self._energy_kwh,
-                _sample_room_power(self.coordinator, room.key, integrator, power_fn, now),
+                _sample_room_power(self.coordinator, room.key, integrator, power_fn, sample_at),
             )
         return updated_any
 
     @callback
     def _handle_coordinator_update(self) -> None:
-        if not self._sample_rooms(only_updated=True):
+        now = time.monotonic()
+        if not self._sample_rooms(only_updated=True, now=now):
             return
-        super()._handle_coordinator_update()
+        available = self.available
+        if self._publish_gate.should_publish(
+            energy_kwh=self._energy_kwh,
+            available=available,
+            now=now,
+        ):
+            self.async_write_ha_state()
+            self._publish_gate.record_published(
+                energy_kwh=self._energy_kwh,
+                available=available,
+                now=now,
+            )

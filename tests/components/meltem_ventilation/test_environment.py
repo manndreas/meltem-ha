@@ -8,16 +8,20 @@ import math
 import pytest
 
 from custom_components.meltem_ventilation.environment import (
+    MOLD_RISK_CONFIRMATION_SAMPLES,
     MOLD_RISK_ELEVATED_DEW_MARGIN_K,
     MOLD_RISK_ELEVATED_RH,
     MOLD_RISK_ELEVATED_SURFACE_RH,
     MOLD_RISK_HIGH_DEW_MARGIN_K,
     MOLD_RISK_HIGH_RH,
     MOLD_RISK_HIGH_SURFACE_RH,
+    MOLD_RISK_HYSTERESIS_DEW_MARGIN_K,
+    MOLD_RISK_HYSTERESIS_RH,
     VOLUMETRIC_HEAT_CAPACITY_WH_PER_M3_K,
     HeatRecoveryEfficiencyStatus,
     MoldRiskAssessment,
     MoldRiskBasis,
+    MoldRiskHysteresis,
     MoldRiskLevel,
     absolute_humidity,
     air_change_rate,
@@ -924,3 +928,114 @@ def test_room_psychrometric_and_airflow_wrappers() -> None:
     assert room_dew_point(empty) is None
     assert room_mold_risk(empty) is None
     assert room_air_change_rate(empty, 40.0) is None
+
+
+def test_mold_risk_hysteresis_suppresses_spikes_and_applies_step_down_deadband() -> None:
+    assert MOLD_RISK_CONFIRMATION_SAMPLES == 2
+    assert MOLD_RISK_HYSTERESIS_RH == 2.0
+    assert MOLD_RISK_HYSTERESIS_DEW_MARGIN_K == 0.5
+
+    smoother = MoldRiskHysteresis()
+    assert smoother.level is None
+
+    # Initial reading establishes baseline immediately.
+    first = smoother.update(mold_risk(20.0, 55.0), humidity=55.0)
+    assert first is not None and first.level == "low"
+    assert smoother.level == "low"
+
+    # Single-sample high humidity spike does not flap the smoothed level.
+    spike = smoother.update(mold_risk(20.0, 76.0), humidity=76.0)
+    assert spike is not None and spike.level == "low"
+    recovered = smoother.update(mold_risk(20.0, 55.0), humidity=55.0)
+    assert recovered is not None and recovered.level == "low"
+
+    # Two consecutive high readings confirm escalation to high.
+    pending_high = smoother.update(mold_risk(20.0, 75.0), humidity=75.0)
+    assert pending_high is not None and pending_high.level == "low"
+    confirmed_high = smoother.update(mold_risk(20.0, 75.0), humidity=75.0)
+    assert confirmed_high is not None and confirmed_high.level == "high"
+
+    # Step-down 2% RH deadband prevents boundary oscillation around 75%.
+    for rh in (74.0, 73.0, 74.5):
+        held = smoother.update(mold_risk(20.0, rh), humidity=rh)
+        assert held is not None and held.level == "high"
+
+    # Dropping below 73% clears the high deadband and settles cleanly at elevated.
+    dropped_elevated = smoother.update(mold_risk(20.0, 72.5), humidity=72.5)
+    assert dropped_elevated is not None and dropped_elevated.level == "elevated"
+
+    # Bouncing inside elevated (74%) stays elevated; 2% deadband holds down to 63%.
+    for rh in (74.0, 64.0, 63.0):
+        held_elevated = smoother.update(mold_risk(20.0, rh), humidity=rh)
+        assert held_elevated is not None and held_elevated.level == "elevated"
+
+    # Dropping below 63% clears elevated back to low.
+    dropped_low = smoother.update(mold_risk(20.0, 62.5), humidity=62.5)
+    assert dropped_low is not None and dropped_low.level == "low"
+
+    # Gradual ramp (low -> elevated -> high -> high) promotes to elevated on sample 2, high on 3.
+    assert smoother.update(mold_risk(20.0, 68.0), humidity=68.0) is not None
+    assert smoother.level == "low"
+    ramp_two = smoother.update(mold_risk(20.0, 76.0), humidity=76.0)
+    assert ramp_two is not None and ramp_two.level == "elevated"
+    ramp_three = smoother.update(mold_risk(20.0, 76.0), humidity=76.0)
+    assert ramp_three is not None and ramp_three.level == "high"
+
+    # Missing reading resets hysteresis cleanly.
+    assert smoother.update(None) is None
+    assert smoother.level is None
+
+
+def test_mold_risk_hysteresis_surface_deadband_basis_switch_and_validation() -> None:
+    smoother = MoldRiskHysteresis(confirm_samples=1)
+
+    # Initial extract_air low, then switching basis to surface_temperature re-baselines cleanly.
+    assert smoother.update(mold_risk(20.0, 55.0), humidity=55.0) is not None
+    assert smoother.level == "low"
+
+    # Cold surface -> high risk (surface_rh ~87.8%).
+    cold_wall = smoother.update(
+        mold_risk(20.0, 60.0, surface_temperature=14.0),
+        humidity=60.0,
+    )
+    assert cold_wall is not None
+    assert cold_wall.basis == "surface_temperature"
+    assert cold_wall.level == "high"
+
+    # Surface RH at ~78.6% (< 80% raw, >= 78% deadband) holds high without flapping.
+    near_boundary = smoother.update(
+        mold_risk(20.0, 60.0, surface_temperature=15.65),
+        humidity=60.0,
+    )
+    assert near_boundary is not None
+    assert near_boundary.surface_relative_humidity is not None
+    assert 78.0 <= near_boundary.surface_relative_humidity < 80.0
+    assert near_boundary.level == "high"
+
+    # Dew-point margin deadband (margin = 2.4 K <= 2.5 K) also holds high in subzero conditions.
+    dp = dew_point(-30.0, 45.0)
+    assert dp is not None
+    margin_smoother = MoldRiskHysteresis()
+    assert (
+        margin_smoother.update(mold_risk(-30.0, 45.0, surface_temperature=dp + 2.0), humidity=45.0)
+        is not None
+    )
+    assert margin_smoother.level == "high"
+    held_margin = margin_smoother.update(
+        mold_risk(-30.0, 45.0, surface_temperature=dp + 2.4), humidity=45.0
+    )
+    assert held_margin is not None and held_margin.level == "high"
+    cleared_margin = margin_smoother.update(
+        mold_risk(-30.0, 45.0, surface_temperature=dp + 3.0), humidity=45.0
+    )
+    assert cleared_margin is not None and cleared_margin.level == "elevated"
+
+    # Constructor guards reject invalid parameters.
+    with pytest.raises(ValueError, match="confirm_samples"):
+        MoldRiskHysteresis(confirm_samples=0)
+    with pytest.raises(ValueError, match="confirm_samples"):
+        MoldRiskHysteresis(confirm_samples=True)
+    with pytest.raises(ValueError, match="hysteresis_rh"):
+        MoldRiskHysteresis(hysteresis_rh=-1.0)
+    with pytest.raises(ValueError, match="hysteresis_dew_margin_k"):
+        MoldRiskHysteresis(hysteresis_dew_margin_k=math.nan)

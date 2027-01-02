@@ -104,10 +104,17 @@ class TestNumberDescriptions:
         assert PARALLEL_UPDATES == 0
 
     def test_description_categories_defaults_and_device_classes(self) -> None:
+        assert {desc.key: desc.device_class for desc in CONTROL_SETTING_DESCRIPTIONS} == {
+            "humidity_starting_point": NumberDeviceClass.HUMIDITY,
+            "humidity_min_level": None,
+            "humidity_max_level": None,
+            "co2_starting_point": NumberDeviceClass.CO2,
+            "co2_min_level": None,
+            "co2_max_level": None,
+        }
         for description in CONTROL_SETTING_DESCRIPTIONS:
             assert description.entity_category is EntityCategory.CONFIG
             assert description.entity_registry_enabled_default is False
-            assert description.device_class is None
 
         assert {desc.key: desc.device_class for desc in EXTERNAL_INPUT_NUMBER_DESCRIPTIONS} == {
             "external_input_level": None,
@@ -325,10 +332,11 @@ class TestExternalInputNumber:
             tick()
             write_state.assert_not_called()
 
-            # Coordinator state write keeps _last_reported_value in sync.
+            # Coordinator update keeps _last_reported_value in sync without rewriting on tick.
             coordinator.external_input_value.return_value = 5
-            with patch("homeassistant.helpers.entity.Entity._async_write_ha_state"):
-                entity._async_write_ha_state()
+            entity._handle_coordinator_update()
+            write_state.assert_called_once_with()
+            write_state.reset_mock()
             tick()
             write_state.assert_not_called()
 

@@ -1723,10 +1723,10 @@ async def test_restore_edge_safety_guards_and_exclusive_blocks() -> None:
     assert pair_err.value.translation_key == "pairing_already_running"
 
     setattr(coord_busy, "pairing", MagicMock(is_running=False, snapshot=MagicMock(status="idle")))
-    gateway_management._REBOOTING_COORDINATORS.add(coord_busy)  # type: ignore[arg-type]
+    setattr(coord_busy, "maintenance_state", gateway_management.GatewayMaintenanceState.SOFT_REBOOT)
     try:
         with pytest.raises(HomeAssistantError) as reboot_err:
             await runner_busy.async_run()
         assert reboot_err.value.translation_key == "gateway_communication_failed"
     finally:
-        gateway_management._REBOOTING_COORDINATORS.discard(coord_busy)  # type: ignore[arg-type]
+        setattr(coord_busy, "maintenance_state", gateway_management.GatewayMaintenanceState.IDLE)

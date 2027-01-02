@@ -79,7 +79,11 @@ async def async_require_admin_user(
         return
     auth = getattr(hass, "auth", None)
     user = await auth.async_get_user(context.user_id) if auth is not None else None
-    if user is None or getattr(user, "is_admin", False) is not True:
+    if (
+        user is None
+        or getattr(user, "is_admin", False) is not True
+        or getattr(user, "is_active", True) is not True
+    ):
         raise Unauthorized(context=context, entity_id=entity_id)
 
 

@@ -82,6 +82,27 @@ _UNHEALTHY_STATUSES: Final[frozenset[WriteStatus]] = frozenset(
     {WriteStatus.UNCONFIRMED, WriteStatus.MISMATCH, WriteStatus.FAILED}
 )
 _EMPTY_CONFIRMATIONS: Final[Mapping[str, WriteConfirmation]] = MappingProxyType({})
+# Cap tracked superseded in-flight targets per (room, write_key) during rapid bursts.
+_MAX_STALE_GRACE_VALUES: Final = 6
+
+
+def _collect_stale_grace_values(
+    write_key: str,
+    expected_value: WriteValue,
+    candidates: Iterable[WriteValue | None],
+) -> tuple[WriteValue, ...]:
+    """Deduplicate non-matching prior targets kept within the mismatch grace window."""
+
+    collected: list[WriteValue] = []
+    for candidate in candidates:
+        if candidate is None or _values_match(write_key, expected_value, candidate):
+            continue
+        if any(_values_match(write_key, existing, candidate) for existing in collected):
+            continue
+        collected.append(candidate)
+    if len(collected) > _MAX_STALE_GRACE_VALUES:
+        return tuple(collected[-_MAX_STALE_GRACE_VALUES:])
+    return tuple(collected)
 
 
 def write_group(write_key: str) -> str:
@@ -132,7 +153,13 @@ class WriteConfirmations:
     def __init__(self, on_issue: Callable[[str, str, WriteStatus], None] | None = None) -> None:
         self.by_room: dict[str, dict[str, WriteConfirmation]] = {}
         self._balanced_flow_converged: set[str] = set()
+        self._stale_grace_values: dict[tuple[str, str], tuple[WriteValue, ...]] = {}
         self._on_issue = on_issue
+
+    def stale_grace_values(self, room_key: str, write_key: str) -> tuple[WriteValue, ...]:
+        """Return prior in-flight target values tolerated during the mismatch grace window."""
+
+        return self._stale_grace_values.get((room_key, write_key), ())
 
     def record_pending(
         self,
@@ -143,15 +170,36 @@ class WriteConfirmations:
         baseline: ReadHealth = EMPTY_READ_HEALTH,
         pre_write_value: WriteValue | None = None,
         mismatch_grace_seconds: float = 0.0,
+        stale_grace_values: Iterable[WriteValue] = (),
     ) -> None:
         """Record a write the transport accepted, awaiting its readback.
 
         ``baseline`` is the confirming group's health when the write was sent;
-        only a read after the write changes it.
+        only a read after the write changes it. When replacing an in-flight
+        write for the same key within a grace window, earlier in-flight targets
+        are preserved so a delayed RF readback of a superseded value does not
+        trigger a false-positive mismatch.
         """
 
         if write_key == "airflow_levels":
             self._balanced_flow_converged.discard(room_key)
+        grace_key = (room_key, write_key)
+        if mismatch_grace_seconds > 0:
+            previous = self.get(room_key, write_key)
+            prior_grace = self._stale_grace_values.get(grace_key, ())
+            candidates: list[WriteValue | None] = [pre_write_value]
+            if previous is not None and previous.status not in _FINAL_STATUSES:
+                candidates.append(previous.pre_write_value)
+                candidates.extend(prior_grace)
+                candidates.append(previous.expected_value)
+            candidates.extend(stale_grace_values)
+            collected = _collect_stale_grace_values(write_key, expected_value, candidates)
+            if collected:
+                self._stale_grace_values[grace_key] = collected
+            else:
+                self._stale_grace_values.pop(grace_key, None)
+        else:
+            self._stale_grace_values.pop(grace_key, None)
         self.by_room.setdefault(room_key, {})[write_key] = WriteConfirmation(
             expected_value=expected_value,
             started_at=dt_util.utcnow(),
@@ -186,6 +234,7 @@ class WriteConfirmations:
                 and confirmation.status not in _FINAL_STATUSES
             ):
                 confirmations[previous_key] = replace(confirmation, status=WriteStatus.SUPERSEDED)
+                self._stale_grace_values.pop((room_key, previous_key), None)
                 superseded.append(previous_key)
         return tuple(superseded)
 
@@ -335,6 +384,8 @@ class WriteConfirmations:
         *,
         issue_status: WriteStatus | None = None,
     ) -> None:
+        if confirmation.status in _FINAL_STATUSES:
+            self._stale_grace_values.pop((room_key, write_key), None)
         if issue_status is not None and not confirmation.issue_counted:
             self.by_room[room_key][write_key] = replace(confirmation, issue_counted=True)
             if self._on_issue is not None:
@@ -416,12 +467,22 @@ class WriteConfirmations:
             if state is None:
                 continue
             for write_key, confirmation in tuple(confirmations.items()):
+                extra_grace = self.stale_grace_values(room_key, write_key)
+                if (
+                    extra_grace
+                    and confirmation.mismatch_grace_seconds > 0
+                    and _age_seconds(confirmation, now=now, now_monotonic=now_monotonic)
+                    >= confirmation.mismatch_grace_seconds
+                ):
+                    self._stale_grace_values.pop((room_key, write_key), None)
+                    extra_grace = ()
                 checked = _checked_confirmation(
                     state,
                     write_key,
                     confirmation,
                     now=now,
                     now_monotonic=now_monotonic,
+                    extra_grace_values=extra_grace,
                 )
                 if checked is not None:
                     issue_status = (
@@ -599,8 +660,9 @@ def is_stale_pre_write_readback(
     *,
     now: datetime | None = None,
     now_monotonic: float | None = None,
+    extra_grace_values: Iterable[WriteValue] = (),
 ) -> bool:
-    """Return whether ``state`` still shows a pre-write or split-register value within grace."""
+    """Return whether ``state`` still shows a pre-write, superseded, or split-register value."""
 
     if (
         state is None
@@ -616,12 +678,20 @@ def is_stale_pre_write_readback(
     actual = readback_value(state, write_key)
     if actual is None or _values_match(write_key, confirmation.expected_value, actual):
         return False
-    if confirmation.pre_write_value is not None and _values_match(
-        write_key, confirmation.pre_write_value, actual
+    candidates: tuple[WriteValue, ...] = tuple(
+        value for value in (confirmation.pre_write_value, *extra_grace_values) if value is not None
+    )
+    if any(_values_match(write_key, candidate, actual) for candidate in candidates):
+        return True
+    if write_key != "airflow_levels":
+        return False
+    if _is_transient_airflow_split_readback(
+        state, confirmation.expected_value, confirmation.pre_write_value, actual
     ):
         return True
-    return write_key == "airflow_levels" and _is_transient_airflow_split_readback(
-        state, confirmation.expected_value, confirmation.pre_write_value, actual
+    return any(
+        _is_transient_airflow_split_readback(state, confirmation.expected_value, candidate, actual)
+        for candidate in extra_grace_values
     )
 
 
@@ -632,6 +702,7 @@ def _checked_confirmation(
     *,
     now: datetime | None = None,
     now_monotonic: float | None = None,
+    extra_grace_values: Iterable[WriteValue] = (),
 ) -> WriteConfirmation | None:
     """Return the new outcome of one write after a readback, or ``None`` if unchanged."""
 
@@ -665,7 +736,12 @@ def _checked_confirmation(
         return None
     matches = _values_match(write_key, confirmation.expected_value, actual)
     if not matches and is_stale_pre_write_readback(
-        state, write_key, confirmation, now=now, now_monotonic=now_monotonic
+        state,
+        write_key,
+        confirmation,
+        now=now,
+        now_monotonic=now_monotonic,
+        extra_grace_values=extra_grace_values,
     ):
         return None
     status = WriteStatus.CONFIRMED if matches else WriteStatus.MISMATCH
